@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
@@ -53,7 +54,7 @@ public sealed class WebServer : IDisposable
     public int ClientCount { get { lock (_clientsGate) return _clients.Count; } }
     public InputController Input => _input;
     public MonitorInfo CurrentMonitor => _capture.Monitor;
-    public int CurrentFps => Math.Max(5, Math.Min(60, _capture.TargetFps));
+    public int CurrentFps => Math.Max(5, Math.Min(120, _capture.TargetFps));
     public int CurrentMaxWidth => Math.Max(640, Math.Min(2560, _capture.MaxWidth));
     public int CurrentQuality => Math.Max(35, Math.Min(90, _capture.Quality));
 
@@ -299,7 +300,7 @@ public sealed class WebServer : IDisposable
         if (!_running) return;
         ClientSession[] snapshot;
         lock (_clientsGate) snapshot = _clients.ToArray();
-        foreach (var c in snapshot) c.EnqueueFrame(packet.Jpeg);
+        foreach (var c in snapshot) c.EnqueueFrame(packet.Jpeg, packet.Length);
     }
 
     internal void AddBytes(long bytes)
@@ -357,7 +358,7 @@ public sealed class WebServer : IDisposable
                 _capture.SetMonitor(target);
                 _input.Monitor = target;
             }
-            _capture.TargetFps = Math.Max(5, Math.Min(60, fps));
+            _capture.TargetFps = Math.Max(5, Math.Min(120, fps));
             _capture.MaxWidth = Math.Max(640, Math.Min(2560, maxw));
             _capture.Quality = Math.Max(35, Math.Min(90, quality));
 
@@ -495,7 +496,9 @@ internal sealed class ClientSession
     private sealed class OutMessage
     {
         public byte[] Data;
+        public int Length;
         public bool Binary;
+        public bool Pooled;
     }
 
     public string RemoteName
@@ -684,31 +687,45 @@ internal sealed class ClientSession
             if (msg == null) continue;
             try
             {
-                WriteWsMessage(msg.Binary ? (byte)2 : (byte)1, msg.Data);
-                if (msg.Binary) _server.AddBytes(msg.Data.Length);
+                WriteWsMessage(msg.Binary ? (byte)2 : (byte)1, msg.Data, msg.Length);
+                if (msg.Binary) _server.AddBytes(msg.Length);
             }
             catch
             {
                 Close();
                 break;
             }
+            finally
+            {
+                if (msg.Pooled) ArrayPool<byte>.Shared.Return(msg.Data);
+            }
         }
     }
 
-    public void EnqueueFrame(byte[] jpeg)
+    public void EnqueueFrame(byte[] jpeg, int length)
     {
         if (!_webSocket || !_running) return;
+        byte[] copy = ArrayPool<byte>.Shared.Rent(length);
+        Buffer.BlockCopy(jpeg, 0, copy, 0, length);
         lock (_outbox)
         {
             if (_outbox.Count > 0)
             {
                 var kept = new List<OutMessage>();
-                foreach (var m in _outbox) if (!m.Binary) kept.Add(m);
+                foreach (var m in _outbox)
+                {
+                    if (!m.Binary) kept.Add(m);
+                    else if (m.Pooled) ArrayPool<byte>.Shared.Return(m.Data);
+                }
                 _outbox.Clear();
                 foreach (var m in kept) _outbox.Enqueue(m);
             }
-            _outbox.Enqueue(new OutMessage { Data = jpeg, Binary = true });
-            while (_outbox.Count > 8) _outbox.Dequeue();
+            _outbox.Enqueue(new OutMessage { Data = copy, Length = length, Binary = true, Pooled = true });
+            while (_outbox.Count > 8)
+            {
+                var drop = _outbox.Dequeue();
+                if (drop.Pooled) ArrayPool<byte>.Shared.Return(drop.Data);
+            }
             Monitor.Pulse(_outbox);
         }
     }
@@ -719,7 +736,7 @@ internal sealed class ClientSession
         byte[] bytes = Encoding.UTF8.GetBytes(text);
         lock (_outbox)
         {
-            _outbox.Enqueue(new OutMessage { Data = bytes, Binary = false });
+            _outbox.Enqueue(new OutMessage { Data = bytes, Length = bytes.Length, Binary = false });
             while (_outbox.Count > 16) _outbox.Dequeue();
             Monitor.Pulse(_outbox);
         }
@@ -878,11 +895,11 @@ internal sealed class ClientSession
         return buf;
     }
 
-    private void WriteWsMessage(byte opcode, byte[] payload)
+    private void WriteWsMessage(byte opcode, byte[] payload, int length = -1)
     {
-        int len = payload.Length;
+        int len = length < 0 ? payload.Length : length;
         int headerLen = len <= 125 ? 2 : (len <= 65535 ? 4 : 10);
-        byte[] frame = new byte[headerLen + len];
+        byte[] frame = ArrayPool<byte>.Shared.Rent(headerLen + len);
         frame[0] = (byte)(0x80 | opcode);
         if (len <= 125)
         {
@@ -901,16 +918,23 @@ internal sealed class ClientSession
             for (int i = 0; i < 8; i++) frame[2 + i] = (byte)(l >> (56 - i * 8));
         }
         Buffer.BlockCopy(payload, 0, frame, headerLen, len);
-        lock (_writeGate)
+        try
         {
-            _stream.Write(frame, 0, frame.Length);
-            _stream.Flush();
+            lock (_writeGate)
+            {
+                _stream.Write(frame, 0, headerLen + len);
+                _stream.Flush();
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(frame);
         }
     }
 
     private void TrySendClose()
     {
-        try { WriteWsMessage(8, new byte[] { 0x03, 0xE8 }); } catch { }
+        try { WriteWsMessage(8, new byte[] { 0x03, 0xE8 }, 2); } catch { }
     }
 
     private void WriteHttpBytes(int code, string contentType, byte[] data)

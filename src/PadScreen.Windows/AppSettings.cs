@@ -59,7 +59,7 @@ public sealed class AppSettings
                 {
                     if (!IsValidPin(s.Pin)) s.Pin = NewPin();
                     if (s.Port < 1024 || s.Port > 65535) s.Port = 8765;
-                    if (s.TargetFps < 5 || s.TargetFps > 60) s.TargetFps = 30;
+                    if (s.TargetFps < 5 || s.TargetFps > 120) s.TargetFps = 30;
                     if (s.MaxWidth < 640 || s.MaxWidth > 4096) s.MaxWidth = 1920;
                     if (s.Quality < 30 || s.Quality > 95) s.Quality = 72;
                     if (s.LinkMode < 0 || s.LinkMode > 1) s.LinkMode = 0;

@@ -108,7 +108,7 @@ GET /api/info
 {"t":"settings","fps":30,"maxw":1920,"quality":72,"mode":"mirror","display":"\\\\.\\DISPLAY1"}
 ```
 
-- `fps`：24/30/45/60
+- `fps`：24/30/45/60/90/120
 - `maxw`：1280/1600/1920/2560（v1 只作为上限，服务端会 clamp）
 - `quality`：35–90
 - `mode`：`mirror` / `extend`

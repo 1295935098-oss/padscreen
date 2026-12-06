@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Net.Sockets;
 using System.Text;
@@ -43,6 +44,8 @@ public sealed class UsbTransport : IDisposable
     {
         public byte Type;
         public byte[] Data;
+        public int Length;
+        public bool Pooled;
     }
 
     public bool IsConnected { get { return _connected; } }
@@ -279,19 +282,24 @@ public sealed class UsbTransport : IDisposable
     private void OnFrame(FramePacket packet)
     {
         if (!_connected) return;
-        EnqueueFrame(packet.Jpeg);
-    }
-
-    private void EnqueueFrame(byte[] jpeg)
-    {
+        byte[] copy = ArrayPool<byte>.Shared.Rent(packet.Length);
+        Buffer.BlockCopy(packet.Jpeg, 0, copy, 0, packet.Length);
         lock (_outbox)
         {
             var kept = new List<OutMessage>();
-            foreach (var m in _queue) if (m.Type != TypeJpeg) kept.Add(m);
+            foreach (var m in _queue)
+            {
+                if (m.Type != TypeJpeg) kept.Add(m);
+                else if (m.Pooled) ArrayPool<byte>.Shared.Return(m.Data);
+            }
             _queue.Clear();
             foreach (var m in kept) _queue.Enqueue(m);
-            _queue.Enqueue(new OutMessage { Type = TypeJpeg, Data = jpeg });
-            while (_queue.Count > 4) _queue.Dequeue();
+            _queue.Enqueue(new OutMessage { Type = TypeJpeg, Data = copy, Length = packet.Length, Pooled = true });
+            while (_queue.Count > 4)
+            {
+                var drop = _queue.Dequeue();
+                if (drop.Pooled) ArrayPool<byte>.Shared.Return(drop.Data);
+            }
             _queueSignal.Set();
         }
     }
@@ -300,8 +308,13 @@ public sealed class UsbTransport : IDisposable
     {
         lock (_outbox)
         {
-            _queue.Enqueue(new OutMessage { Type = TypeJson, Data = Encoding.UTF8.GetBytes(json ?? "") });
-            while (_queue.Count > 16) _queue.Dequeue();
+            var bytes = Encoding.UTF8.GetBytes(json ?? "");
+            _queue.Enqueue(new OutMessage { Type = TypeJson, Data = bytes, Length = bytes.Length });
+            while (_queue.Count > 16)
+            {
+                var drop = _queue.Dequeue();
+                if (drop.Pooled) ArrayPool<byte>.Shared.Return(drop.Data);
+            }
             _queueSignal.Set();
         }
     }
@@ -316,7 +329,9 @@ public sealed class UsbTransport : IDisposable
                 OutMessage msg = null;
                 lock (_outbox) { if (_queue.Count > 0) msg = _queue.Dequeue(); }
                 if (msg == null) break;
-                if (!WriteMessage(msg.Type, msg.Data))
+                bool ok = WriteMessage(msg.Type, msg.Data, msg.Length);
+                if (msg.Pooled) ArrayPool<byte>.Shared.Return(msg.Data);
+                if (!ok)
                 {
                     // 写入超时/对端关闭：主动断开，让 ConnectLoop 重新建立连接。
                     Disconnect();
@@ -326,7 +341,7 @@ public sealed class UsbTransport : IDisposable
         }
     }
 
-    private bool WriteMessage(byte type, byte[] data)
+    private bool WriteMessage(byte type, byte[] data, int length)
     {
         NetworkStream stream;
         lock (_writeGate)
@@ -335,7 +350,7 @@ public sealed class UsbTransport : IDisposable
             if (stream == null || !_connected) return false;
             try
             {
-                int len = data.Length;
+                int len = length;
                 byte[] head = new byte[5];
                 head[0] = type;
                 head[1] = (byte)(len >> 24);
@@ -376,7 +391,15 @@ public sealed class UsbTransport : IDisposable
         Interlocked.Increment(ref _generation);
         bool was = _connected;
         _connected = false;
-        try { lock (_outbox) _queue.Clear(); } catch { }
+        try
+        {
+            lock (_outbox)
+            {
+                foreach (var m in _queue) if (m.Pooled) ArrayPool<byte>.Shared.Return(m.Data);
+                _queue.Clear();
+            }
+        }
+        catch { }
         try { _client?.Close(); } catch { }
         _client = null;
         _stream = null;

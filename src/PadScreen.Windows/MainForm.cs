@@ -427,7 +427,7 @@ public sealed class MainForm : Form
         _modeCombo.SelectedIndexChanged += delegate { OnModeChanged(); };
 
         _fpsCombo = new UiCombo { Dock = DockStyle.Fill };
-        _fpsCombo.SetItems(new[] { "24 FPS", "30 FPS", "45 FPS", "60 FPS" }, FpsIndex(_settings.TargetFps));
+        _fpsCombo.SetItems(new[] { "24 FPS", "30 FPS", "45 FPS", "60 FPS", "90 FPS", "120 FPS" }, FpsIndex(_settings.TargetFps));
         _fpsCombo.SelectedIndexChanged += delegate { ApplyFps(); };
 
         _widthCombo = new UiCombo { Dock = DockStyle.Fill };
@@ -802,11 +802,13 @@ public sealed class MainForm : Form
         if (_syncing) return;
         if (_modeCombo.SelectedIndex == 1)
         {
-            var virt = _monitors.FirstOrDefault(m => m.IsVirtual)
+            var virt = _monitors.FirstOrDefault(m => m.IsVirtual && !m.IsPrimary)
                        ?? _monitors.FirstOrDefault(m => !m.IsPrimary);
             if (virt == null)
             {
-                _logLabel.Text = "还没有第二块显示器。请先点“安装虚拟显示器”，再点“添加虚拟屏”。";
+                _logLabel.Text = _monitors.Any(m => m.IsVirtual && m.IsPrimary)
+                    ? "虚拟屏当前被 Windows 设为主屏，无法作为扩展屏。请在 Windows 显示设置里把主屏切回物理屏。"
+                    : "还没有第二块显示器。请先点“安装虚拟显示器”，再点“添加虚拟屏”。";
                 _syncing = true;
                 _modeCombo.SelectedIndex = 0;
                 _syncing = false;
@@ -846,7 +848,7 @@ public sealed class MainForm : Form
     private void ApplyFps()
     {
         if (_syncing) return;
-        int[] values = { 24, 30, 45, 60 };
+        int[] values = { 24, 30, 45, 60, 90, 120 };
         int idx = Math.Max(0, Math.Min(values.Length - 1, _fpsCombo.SelectedIndex));
         _settings.TargetFps = values[idx];
         _capture.TargetFps = values[idx];
@@ -878,6 +880,8 @@ public sealed class MainForm : Form
 
     private static int FpsIndex(int fps)
     {
+        if (fps >= 120) return 5;
+        if (fps >= 90) return 4;
         if (fps >= 60) return 3;
         if (fps >= 45) return 2;
         if (fps >= 30) return 1;

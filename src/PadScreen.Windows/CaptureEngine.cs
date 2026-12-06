@@ -7,6 +7,7 @@ namespace PadScreen;
 public sealed class FramePacket
 {
     public byte[] Jpeg;
+    public int Length;
     public int Width;
     public int Height;
     public long Sequence;
@@ -16,9 +17,10 @@ public sealed class FramePacket
     public double CursorMs;
     public DateTime TimestampUtc;
 
-    public FramePacket(byte[] jpeg, int width, int height, long sequence, double encodeMs)
+    public FramePacket(byte[] jpeg, int length, int width, int height, long sequence, double encodeMs)
     {
         Jpeg = jpeg;
+        Length = length;
         Width = width;
         Height = height;
         Sequence = sequence;
@@ -262,7 +264,7 @@ public sealed class CaptureEngine : IDisposable
                 continue;
             }
 
-            int targetFps = Math.Max(5, Math.Min(60, TargetFps));
+            int targetFps = Math.Max(5, Math.Min(120, TargetFps));
             int interval = 1000 / targetFps;
             long started = lastFrame.ElapsedMilliseconds;
 
@@ -425,7 +427,10 @@ public sealed class CaptureEngine : IDisposable
         _encodeStream.SetLength(0);
         frame.Save(_encodeStream, _jpegCodec, _encoderParams);
         sw.Stop();
-        var packet = new FramePacket(_encodeStream.ToArray(), frame.Width, frame.Height, _sequence + 1, sw.Elapsed.TotalMilliseconds);
+        // 复用 MemoryStream 内部缓冲，消费方（Web/USB）在本回调内同步复制，
+        // 不再每帧 ToArray 产生 100KB+ 的 LOH 垃圾，避免周期性 GC 顿挫。
+        var packet = new FramePacket(_encodeStream.GetBuffer(), (int)_encodeStream.Length,
+            frame.Width, frame.Height, _sequence + 1, sw.Elapsed.TotalMilliseconds);
         if (Environment.GetEnvironmentVariable("PADSCREEN_PERF") == "1" && (_sequence % 20) == 0)
         {
             try
