@@ -9,14 +9,10 @@ name: Build unsigned iOS IPA
 permissions:
   contents: read
 
-concurrency:
-  group: "ios-ipa-${{ github.ref }}"
-  cancel-in-progress: true
-
 jobs:
   build:
     name: Build PadScreen (unsigned IPA)
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 30
 
     steps:
