@@ -8,7 +8,7 @@ public sealed class AppSettings
     public string Pin { get; set; } = "";
     public int TargetFps { get; set; } = 30;
     public int MaxWidth { get; set; } = 1600;
-    public int Quality { get; set; } = 72;
+    public int Quality { get; set; } = 60;
     public bool DrawCursor { get; set; } = true;
     public bool AdaptiveQuality { get; set; } = true;
     public bool InputEnabled { get; set; } = true;

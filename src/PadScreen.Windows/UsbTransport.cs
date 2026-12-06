@@ -39,6 +39,9 @@ public sealed class UsbTransport : IDisposable
     private readonly Queue<OutMessage> _queue = new Queue<OutMessage>();
     private readonly AutoResetEvent _queueSignal = new AutoResetEvent(false);
     private string _status = "USB 未连接";
+    private long _bytesSent;
+    private long _bytesSentLast;
+    private long _statsLastTicks;
 
     private sealed class OutMessage
     {
@@ -91,11 +94,19 @@ public sealed class UsbTransport : IDisposable
             _connectThread.Start();
             _senderThread = new Thread(SenderLoop) { IsBackground = true, Name = "PadScreen USB send" };
             _senderThread.Start();
+            _statsLastTicks = Environment.TickCount64;
             _statsTimer = new System.Threading.Timer(delegate
             {
                 if (!_connected) return;
+                long now = Environment.TickCount64;
+                long elapsed = Math.Max(1, now - _statsLastTicks);
+                long delta = Interlocked.Read(ref _bytesSent) - _bytesSentLast;
+                _bytesSentLast = Interlocked.Read(ref _bytesSent);
+                _statsLastTicks = now;
+                double mbps = delta * 8.0 / 1e6 / (elapsed / 1000.0);
                 string text = "{\"t\":\"stats\",\"fps\":" + _capture.CurrentFps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                    + ",\"mbps\":0,\"clients\":1,\"quality\":" + _capture.Quality
+                    + ",\"mbps\":" + mbps.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                    + ",\"clients\":1,\"quality\":" + _capture.Quality
                     + ",\"ms\":" + _capture.CurrentEncodeMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
                     + ",\"w\":" + _capture.CurrentWidth + ",\"h\":" + _capture.CurrentHeight + "}";
                 EnqueueJson(text);
@@ -360,6 +371,8 @@ public sealed class UsbTransport : IDisposable
                 stream.Write(head, 0, head.Length);
                 if (len > 0) stream.Write(data, 0, len);
                 stream.Flush();
+                Interlocked.Add(ref _bytesSent, len);
+                _server.AddBytes(len);
                 return true;
             }
             catch

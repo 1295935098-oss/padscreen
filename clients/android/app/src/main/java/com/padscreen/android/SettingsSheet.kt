@@ -101,7 +101,7 @@ class SettingsSheet(
         val maxWidth = (560 * metrics.density).toInt()
         val width = min(metrics.widthPixels, maxWidth)
         // 设置项较多：窗口固定为屏幕可用高度的 88%，滚动区占中间，底部“应用”始终可见。
-        val height = min(metrics.heightPixels, (metrics.heightPixels * 0.88f).toInt())
+        val height = min(metrics.heightPixels, (metrics.heightPixels * 0.82f).toInt())
         window?.setLayout(width, height)
         window?.setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
     }

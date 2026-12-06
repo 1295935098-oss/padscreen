@@ -31,6 +31,30 @@
 - **状态可见**：Windows 顶部显示当前通道（USB/网络）、帧率、分辨率、画质；iPad 顶部显示 USB 数据线 / Wi‑Fi。
 - **参数同步**：网页/iPad/Android/Windows 使用同一套 settings 广播与 ack，模式/显示器不会再各说各话。
 
+## 不经过路由器的直连（当前实现与限制）
+
+- Windows 端新增「热点直连」按钮：尝试 `netsh wlan hostednetwork` 开一个
+  `PadScreen-Hotspot / 12345678`，iPad 直连电脑热点后用窗口地址 + PIN 连接，
+  完全不经过路由器，局内延迟通常比过路由器低 5–20ms。
+- Windows 11 不少网卡已移除 hostednetwork 支持；失败时按钮会提示改用
+  「设置 → 网络和 Internet → 移动热点」，效果相同（手机热点也可以，效果不如电脑热点）。
+- 真 Wi-Fi Direct（P2P GO/客户端自动配对、免密码）需要驱动级/系统 API 支持，
+  不同网卡行为差异大，暂不作为主方案；hostednetwork/移动热点是通用兜底。
+
+## 有线连接的实际码率
+
+- Windows→iPad 的 USB 直连现在会按 1 秒窗口统计真实发送字节，`stats.mbps` 是实际码率，
+  Windows 窗口与 iPad 顶部都会显示；不再是固定 0。
+
+## 压缩与延迟（JPEG → H.264/HEVC 路线）
+
+- 当前是 JPEG 4:2:0（质量默认 60）：单帧编码约 3–4ms，但码率约为 H.264 的 3–5 倍；
+  120 FPS 下 1600×1000 约 90–100Mbps，对 USB 尚可、对 Wi-Fi 偏重。
+- 低延迟路线：Windows 用 Media Foundation 硬件 H.264（NVENC/AMF/QSV，关 B 帧、低延迟档），
+  iPad/Android 用 VideoToolbox/MediaCodec 硬解；相同画质码率降到 20–40Mbps，
+  且解码是硬件路径，整体延迟更低。这是下一步“更高效压缩”的落点。
+- 在 H.264 落地前，先用「默认画质 60 + 按帧耗时降质 + 真实码率显示」控住带宽和延迟。
+
 ## 仍值得补的（按收益排序）
 
 1. **局域网自动发现**：Windows UDP 广播响应 + 客户端设备列表，免手填 IP；需要防火墙放行 UDP。

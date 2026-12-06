@@ -51,6 +51,16 @@ struct FrameImageView: UIViewRepresentable {
     }
 }
 
+/// 单独观察 chrome 可见性，隔离其 3 秒淡出的重绘范围。
+private struct ChromeOverlay<Content: View>: View {
+    @ObservedObject var chrome: ChromeVisibility
+    let content: () -> Content
+
+    var body: some View {
+        content()
+    }
+}
+
 // MARK: - 投屏页
 
 struct StreamView: View {
@@ -81,8 +91,11 @@ struct StreamView: View {
             TouchSurface(client: client, videoSize: client.videoSize, mode: $mode)
                 .ignoresSafeArea()
 
-            chromeLayer
-            edgeRevealLayer
+            // chrome 的可见性变化只重绘这个容器，不再让整个投屏页跟着 3 秒一次重排。
+            ChromeOverlay(chrome: chrome) {
+                chromeLayer
+                edgeRevealLayer
+            }
 
             if client.state.isBusy || isFailed {
                 reconnectOverlay

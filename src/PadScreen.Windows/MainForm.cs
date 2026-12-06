@@ -352,6 +352,9 @@ public sealed class MainForm : Form
         buttons.Controls.Add(copy);
         buttons.Controls.Add(open);
         buttons.Controls.Add(refresh);
+        var hotspot = new UiButton { Text = "热点直连", Size = new Size(96, 38) };
+        hotspot.Click += delegate { ToggleHotspotDirect(); };
+        buttons.Controls.Add(hotspot);
 
         _usbHint = MakeLabel("USB 数据线：正在启动…", 8F, Palette.Cyan);
         _usbHint.Location = new Point(0, 142);
@@ -932,6 +935,52 @@ public sealed class MainForm : Form
                 string others = string.Join(" · ", all.Where(e => e.IP != ep.IP).Select(e => e.IP + "(" + e.Kind + ")").Take(2));
                 _ipHint.Text = ep.Kind + " 地址 " + ep.IP + (string.IsNullOrEmpty(others) ? "" : "；其他：" + others);
             }
+        }
+    }
+
+    private bool _hotspotOn;
+
+    /// <summary>
+    /// 不经过路由器：尝试用 Windows 自带的 hostednetwork / 移动热点在电脑上开一个 Wi-Fi。
+    /// Windows 11 部分网卡已禁用 hostednetwork，会给出“用系统移动热点”的兜底说明。
+    /// </summary>
+    private void ToggleHotspotDirect()
+    {
+        if (_hotspotOn)
+        {
+            _hotspotOn = false;
+            try { RunTool("netsh", "wlan stop hostednetwork"); } catch { }
+            _logLabel.Text = "已请求停止电脑热点。";
+            return;
+        }
+        try
+        {
+            RunTool("netsh", "wlan set hostednetwork mode=allow ssid=PadScreen-Hotspot key=12345678");
+            RunTool("netsh", "wlan start hostednetwork");
+            _hotspotOn = true;
+            _logLabel.Text = "电脑热点：SSID PadScreen-Hotspot · 密码 12345678。iPad 连上后仍用窗口显示的地址 + PIN 连接（路由器都不需要）。";
+        }
+        catch
+        {
+            _logLabel.Text = "这张网卡不支持 hostednetwork。请改用 Windows 设置 → 网络和 Internet → 移动热点，开启后让 iPad 连接该热点，再回到 PadScreen 用新地址连接。";
+        }
+    }
+
+    private static void RunTool(string file, string args)
+    {
+        using (var p = new System.Diagnostics.Process())
+        {
+            p.StartInfo = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = file,
+                Arguments = args,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
+            };
+            p.Start();
+            p.WaitForExit(15000);
+            if (p.ExitCode != 0) throw new System.ComponentModel.Win32Exception(p.ExitCode);
         }
     }
 
