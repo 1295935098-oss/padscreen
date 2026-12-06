@@ -1,0 +1,46 @@
+name: Build Windows App
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "windows-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build PadScreen Windows (win-x64)
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build self-contained zip
+        shell: pwsh
+        run: |
+          ./scripts/build-windows.ps1 -Version "1.0.0"
+          if (-not (Test-Path "dist/PadScreen-win-x64-v1.0.0.zip")) {
+            throw "zip was not produced"
+          }
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Upload Windows zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: PadScreen-win-x64
+          path: dist/PadScreen-win-x64-v1.0.0.zip
+          if-no-files-found: error
+          retention-days: 30

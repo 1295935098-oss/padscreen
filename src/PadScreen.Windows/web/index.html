@@ -1,0 +1,674 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#060912">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PadScreen">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<title>PadScreen · iPad 副屏</title>
+<style>
+  :root{
+    --bg:#060912; --bg2:#0b1020; --card:rgba(15,23,42,.72); --line:rgba(148,163,184,.18);
+    --text:#f8fafc; --muted:#94a3b8; --dim:#64748b;
+    --cyan:#22d3ee; --violet:#a78bfa; --green:#34d399; --red:#fb7185;
+    --shadow:0 24px 80px rgba(0,0,0,.55);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI","PingFang SC","Microsoft YaHei UI",sans-serif;
+    -webkit-font-smoothing:antialiased;overflow:hidden}
+  body{min-height:100dvh;position:relative}
+  button,input{font:inherit;color:inherit}
+  button{cursor:pointer;border:0;background:none}
+  .screen{position:fixed;inset:0;display:flex}
+  .hidden{display:none!important}
+
+  /* ---------- ambient background ---------- */
+  .aurora{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:0}
+  .aurora:before,.aurora:after{content:"";position:absolute;border-radius:50%;filter:blur(90px);opacity:.55}
+  .aurora:before{width:52vmax;height:52vmax;left:-16vmax;top:-18vmax;
+    background:radial-gradient(circle at 35% 35%,rgba(34,211,238,.42),transparent 62%)}
+  .aurora:after{width:58vmax;height:58vmax;right:-22vmax;bottom:-26vmax;
+    background:radial-gradient(circle at 60% 60%,rgba(167,139,250,.36),transparent 64%)}
+  .grid{position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.16;
+    background-image:linear-gradient(rgba(148,163,184,.14) 1px,transparent 1px),linear-gradient(90deg,rgba(148,163,184,.14) 1px,transparent 1px);
+    background-size:56px 56px;
+    mask-image:radial-gradient(ellipse at 50% 35%,#000 10%,transparent 72%);
+    -webkit-mask-image:radial-gradient(ellipse at 50% 35%,#000 10%,transparent 72%)}
+
+  /* ---------- connect ---------- */
+  #connectScreen{align-items:center;justify-content:center;padding:clamp(18px,4vw,56px);z-index:2;overflow:auto}
+  .connect-wrap{width:min(1080px,100%);display:grid;grid-template-columns:1.05fr .95fr;
+    gap:clamp(28px,5vw,72px);align-items:center}
+  .hero{min-width:0;animation:rise .6s cubic-bezier(.2,.8,.2,1) both}
+  .brand{display:flex;align-items:center;gap:13px;margin-bottom:26px}
+  .logo{width:46px;height:46px;border-radius:13px;background:linear-gradient(145deg,rgba(34,211,238,.2),rgba(167,139,250,.14));
+    display:grid;place-items:center;border:1px solid rgba(34,211,238,.32);box-shadow:0 0 34px rgba(34,211,238,.18)}
+  .logo svg{width:26px;height:26px}
+  .brand b{font-size:19px;letter-spacing:.2px}
+  .brand span{font-size:11px;color:var(--dim);letter-spacing:.24em;text-transform:uppercase;display:block;margin-top:3px}
+  h1{font-size:clamp(40px,6vw,72px);line-height:1.02;letter-spacing:-.045em;margin:0 0 20px;font-weight:700}
+  h1 em{font-style:normal;background:linear-gradient(110deg,var(--cyan),var(--violet) 70%);
+    -webkit-background-clip:text;background-clip:text;color:transparent}
+  .lede{font-size:clamp(15px,1.5vw,18px);line-height:1.75;color:var(--muted);max-width:26em;margin:0 0 30px}
+  .features{display:flex;flex-wrap:wrap;gap:10px}
+  .feat{display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--line);
+    border-radius:999px;background:rgba(15,23,42,.46);color:#cbd5e1;font-size:12.5px}
+  .feat i{width:6px;height:6px;border-radius:50%;background:var(--cyan);box-shadow:0 0 10px var(--cyan)}
+  .feat:nth-child(2) i{background:var(--violet);box-shadow:0 0 10px var(--violet)}
+  .feat:nth-child(3) i{background:var(--green);box-shadow:0 0 10px var(--green)}
+
+  .card{position:relative;padding:clamp(24px,3.4vw,38px);border-radius:26px;border:1px solid var(--line);
+    background:linear-gradient(160deg,rgba(19,29,52,.9),rgba(9,14,28,.86));
+    box-shadow:var(--shadow);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);
+    animation:rise .7s .08s cubic-bezier(.2,.8,.2,1) both}
+  .card:before{content:"";position:absolute;inset:0;border-radius:26px;padding:1px;pointer-events:none;
+    background:linear-gradient(140deg,rgba(34,211,238,.4),transparent 38%,transparent 64%,rgba(167,139,250,.3));
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;
+    mask-composite:exclude;opacity:.7}
+  .card-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:26px}
+  .card-top h2{font-size:17px;margin:0;font-weight:600}
+  .lan{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--green);
+    background:rgba(52,211,153,.08);border:1px solid rgba(52,211,153,.2);padding:5px 9px;border-radius:999px}
+  .lan i{width:5px;height:5px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green)}
+  .host-chip{display:flex;align-items:center;gap:9px;padding:12px 14px;border-radius:13px;
+    background:rgba(2,6,23,.52);border:1px solid rgba(148,163,184,.14);margin-bottom:22px;min-width:0}
+  .host-chip svg{flex:none;opacity:.6}
+  .host-chip div{min-width:0}
+  .host-chip small{display:block;color:var(--dim);font-size:10px;letter-spacing:.12em;text-transform:uppercase;margin-bottom:2px}
+  .host-chip span{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+  label{display:block;font-size:12px;color:var(--muted);margin:0 0 9px;letter-spacing:.02em}
+  .pin-wrap{position:relative}
+  #pin{width:100%;height:58px;border-radius:14px;border:1px solid rgba(148,163,184,.22);
+    background:rgba(2,6,23,.62);padding:0 18px;font-size:26px;letter-spacing:.55em;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;outline:none;transition:border .2s,box-shadow .2s}
+  #pin::placeholder{color:#334155;letter-spacing:.35em;font-size:18px}
+  #pin:focus{border-color:rgba(34,211,238,.6);box-shadow:0 0 0 4px rgba(34,211,238,.1)}
+  .hint{font-size:11.5px;color:var(--dim);line-height:1.65;margin:12px 0 22px}
+  .primary{width:100%;height:54px;border-radius:14px;font-size:15px;font-weight:600;
+    background:linear-gradient(110deg,var(--cyan),#38bdf8 45%,var(--violet));
+    color:#06121c;box-shadow:0 12px 32px rgba(34,211,238,.24),inset 0 1px 0 rgba(255,255,255,.4);
+    transition:transform .18s,box-shadow .18s,opacity .18s;display:flex;align-items:center;justify-content:center;gap:10px}
+  .primary:active{transform:scale(.985)}
+  .primary:disabled{opacity:.6;cursor:default;box-shadow:none}
+  .spinner{width:16px;height:16px;border:2px solid rgba(6,18,28,.25);border-top-color:#06121c;border-radius:50%;
+    animation:spin .7s linear infinite}
+  .error{margin-top:14px;padding:11px 13px;border-radius:11px;font-size:12.5px;line-height:1.5;
+    color:#fecdd3;background:rgba(251,113,133,.09);border:1px solid rgba(251,113,133,.24);display:none}
+  .error.show{display:block}
+  .steps{margin-top:24px;padding-top:20px;border-top:1px solid rgba(148,163,184,.12);
+    display:grid;gap:10px;font-size:12px;color:var(--dim);line-height:1.6}
+  .steps b{color:#cbd5e1;font-weight:500}
+  .steps div{display:flex;gap:9px}
+  .num{flex:none;width:18px;height:18px;border-radius:50%;background:rgba(34,211,238,.1);
+    border:1px solid rgba(34,211,238,.25);color:var(--cyan);font-size:10px;display:grid;place-items:center;margin-top:1px}
+  .foot{position:fixed;left:0;right:0;bottom:max(14px,env(safe-area-inset-bottom));text-align:center;
+    font-size:10.5px;color:#334155;z-index:3;pointer-events:none}
+
+  /* ---------- stream ---------- */
+  #streamScreen{background:#000;z-index:5;overflow:hidden}
+  #screen{position:absolute;inset:0;width:100%;height:100%;display:block;background:#000}
+  #touch{position:absolute;inset:0;z-index:2;touch-action:none;-webkit-user-select:none;user-select:none;cursor:none}
+  .chrome{position:absolute;left:0;right:0;z-index:4;display:flex;align-items:center;gap:10px;
+    padding:max(10px,env(safe-area-inset-top)) 14px 10px;transition:opacity .28s,transform .28s;
+    background:linear-gradient(to bottom,rgba(0,0,0,.72),rgba(0,0,0,0));pointer-events:none}
+  .chrome.bottom{top:auto;bottom:0;padding:10px 14px max(10px,env(safe-area-inset-bottom));
+    background:linear-gradient(to top,rgba(0,0,0,.72),rgba(0,0,0,0));justify-content:center}
+  .chrome.hide{opacity:0;transform:translateY(-6px);pointer-events:none}
+  .chrome.bottom.hide{transform:translateY(6px)}
+  .chrome button,.chip{pointer-events:auto}
+  .icon-btn{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;
+    background:rgba(15,23,42,.62);border:1px solid rgba(148,163,184,.2);
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);flex:none;transition:background .2s}
+  .icon-btn:active{background:rgba(30,41,59,.9)}
+  .icon-btn svg{width:19px;height:19px}
+  .live{display:flex;align-items:center;gap:8px;min-width:0;padding:7px 12px;border-radius:12px;
+    background:rgba(15,23,42,.62);border:1px solid rgba(148,163,184,.18);backdrop-filter:blur(14px);
+    -webkit-backdrop-filter:blur(14px);pointer-events:none}
+  .live i{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 9px var(--green);flex:none}
+  .live b{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:30vw}
+  .live small{font-size:10px;color:var(--muted);white-space:nowrap}
+  .spacer{flex:1}
+  .chip{display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:10px;font-size:10.5px;
+    color:#cbd5e1;background:rgba(15,23,42,.62);border:1px solid rgba(148,163,184,.16);
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);white-space:nowrap}
+  .chip b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:500;color:#f1f5f9}
+  .seg{display:flex;padding:3px;gap:2px;border-radius:12px;background:rgba(15,23,42,.72);
+    border:1px solid rgba(148,163,184,.18);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);pointer-events:auto}
+  .seg button{padding:8px 14px;border-radius:9px;font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:6px}
+  .seg button.on{background:rgba(34,211,238,.14);color:var(--cyan);box-shadow:inset 0 0 0 1px rgba(34,211,238,.2)}
+  .seg svg{width:14px;height:14px}
+
+  #overlay{position:absolute;inset:0;z-index:6;display:none;place-items:center;background:rgba(2,6,23,.78);
+    backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px);padding:24px}
+  #overlay.show{display:grid}
+  .overlay-card{width:min(360px,100%);text-align:center;padding:30px 24px;border-radius:22px;
+    background:rgba(15,23,42,.86);border:1px solid var(--line);box-shadow:var(--shadow)}
+  .overlay-card h3{margin:16px 0 6px;font-size:17px}
+  .overlay-card p{margin:0 0 20px;font-size:12.5px;line-height:1.6;color:var(--muted)}
+  .ring{width:38px;height:38px;border-radius:50%;border:3px solid rgba(34,211,238,.18);border-top-color:var(--cyan);
+    margin:0 auto;animation:spin 1s linear infinite}
+  .overlay-actions{display:flex;gap:9px;justify-content:center}
+  .ghost{padding:10px 16px;border-radius:11px;font-size:12px;border:1px solid var(--line);
+    background:rgba(148,163,184,.07);color:#cbd5e1}
+  .accent{padding:10px 16px;border-radius:11px;font-size:12px;background:rgba(34,211,238,.14);
+    border:1px solid rgba(34,211,238,.24);color:var(--cyan)}
+  #toast{position:absolute;left:50%;bottom:max(78px,calc(env(safe-area-inset-bottom) + 66px));z-index:7;
+    transform:translate(-50%,8px);opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;
+    padding:10px 15px;border-radius:999px;background:rgba(15,23,42,.9);border:1px solid var(--line);
+    font-size:11.5px;color:#e2e8f0;white-space:nowrap;max-width:88vw;overflow:hidden;text-overflow:ellipsis}
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+  @media (max-width:860px){
+    .connect-wrap{grid-template-columns:1fr;gap:26px;max-width:460px}
+    .hero{text-align:left}
+    h1{font-size:clamp(38px,11vw,58px)}
+    .lede{margin-bottom:20px}
+    .features{display:none}
+    #connectScreen{align-items:flex-start;padding-top:max(26px,env(safe-area-inset-top))}
+    .foot{position:static;margin-top:18px}
+    .brand{margin-bottom:18px}
+  }
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="aurora"></div><div class="grid"></div>
+
+<main id="connectScreen" class="screen">
+  <div class="connect-wrap">
+    <section class="hero">
+      <div class="brand">
+        <div class="logo">
+          <svg viewBox="0 0 32 32" fill="none"><rect x="4" y="3" width="24" height="26" rx="4" stroke="#22d3ee" stroke-width="1.8"/><rect x="8" y="7" width="16" height="14" rx="1.5" fill="#22d3ee" opacity=".18"/><path d="M12 25h8" stroke="#a78bfa" stroke-width="1.8" stroke-linecap="round"/><path d="M8 11h5M8 15h9" stroke="#67e8f9" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </div>
+        <div><b>PadScreen</b><span>Wireless Display</span></div>
+      </div>
+      <h1>把 iPad 变成<br><em>第二块屏</em></h1>
+      <p class="lede">同一 Wi-Fi 下，Windows 画面实时推到 iPad。触摸、拖拽、滚动都能反向控制电脑，延迟低到可以当扩展屏用。</p>
+      <div class="features">
+        <span class="feat"><i></i>局域网直连</span>
+        <span class="feat"><i></i>触控回传</span>
+        <span class="feat"><i></i>无需装 App</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-top">
+        <h2>连接这台电脑</h2>
+        <span class="lan"><i></i>同一局域网</span>
+      </div>
+      <div class="host-chip">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="1.8"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+        <div><small>Windows 主机</small><span id="hostText">加载中…</span></div>
+      </div>
+      <form id="connectForm" autocomplete="off">
+        <label for="pin">Windows 上显示的 4 位 PIN</label>
+        <div class="pin-wrap"><input id="pin" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="••••" autocomplete="one-time-code" aria-label="4 位 PIN"></div>
+        <p class="hint">在 Windows 的 PadScreen 窗口顶部可以看到 PIN。首次连接请在 iPad 弹窗中允许“本地网络”。</p>
+        <button class="primary" id="connectBtn" type="submit"><span id="connectLabel">连接</span><span id="connectSpin" class="spinner hidden"></span></button>
+        <div id="error" class="error" role="alert"></div>
+      </form>
+      <div class="steps">
+        <div><span class="num">1</span><span>Windows 端保持 <b>PadScreen</b> 运行，iPad 与电脑连同一个 Wi-Fi。</span></div>
+        <div><span class="num">2</span><span>输入 PIN，点连接。建议在 Safari 里点「分享 → 添加到主屏幕」。</span></div>
+        <div><span class="num">3</span><span>底部可切换 <b>直接触控</b> / <b>触控板</b>；双指滚动，双指轻点右键。</span></div>
+      </div>
+    </section>
+  </div>
+  <div class="foot">PadScreen 1.0 · 仅限可信局域网 · 数据不经过云端</div>
+</main>
+
+<section id="streamScreen" class="screen hidden">
+  <canvas id="screen"></canvas>
+  <div id="touch"></div>
+
+  <header id="topbar" class="chrome">
+    <button class="icon-btn" id="backBtn" aria-label="断开">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="live"><i id="liveDot"></i><b id="hostName">Windows</b><small id="resText">—</small></div>
+    <div class="spacer"></div>
+    <div class="chip"><b id="fpsText">0</b> FPS</div>
+    <div class="chip"><b id="mbpsText">0</b> Mbps</div>
+  </header>
+
+  <footer id="bottombar" class="chrome bottom">
+    <div class="seg" id="modeSeg">
+      <button data-mode="direct" class="on" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11V6a2 2 0 1 1 4 0v5"/><path d="M13 11V5a2 2 0 1 1 4 0v7"/><path d="M17 12V9a2 2 0 1 1 4 0v6c0 4-3 7-7 7h-1c-2.5 0-4-1-5.5-3L4 15.5a2 2 0 0 1 3-2.6L9 15V9a2 2 0 1 1 4 0"/></svg>
+        直接触控
+      </button>
+      <button data-mode="trackpad" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="2" width="16" height="20" rx="5"/><path d="M12 6v5"/></svg>
+        触控板
+      </button>
+    </div>
+    <button class="icon-btn" id="fsBtn" aria-label="全屏">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" stroke-width="2" stroke-linecap="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+    </button>
+  </footer>
+
+  <div id="overlay">
+    <div class="overlay-card">
+      <div class="ring" id="overlayRing"></div>
+      <h3 id="overlayTitle">连接已断开</h3>
+      <p id="overlayText">正在尝试重新连接…</p>
+      <div class="overlay-actions">
+        <button class="ghost" id="overlayBack" type="button">返回</button>
+        <button class="accent" id="overlayRetry" type="button">立即重连</button>
+      </div>
+    </div>
+  </div>
+  <div id="toast"></div>
+</section>
+
+<script>
+(function(){
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const connectScreen = $('connectScreen'), streamScreen = $('streamScreen');
+  const pinInput = $('pin'), form = $('connectForm'), errorBox = $('error');
+  const connectBtn = $('connectBtn'), connectLabel = $('connectLabel'), connectSpin = $('connectSpin');
+  const canvas = $('screen'), ctx = canvas.getContext('2d', {alpha:false});
+  const touch = $('touch'), topbar = $('topbar'), bottombar = $('bottombar');
+  const overlay = $('overlay'), toast = $('toast');
+  const hostText = $('hostText');
+
+  const state = {
+    ws:null, pin:'', connected:false, manualClose:false,
+    mode:localStorage.getItem('padscreen.mode') || 'direct',
+    frameW:0, frameH:0, rect:{x:0,y:0,w:1,h:1},
+    latest:null, dirty:false, decoding:false, pending:null,
+    reconnectTimer:null, reconnectAttempt:0, reconnectAt:0,
+    serverName:'', stats:{fps:0,mbps:0,quality:0,ms:0,w:0,h:0},
+    localFrames:0, localFps:0, lastFpsAt:performance.now(),
+    chromeTimer:null, longPressTimer:null,
+    pointers:new Map(), activePointer:null, leftDown:false, longPressFired:false,
+    downAt:0, downX:0, downY:0, moved:0, scrollMid:null, twoFingerMoved:0,
+    lastMoveSent:0, lastRmoveSent:0
+  };
+
+  hostText.textContent = location.host || '127.0.0.1:8765';
+  const qPin = new URLSearchParams(location.search).get('pin');
+  pinInput.value = (qPin && /^\d{4}$/.test(qPin)) ? qPin : (localStorage.getItem('padscreen.pin') || '');
+  if (pinInput.value) setTimeout(()=>pinInput.select(), 250);
+
+  function showError(msg){ errorBox.textContent = msg; errorBox.classList.add('show'); }
+  function clearError(){ errorBox.classList.remove('show'); }
+  function toastMsg(msg){
+    toast.textContent = msg; toast.classList.add('show');
+    clearTimeout(toast._t); toast._t = setTimeout(()=>toast.classList.remove('show'), 2200);
+  }
+
+  /* ---------------- connect ---------------- */
+  function connect(isRetry){
+    const pin = (pinInput.value || '').replace(/\D/g,'').slice(0,4);
+    if (!/^\d{4}$/.test(pin)) { showError('请输入 Windows 上显示的 4 位数字 PIN。'); pinInput.focus(); return; }
+    clearError(); state.pin = pin; state.manualClose = false;
+    localStorage.setItem('padscreen.pin', pin);
+    closeSocket(true);
+    setLoading(true);
+    const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    const url = proto + location.host + '/ws?pin=' + encodeURIComponent(pin) + '&maxw=2048&client=web';
+    let ws;
+    try { ws = new WebSocket(url); } catch(e){ setLoading(false); showError('无法创建连接：' + e.message); return; }
+    ws.binaryType = 'arraybuffer';
+    state.ws = ws;
+    const openTimer = setTimeout(()=>{ if (ws.readyState !== 1) { try{ws.close();}catch(e){} } }, 8000);
+
+    ws.onopen = ()=>{ clearTimeout(openTimer); };
+    ws.onmessage = ev => {
+      if (typeof ev.data === 'string') { handleText(ev.data); return; }
+      if (ev.data instanceof ArrayBuffer) queueFrame(ev.data);
+    };
+    ws.onerror = ()=>{ if (!state.connected) { setLoading(false); showError('连接失败：请检查 PIN、Windows 防火墙，以及两台设备是否在同一 Wi-Fi。'); } };
+    ws.onclose = ev => {
+      clearTimeout(openTimer);
+      if (state.ws !== ws) return;
+      state.ws = null; setLoading(false);
+      if (state.manualClose) return;
+      if (!state.connected) {
+        if (ev.code === 1006) showError('连接被拒绝：PIN 可能不对，或 Windows 防火墙拦截了 8765 端口。');
+        else showError('连接已关闭（' + (ev.reason || ev.code) + '）。');
+        return;
+      }
+      beginReconnect();
+    };
+  }
+
+  function closeSocket(silent){
+    if (state.ws) {
+      const ws = state.ws; state.ws = null;
+      try { ws.close(1000, 'bye'); } catch(e){}
+    }
+    if (!silent) { state.connected = false; }
+  }
+
+  function setLoading(on){
+    connectBtn.disabled = on;
+    connectLabel.textContent = on ? '连接中…' : '连接';
+    connectSpin.classList.toggle('hidden', !on);
+  }
+
+  function handleText(raw){
+    let msg; try { msg = JSON.parse(raw); } catch(e){ return; }
+    if (msg.t === 'hello') {
+      state.connected = true; state.manualClose = false; state.reconnectAttempt = 0;
+      state.serverName = msg.name || 'Windows';
+      state.frameW = msg.w || 1920; state.frameH = msg.h || 1080;
+      $('hostName').textContent = state.serverName;
+      $('resText').textContent = (msg.sw||msg.w||0) + '×' + (msg.sh||msg.h||0);
+      connectScreen.classList.add('hidden'); streamScreen.classList.remove('hidden');
+      overlay.classList.remove('show');
+      try { pinInput.blur(); } catch(e){}
+      resizeCanvas(); showChrome();
+      setLoading(false);
+      state.dirty = true;
+      toastMsg(state.mode === 'trackpad' ? '触控板模式：拖动移动，轻点单击' : '直接触控：点哪里点哪里');
+    } else if (msg.t === 'stats') {
+      state.stats = msg;
+      updateStats();
+    }
+  }
+
+  function beginReconnect(){
+    state.connected = false;
+    overlay.classList.add('show');
+    $('overlayRing').style.display = 'block';
+    $('overlayTitle').textContent = '连接已断开';
+    const delay = Math.min(8000, 1000 * Math.pow(2, Math.min(4, state.reconnectAttempt++)));
+    state.reconnectAt = Date.now() + delay;
+    const tick = ()=>{
+      const left = Math.max(0, Math.ceil((state.reconnectAt - Date.now())/1000));
+      $('overlayText').textContent = left > 0 ? (left + ' 秒后自动重连…') : '正在重新连接…';
+      if (left <= 0) { clearInterval(state._tick); state._tick = null; connect(true); }
+    };
+    clearInterval(state._tick); state._tick = setInterval(tick, 250); tick();
+  }
+
+  function updateStats(){
+    const s = state.stats;
+    $('fpsText').textContent = (s.fps || 0).toFixed(0);
+    $('mbpsText').textContent = (s.mbps || 0).toFixed(1);
+  }
+
+  form.addEventListener('submit', e=>{ e.preventDefault(); connect(false); });
+  pinInput.addEventListener('input', ()=>{ pinInput.value = pinInput.value.replace(/\D/g,'').slice(0,4); clearError(); });
+  $('backBtn').addEventListener('click', ()=>{
+    state.manualClose = true; closeSocket(); state.connected = false;
+    overlay.classList.remove('show'); streamScreen.classList.add('hidden'); connectScreen.classList.remove('hidden');
+    setLoading(false);
+  });
+  $('overlayBack').addEventListener('click', ()=>{ $('backBtn').click(); });
+  $('overlayRetry').addEventListener('click', ()=>{ clearInterval(state._tick); connect(true); });
+  $('fsBtn').addEventListener('click', toggleFullscreen);
+
+  function toggleFullscreen(){
+    const el = document.documentElement;
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      try { (document.exitFullscreen || document.webkitExitFullscreen || function(){}).call(document); } catch(e){}
+    } else {
+      try {
+        const p = (el.requestFullscreen || el.webkitRequestFullscreen || function(){}).call(el);
+        if (p && p.catch) p.catch(()=>{});
+      } catch(e){}
+    }
+  }
+
+  /* ---------------- render ---------------- */
+  function resizeCanvas(){
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = streamScreen.clientWidth, h = streamScreen.clientHeight;
+    if (canvas.width !== Math.round(w*dpr) || canvas.height !== Math.round(h*dpr)) {
+      canvas.width = Math.round(w*dpr); canvas.height = Math.round(h*dpr);
+    }
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    state.dirty = true;
+  }
+  window.addEventListener('resize', resizeCanvas);
+  window.addEventListener('orientationchange', ()=>setTimeout(resizeCanvas, 120));
+
+  function draw(){
+    requestAnimationFrame(draw);
+    if (!state.connected && !state.latest) return;
+    if (!state.dirty) return;
+    state.dirty = false;
+    const cw = streamScreen.clientWidth, ch = streamScreen.clientHeight;
+    ctx.fillStyle = '#000'; ctx.fillRect(0,0,cw,ch);
+    const img = state.latest;
+    if (!img) return;
+    const iw = img.width || state.frameW, ih = img.height || state.frameH;
+    if (!iw || !ih) return;
+    const scale = Math.min(cw/iw, ch/ih);
+    const dw = iw*scale, dh = ih*scale;
+    const dx = (cw-dw)/2, dy = (ch-dh)/2;
+    state.rect = {x:dx, y:dy, w:dw, h:dh};
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    try { ctx.drawImage(img, dx, dy, dw, dh); } catch(e){}
+    if (img.close) img.close();
+    state.latest = null;
+  }
+  requestAnimationFrame(draw);
+
+  function queueFrame(buf){
+    state.pending = buf;
+    if (state.decoding) return;
+    state.decoding = true;
+    (async ()=>{
+      while (state.pending) {
+        const data = state.pending; state.pending = null;
+        try {
+          const blob = new Blob([data], {type:'image/jpeg'});
+          let bmp;
+          if (window.createImageBitmap) bmp = await createImageBitmap(blob);
+          else bmp = await loadImage(blob);
+          if (state.latest && state.latest !== bmp && state.latest.close) state.latest.close();
+          state.latest = bmp;
+          state.frameW = bmp.width; state.frameH = bmp.height;
+          state.dirty = true;
+          state.localFrames++;
+          if (performance.now() - state.lastFpsAt > 1000) {
+            state.localFps = state.localFrames * 1000 / (performance.now() - state.lastFpsAt);
+            state.localFrames = 0; state.lastFpsAt = performance.now();
+          }
+        } catch(e) { /* ignore corrupt frame */ }
+      }
+      state.decoding = false;
+    })();
+  }
+  function loadImage(blob){
+    return new Promise((res, rej)=>{
+      const url = URL.createObjectURL(blob); const img = new Image();
+      img.onload = ()=>{ URL.revokeObjectURL(url); res(img); };
+      img.onerror = e=>{ URL.revokeObjectURL(url); rej(e); }; img.src = url;
+    });
+  }
+
+  /* ---------------- chrome ---------------- */
+  function showChrome(){
+    topbar.classList.remove('hide'); bottombar.classList.remove('hide');
+    clearTimeout(state.chromeTimer);
+    state.chromeTimer = setTimeout(()=>{
+      topbar.classList.add('hide'); bottombar.classList.add('hide');
+    }, 4200);
+  }
+  streamScreen.addEventListener('pointerdown', showChrome, true);
+
+  document.querySelectorAll('#modeSeg button').forEach(btn=>{
+    btn.addEventListener('click', e=>{
+      e.stopPropagation();
+      state.mode = btn.dataset.mode;
+      localStorage.setItem('padscreen.mode', state.mode);
+      document.querySelectorAll('#modeSeg button').forEach(b=>b.classList.toggle('on', b===btn));
+      toastMsg(state.mode === 'trackpad' ? '触控板：拖动移动，轻点单击，双指滚动' : '直接触控：点哪里点哪里，长按右键');
+      showChrome();
+    });
+  });
+  document.querySelectorAll('#modeSeg button').forEach(b=>b.classList.toggle('on', b.dataset.mode === state.mode));
+
+  /* ---------------- input ---------------- */
+  function send(obj){
+    if (state.ws && state.ws.readyState === 1) {
+      try { state.ws.send(JSON.stringify(obj)); } catch(e){}
+    }
+  }
+  function norm(clientX, clientY){
+    const r = state.rect;
+    const x = Math.max(0, Math.min(1, (clientX - r.x) / Math.max(1,r.w)));
+    const y = Math.max(0, Math.min(1, (clientY - r.y) / Math.max(1,r.h)));
+    return {x,y};
+  }
+  function inside(clientX, clientY){
+    const r = state.rect;
+    return clientX >= r.x && clientX <= r.x+r.w && clientY >= r.y && clientY <= r.y+r.h;
+  }
+
+  function clearLongPress(){ clearTimeout(state.longPressTimer); state.longPressTimer = null; }
+
+  function scheduleLongPress(e){
+    clearLongPress();
+    if (state.mode !== 'direct') return;
+    state.longPressTimer = setTimeout(()=>{
+      if (!state.leftDown || state.moved > 12) return;
+      const p = norm(state.downX, state.downY);
+      send({t:'up', x:p.x, y:p.y, button:'left'});
+      state.leftDown = false; state.longPressFired = true;
+      send({t:'click', x:p.x, y:p.y, button:'right'});
+      try { navigator.vibrate?.(20); } catch(err){}
+      toastMsg('右键单击');
+    }, 650);
+  }
+
+  touch.addEventListener('contextmenu', e=>e.preventDefault());
+
+  touch.addEventListener('pointerdown', e=>{
+    if (!state.connected) return;
+    e.preventDefault(); showChrome();
+    touch.setPointerCapture?.(e.pointerId);
+    state.pointers.set(e.pointerId, {x:e.clientX, y:e.clientY, startX:e.clientX, startY:e.clientY});
+    if (state.pointers.size === 1) {
+      state.activePointer = e.pointerId;
+      state.downAt = performance.now(); state.downX = e.clientX; state.downY = e.clientY;
+      state.moved = 0; state.longPressFired = false; state.twoFingerMoved = 0;
+      if (state.mode === 'direct') {
+        if (inside(e.clientX, e.clientY)) {
+          const p = norm(e.clientX, e.clientY);
+          send({t:'move', x:p.x, y:p.y});
+          send({t:'down', x:p.x, y:p.y, button:'left'});
+          state.leftDown = true;
+          scheduleLongPress(e);
+        }
+      }
+    } else if (state.pointers.size === 2) {
+      clearLongPress();
+      if (state.leftDown) {
+        const p = norm(state.downX, state.downY);
+        send({t:'up', x:p.x, y:p.y, button:'left'});
+        state.leftDown = false;
+      }
+      const pts = [...state.pointers.values()];
+      state.scrollMid = {x:(pts[0].x+pts[1].x)/2, y:(pts[0].y+pts[1].y)/2};
+      state.twoFingerMoved = 0;
+    }
+  }, {passive:false});
+
+  touch.addEventListener('pointermove', e=>{
+    if (!state.connected) return;
+    const prev = state.pointers.get(e.pointerId);
+    if (!prev) return;
+    e.preventDefault();
+    state.pointers.set(e.pointerId, {x:e.clientX, y:e.clientY, startX:prev.startX, startY:prev.startY});
+    const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+    state.moved += Math.hypot(dx,dy);
+
+    if (state.pointers.size >= 2 && state.scrollMid) {
+      const pts = [...state.pointers.values()];
+      const mid = {x:(pts[0].x+pts[1].x)/2, y:(pts[0].y+pts[1].y)/2};
+      const sdy = mid.y - state.scrollMid.y;
+      state.scrollMid = mid; state.twoFingerMoved += Math.abs(sdy);
+      if (Math.abs(sdy) > 1) send({t:'scroll', dy: -sdy/26});
+      return;
+    }
+
+    if (state.mode === 'direct') {
+      if (state.activePointer === e.pointerId && state.leftDown) {
+        if (state.moved > 12) clearLongPress();
+        const now = performance.now();
+        if (now - state.lastMoveSent > 12) {
+          state.lastMoveSent = now;
+          const p = norm(e.clientX, e.clientY);
+          send({t:'move', x:p.x, y:p.y});
+        }
+      }
+    } else if (state.activePointer === e.pointerId && state.pointers.size === 1) {
+      const now = performance.now();
+      if (now - state.lastRmoveSent > 8) {
+        state.lastRmoveSent = now;
+        const r = state.rect;
+        send({t:'rmove', dx: dx / Math.max(1,r.w) * 1.55, dy: dy / Math.max(1,r.h) * 1.55});
+      }
+    }
+  }, {passive:false});
+
+  function endPointer(e){
+    if (!state.pointers.has(e.pointerId)) return;
+    state.pointers.delete(e.pointerId);
+    if (state.pointers.size === 0) {
+      clearLongPress();
+      const elapsed = performance.now() - state.downAt;
+      if (state.mode === 'direct') {
+        if (state.leftDown && !state.longPressFired) {
+          const p = norm(e.clientX, e.clientY);
+          send({t:'up', x:p.x, y:p.y, button:'left'});
+          state.leftDown = false;
+        }
+      } else {
+        if (state.activePointer === e.pointerId) {
+          if (state.moved < 9 && elapsed < 550) {
+            send({t:'click', button:'left'});
+          }
+        }
+      }
+      if (state.twoFingerMoved < 9 && state.pointers.size === 0 && state.mode === 'trackpad') {
+        // two-finger tap was handled by the last pointer after both were released
+      }
+      state.scrollMid = null; state.activePointer = null;
+    } else if (state.pointers.size === 1) {
+      // one finger lifted, keep scroll midpoint updated; tap-to-click suppressed
+      const pts = [...state.pointers.values()];
+      state.scrollMid = {x:pts[0].x, y:pts[0].y};
+      state.moved = 99;
+      if (state.mode === 'trackpad' && state.twoFingerMoved < 9) {
+        send({t:'click', button:'right'}); state.twoFingerMoved = 99; toastMsg('右键单击');
+      }
+    }
+  }
+  touch.addEventListener('pointerup', e=>{ e.preventDefault(); endPointer(e); }, {passive:false});
+  touch.addEventListener('pointercancel', e=>{ e.preventDefault(); endPointer(e); }, {passive:false});
+  touch.addEventListener('pointerleave', e=>{ /* keep capture */ });
+
+  document.addEventListener('visibilitychange', ()=>{
+    if (document.hidden) { showChrome(); }
+    else if (state.connected) { resizeCanvas(); }
+  });
+  window.addEventListener('beforeunload', ()=>{ state.manualClose = true; closeSocket(true); });
+  window.addEventListener('blur', ()=>clearLongPress());
+
+  resizeCanvas();
+  if (pinInput.value) {
+    if (qPin && /^\d{4}$/.test(qPin)) setTimeout(()=>connect(false), 350);
+    else pinInput.focus();
+  }
+})();
+</script>
+</body>
+</html>

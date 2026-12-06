@@ -1,0 +1,34 @@
+# Build output
+bin/
+obj/
+dist/
+ipad/build/
+ipad/Payload/
+ipad/*.xcodeproj/
+ipad/*.ipa
+ipad/build.log
+
+# Local tooling / credentials
+.tools/
+.tmp/
+.appdata/
+.nuget/
+.dotnet-home/
+tools/gh_token.txt
+*.log
+crash.log
+geometry.log
+perf.log
+settings.json
+.PadScreen/
+
+# OS / IDE
+.vs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+__pycache__/
+*.pyc
+*.pyo

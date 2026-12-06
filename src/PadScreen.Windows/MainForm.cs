@@ -1,0 +1,1082 @@
+using System.Diagnostics;
+using System.Drawing.Drawing2D;
+using System.Net.Sockets;
+
+namespace PadScreen;
+
+public sealed class MainForm : Form
+{
+    private readonly AppSettings _settings;
+    private readonly CaptureEngine _capture;
+    private readonly InputController _input;
+    private readonly WebServer _server;
+
+    private readonly List<MonitorInfo> _monitors = new List<MonitorInfo>();
+    private MonitorInfo _current;
+    private bool _syncing;
+    private ServerStats _lastStats;
+    private string _url = "";
+    private VirtualDisplayInfo _vdd;
+    private DateTime _lastVddCheck = DateTime.MinValue;
+    private string _monitorSignature = "";
+    private bool _vddLoading;
+
+    private GradientPanel _header;
+    private Pill _servicePill;
+    private Label _headerSub;
+    private FlowLayoutPanel _flow;
+    private Label _addressLabel;
+    private Label _ipHint;
+    private Label _logLabel;
+    private Label _statsLabel;
+    private Label _vddStatusLabel;
+    private Label _vddNoteLabel;
+    private Label _qualityValue;
+    private PinDisplay _pinDisplay;
+    private UiCombo _displayCombo;
+    private UiCombo _linkCombo;
+    private UiCombo _modeCombo;
+    private UiCombo _fpsCombo;
+    private UiCombo _widthCombo;
+    private UiSlider _qualitySlider;
+    private UiCheck _cursorCheck;
+    private UiCheck _adaptiveCheck;
+    private UiCheck _inputCheck;
+    private UiButton _serviceButton;
+    private UiButton _addVddButton;
+    private UiButton _removeVddButton;
+    private UiButton _installVddButton;
+    private NotifyIcon _tray;
+    private bool _reallyExit;
+    private System.Windows.Forms.Timer _uiTimer;
+    private CardPanel _settingsCard;
+    private CardPanel _heroCard;
+    private CardPanel _vddCard;
+
+    public MainForm()
+    {
+        _settings = AppSettings.Load();
+        _capture = new CaptureEngine
+        {
+            TargetFps = _settings.TargetFps,
+            MaxWidth = _settings.MaxWidth,
+            Quality = _settings.Quality,
+            DrawCursor = _settings.DrawCursor,
+            AdaptiveQuality = _settings.AdaptiveQuality
+        };
+        _input = new InputController { Enabled = _settings.InputEnabled };
+        _server = new WebServer(_capture, _input);
+        _server.ClientsChanged += delegate { SafeUpdate(); };
+        _server.StatsUpdated += delegate (ServerStats s) { _lastStats = s; SafeUpdate(); };
+        _server.Log += delegate (string s) { SafeLog(s); };
+
+        BuildUi();
+        RefreshMonitors(true);
+        _capture.Start();
+
+        _uiTimer = new System.Windows.Forms.Timer { Interval = 800 };
+        _uiTimer.Tick += delegate { TickUi(); };
+        _uiTimer.Start();
+
+        Shown += delegate
+        {
+            StartServer();
+            UpdateAll();
+            RefreshVddAsync();
+            LogGeometry();
+        };
+        FormClosing += OnClosing;
+        Resize += delegate
+        {
+            if (WindowState == FormWindowState.Minimized && _tray != null)
+            {
+                Hide();
+                _tray.ShowBalloonTip(1200, "PadScreen 仍在运行", "服务没有停止，iPad 依然可以连接。双击托盘图标恢复窗口。", ToolTipIcon.Info);
+            }
+        };
+    }
+
+    private void BuildUi()
+    {
+        SuspendLayout();
+        Text = "PadScreen · iPad 副屏";
+        BackColor = Palette.Bg;
+        ForeColor = Palette.Text;
+        Font = new Font("Microsoft YaHei UI", 9F);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        ClientSize = new Size(900, 780);
+        MinimumSize = new Size(820, 700);
+        StartPosition = FormStartPosition.CenterScreen;
+        DoubleBuffered = true;
+        Icon = LoadAppIcon();
+
+        _header = BuildHeader();
+        var footer = BuildFooter();
+        var content = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Palette.Bg,
+            AutoScroll = true,
+            Padding = new Padding(26, 22, 26, 18)
+        };
+        _flow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoSize = false,
+            BackColor = Palette.Bg,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        _heroCard = BuildHero();
+        _settingsCard = BuildSettings();
+        _vddCard = BuildVirtualDisplayCard();
+        _flow.Controls.Add(_heroCard);
+        _flow.Controls.Add(_settingsCard);
+        _flow.Controls.Add(_vddCard);
+        content.Controls.Add(_flow);
+        content.Resize += delegate { ResizeCards(); };
+
+        Controls.Add(content);
+        Controls.Add(footer);
+        Controls.Add(_header);
+        ResizeCards();
+
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("打开 PadScreen", null, delegate { RestoreFromTray(); });
+        menu.Items.Add("复制连接地址", null, delegate { CopyAddress(); });
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("退出", null, delegate { _reallyExit = true; Close(); });
+        _tray = new NotifyIcon
+        {
+            Icon = Icon ?? SystemIcons.Application,
+            Text = "PadScreen · iPad 副屏",
+            Visible = true,
+            ContextMenuStrip = menu
+        };
+        _tray.DoubleClick += delegate { RestoreFromTray(); };
+
+        ResumeLayout(true);
+    }
+
+    private GradientPanel BuildHeader()
+    {
+        var header = new GradientPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 78,
+            Padding = new Padding(26, 0, 26, 0),
+            TopColor = Color.FromArgb(13, 20, 38),
+            BottomColor = Color.FromArgb(8, 12, 24)
+        };
+        var logo = new PictureBox
+        {
+            Size = new Size(42, 42),
+            Location = new Point(26, 18),
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Image = LoadLogoBitmap(),
+            BackColor = Color.Transparent
+        };
+        var title = new Label
+        {
+            Text = "PadScreen",
+            Font = new Font("Segoe UI Semibold", 17F, FontStyle.Bold),
+            ForeColor = Palette.Text,
+            AutoSize = true,
+            BackColor = Color.Transparent,
+            Location = new Point(80, 13)
+        };
+        _headerSub = new Label
+        {
+            Text = "把 iPad 变成 Windows 的第二块屏",
+            Font = new Font("Microsoft YaHei UI", 8.8F),
+            ForeColor = Palette.Muted,
+            AutoSize = true,
+            BackColor = Color.Transparent,
+            Location = new Point(82, 44)
+        };
+        _servicePill = new Pill
+        {
+            TextValue = "服务启动中",
+            DotColor = Palette.Amber,
+            TextColor = Palette.Amber,
+            Size = new Size(116, 28),
+            Anchor = AnchorStyles.Top | AnchorStyles.Right
+        };
+        var version = new Label
+        {
+            Text = "v1.0 · 局域网",
+            Font = new Font("Microsoft YaHei UI", 8F),
+            ForeColor = Palette.Dim,
+            AutoSize = true,
+            BackColor = Color.Transparent,
+            Anchor = AnchorStyles.Top | AnchorStyles.Right
+        };
+        header.Controls.Add(logo);
+        header.Controls.Add(title);
+        header.Controls.Add(_headerSub);
+        header.Controls.Add(_servicePill);
+        header.Controls.Add(version);
+
+        EventHandler place = delegate
+        {
+            _servicePill.Location = new Point(header.Width - 152, 25);
+            version.Location = new Point(header.Width - 142 - version.Width, 58);
+        };
+        header.Resize += place;
+        place(null, EventArgs.Empty);
+        return header;
+    }
+
+    private Panel BuildFooter()
+    {
+        var footer = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 38,
+            BackColor = Color.FromArgb(8, 12, 23),
+            Padding = new Padding(26, 0, 26, 0)
+        };
+        footer.Paint += delegate (object s, PaintEventArgs e)
+        {
+            using (var p = new Pen(Color.FromArgb(26, 38, 58)))
+                e.Graphics.DrawLine(p, 0, 0, footer.Width, 0);
+        };
+        _logLabel = new Label
+        {
+            Dock = DockStyle.Fill,
+            Text = "正在启动服务…",
+            Font = new Font("Microsoft YaHei UI", 8.2F),
+            ForeColor = Palette.Dim,
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true
+        };
+        _statsLabel = new Label
+        {
+            Dock = DockStyle.Right,
+            Width = 430,
+            Text = "0 台设备 · 0 FPS · 0 Mbps",
+            Font = new Font("Consolas", 8.5F),
+            ForeColor = Palette.Muted,
+            TextAlign = ContentAlignment.MiddleRight
+        };
+        footer.Controls.Add(_logLabel);
+        footer.Controls.Add(_statsLabel);
+        return footer;
+    }
+
+    private CardPanel BuildHero()
+    {
+        var card = new CardPanel { Height = 214, BackColor = Palette.Card, Margin = new Padding(0, 0, 0, 16) };
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Palette.Card,
+            Padding = new Padding(22, 18, 22, 18)
+        };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 64F));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36F));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+        var left = new Panel { Dock = DockStyle.Fill, BackColor = Palette.Card };
+        var cap = MakeLabel("连接 iPad", 8.8F, Palette.Muted);
+        cap.Location = new Point(0, 0);
+        _addressLabel = new Label
+        {
+            Text = "http://127.0.0.1:8765/",
+            Font = new Font("Consolas", 15.5F, FontStyle.Bold),
+            ForeColor = Palette.Text,
+            AutoSize = false,
+            Height = 32,
+            Location = new Point(0, 22),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            AutoEllipsis = true
+        };
+        _ipHint = MakeLabel("正在获取本机地址…", 8.2F, Palette.Dim);
+        _ipHint.Location = new Point(0, 58);
+        _ipHint.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+        var buttons = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            AutoSize = true,
+            Location = new Point(0, 88),
+            BackColor = Palette.Card
+        };
+        var copy = new UiButton { Text = "复制地址", Size = new Size(104, 38), Accent = true };
+        copy.Click += delegate { CopyAddress(); };
+        var open = new UiButton { Text = "本机预览", Size = new Size(104, 38) };
+        open.Click += delegate { OpenLocalPreview(); };
+        var refresh = new UiButton { Text = "刷新地址", Size = new Size(104, 38) };
+        refresh.Click += delegate { UpdateUrl(); };
+        buttons.Controls.Add(copy);
+        buttons.Controls.Add(open);
+        buttons.Controls.Add(refresh);
+
+        var foot = MakeLabel("iPad 与电脑连同一个 Wi-Fi；首次连接请在 iPad 上允许“本地网络”。", 8F, Palette.Dim);
+        foot.Location = new Point(0, 140);
+        foot.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+        left.Controls.Add(cap);
+        left.Controls.Add(_addressLabel);
+        left.Controls.Add(_ipHint);
+        left.Controls.Add(buttons);
+        left.Controls.Add(foot);
+
+        var right = new Panel { Dock = DockStyle.Fill, BackColor = Palette.Card };
+        var pinCap = MakeLabel("连接 PIN", 8.8F, Palette.Muted);
+        pinCap.Location = new Point(14, 0);
+        _pinDisplay = new PinDisplay { Pin = _settings.Pin, Location = new Point(14, 24), Size = new Size(184, 58) };
+        var pinRefresh = new UiButton { Text = "↻", Size = new Size(42, 38), Font = new Font("Segoe UI", 14F) };
+        pinRefresh.Location = new Point(202, 34);
+        pinRefresh.Click += delegate { RefreshPin(); };
+        var pinNote = MakeLabel("每次启动可重新生成", 7.8F, Palette.Dim);
+        pinNote.Location = new Point(14, 90);
+        right.Controls.Add(pinCap);
+        right.Controls.Add(_pinDisplay);
+        right.Controls.Add(pinRefresh);
+        right.Controls.Add(pinNote);
+
+        grid.Controls.Add(left, 0, 0);
+        grid.Controls.Add(right, 1, 0);
+        card.Controls.Add(grid);
+        return card;
+    }
+
+    private CardPanel BuildSettings()
+    {
+        var card = new CardPanel { Height = 366, BackColor = Palette.Card, Margin = new Padding(0, 0, 0, 16) };
+        var header = MakeLabel("显示与推流", 10.5F, Palette.Text, FontStyle.Bold);
+        header.Location = new Point(22, 17);
+        _serviceButton = new UiButton { Text = "启动服务", Size = new Size(104, 34), Accent = true };
+        _serviceButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        _serviceButton.Click += delegate { ToggleServer(); };
+        card.Controls.Add(header);
+        card.Controls.Add(_serviceButton);
+
+        var grid = new TableLayoutPanel
+        {
+            Location = new Point(20, 58),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            Height = 286,
+            ColumnCount = 4,
+            RowCount = 5,
+            BackColor = Palette.Card,
+            Padding = new Padding(0)
+        };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36F));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36F));
+        for (int i = 0; i < 5; i++) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, i == 4 ? 40 : 48));
+
+        _linkCombo = new UiCombo { Dock = DockStyle.Fill };
+        _linkCombo.SetItems(new[] { "无线 · 同一 Wi-Fi", "有线 · USB-C 以太网/共享" }, Math.Max(0, Math.Min(1, _settings.LinkMode)));
+        _linkCombo.SelectedIndexChanged += delegate { ApplyLinkMode(); };
+
+        var displayPanel = new Panel { Dock = DockStyle.Fill, BackColor = Palette.Card };
+        _displayCombo = new UiCombo { Dock = DockStyle.Fill };
+        _displayCombo.SelectedIndexChanged += delegate { OnDisplayChanged(); };
+        var refresh = new UiButton { Text = "刷新", Width = 58, Dock = DockStyle.Right };
+        refresh.Click += delegate { RefreshMonitors(false); };
+        displayPanel.Controls.Add(_displayCombo);
+        displayPanel.Controls.Add(refresh);
+
+        _modeCombo = new UiCombo { Dock = DockStyle.Fill };
+        _modeCombo.SetItems(new[] { "镜像 · 当前主屏", "扩展 · 虚拟显示器" }, 0);
+        _modeCombo.SelectedIndexChanged += delegate { OnModeChanged(); };
+
+        _fpsCombo = new UiCombo { Dock = DockStyle.Fill };
+        _fpsCombo.SetItems(new[] { "24 FPS", "30 FPS", "45 FPS", "60 FPS" }, FpsIndex(_settings.TargetFps));
+        _fpsCombo.SelectedIndexChanged += delegate { ApplyFps(); };
+
+        _widthCombo = new UiCombo { Dock = DockStyle.Fill };
+        _widthCombo.SetItems(new[] { "1280 · 省带宽", "1600 · 均衡", "1920 · 高清", "2560 · 超清" }, WidthIndex(_settings.MaxWidth));
+        _widthCombo.SelectedIndexChanged += delegate { ApplyWidth(); };
+
+        var qualityPanel = new Panel { Dock = DockStyle.Fill, BackColor = Palette.Card };
+        _qualitySlider = new UiSlider { Dock = DockStyle.Fill, Value = _settings.Quality };
+        _qualitySlider.ValueChanged += delegate
+        {
+            _settings.Quality = _qualitySlider.Value;
+            _capture.Quality = _qualitySlider.Value;
+            _qualityValue.Text = _qualitySlider.Value.ToString();
+            SaveSettings();
+        };
+        _qualityValue = new Label
+        {
+            Dock = DockStyle.Right,
+            Width = 42,
+            Text = _settings.Quality.ToString(),
+            Font = new Font("Consolas", 11F, FontStyle.Bold),
+            ForeColor = Palette.Cyan,
+            TextAlign = ContentAlignment.MiddleRight
+        };
+        qualityPanel.Controls.Add(_qualitySlider);
+        qualityPanel.Controls.Add(_qualityValue);
+
+        grid.Controls.Add(MakeFieldLabel("连接方式"), 0, 0);
+        grid.Controls.Add(_linkCombo, 1, 0);
+        grid.Controls.Add(MakeFieldLabel("显示器"), 2, 0);
+        grid.Controls.Add(displayPanel, 3, 0);
+        grid.Controls.Add(MakeFieldLabel("模式"), 0, 1);
+        grid.Controls.Add(_modeCombo, 1, 1);
+        grid.Controls.Add(MakeFieldLabel("帧率"), 2, 1);
+        grid.Controls.Add(_fpsCombo, 3, 1);
+        grid.Controls.Add(MakeFieldLabel("分辨率"), 0, 2);
+        grid.Controls.Add(_widthCombo, 1, 2);
+        grid.Controls.Add(MakeFieldLabel("JPEG 画质"), 2, 2);
+        grid.Controls.Add(qualityPanel, 3, 2);
+        grid.Controls.Add(MakeFieldLabel("远程控制"), 0, 3);
+        var inputPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, BackColor = Palette.Card, WrapContents = false };
+        _inputCheck = new UiCheck { Text = "允许 iPad 触摸/鼠标（关闭后只读）", Checked = _settings.InputEnabled, Width = 300 };
+        _inputCheck.CheckedChanged += delegate
+        {
+            _settings.InputEnabled = _inputCheck.Checked;
+            _input.Enabled = _inputCheck.Checked;
+            if (!_inputCheck.Checked) _input.ReleaseAll();
+            SaveSettings();
+        };
+        inputPanel.Controls.Add(_inputCheck);
+        grid.Controls.Add(inputPanel, 1, 3);
+        grid.SetColumnSpan(inputPanel, 3);
+
+        var checks = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = Palette.Card
+        };
+        _cursorCheck = new UiCheck { Text = "显示鼠标指针", Checked = _settings.DrawCursor, Width = 150 };
+        _cursorCheck.CheckedChanged += delegate { _settings.DrawCursor = _cursorCheck.Checked; _capture.DrawCursor = _cursorCheck.Checked; SaveSettings(); };
+        _adaptiveCheck = new UiCheck { Text = "自适应画质", Checked = _settings.AdaptiveQuality, Width = 140 };
+        _adaptiveCheck.CheckedChanged += delegate { _settings.AdaptiveQuality = _adaptiveCheck.Checked; _capture.AdaptiveQuality = _adaptiveCheck.Checked; SaveSettings(); };
+        checks.Controls.Add(_cursorCheck);
+        checks.Controls.Add(_adaptiveCheck);
+        grid.Controls.Add(checks, 0, 4);
+        grid.SetColumnSpan(checks, 4);
+        card.Controls.Add(grid);
+
+        card.Resize += delegate
+        {
+            _serviceButton.Location = new Point(card.Width - 126, 16);
+            grid.Width = card.Width - 40;
+        };
+        grid.Width = card.Width - 40;
+        _serviceButton.Location = new Point(card.Width - 126, 16);
+        return card;
+    }
+
+    private CardPanel BuildVirtualDisplayCard()
+    {
+        var card = new CardPanel { Height = 188, BackColor = Palette.Card, Margin = new Padding(0, 0, 0, 16) };
+        var title = MakeLabel("扩展模式 · 真正的第二块屏", 10.5F, Palette.Text, FontStyle.Bold);
+        title.Location = new Point(22, 17);
+        _vddStatusLabel = MakeLabel("正在检测…", 8.5F, Palette.Muted);
+        _vddStatusLabel.Location = new Point(22, 44);
+        _vddNoteLabel = MakeLabel("扩展模式需要一块虚拟显示器。安装一次即可，之后点“添加虚拟屏”会自动出现在显示器列表里。", 8.2F, Palette.Dim);
+        _vddNoteLabel.Location = new Point(22, 66);
+        _vddNoteLabel.AutoSize = false;
+        _vddNoteLabel.Height = 34;
+        _vddNoteLabel.Width = card.Width - 44;
+        _vddNoteLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+        var buttons = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            AutoSize = true,
+            Location = new Point(20, 112),
+            BackColor = Palette.Card
+        };
+        _installVddButton = new UiButton { Text = "安装虚拟显示器", Size = new Size(126, 38) };
+        _installVddButton.Click += delegate { InstallVirtualDisplay(); };
+        _addVddButton = new UiButton { Text = "添加虚拟屏", Size = new Size(106, 38) };
+        _addVddButton.Click += delegate { AddVirtualDisplay(); };
+        _removeVddButton = new UiButton { Text = "移除虚拟屏", Size = new Size(106, 38), Danger = true };
+        _removeVddButton.Click += delegate { RemoveVirtualDisplay(); };
+        var refresh = new UiButton { Text = "刷新列表", Size = new Size(96, 38) };
+        refresh.Click += delegate { RefreshMonitors(false); };
+        buttons.Controls.Add(_installVddButton);
+        buttons.Controls.Add(_addVddButton);
+        buttons.Controls.Add(_removeVddButton);
+        buttons.Controls.Add(refresh);
+
+        card.Controls.Add(title);
+        card.Controls.Add(_vddStatusLabel);
+        card.Controls.Add(_vddNoteLabel);
+        card.Controls.Add(buttons);
+        return card;
+    }
+
+    private static Label MakeLabel(string text, float size, Color color, FontStyle style = FontStyle.Regular)
+    {
+        return new Label
+        {
+            Text = text,
+            Font = new Font("Microsoft YaHei UI", size, style),
+            ForeColor = color,
+            AutoSize = true,
+            BackColor = Color.Transparent
+        };
+    }
+
+    private static Label MakeFieldLabel(string text)
+    {
+        return new Label
+        {
+            Text = text,
+            Dock = DockStyle.Fill,
+            Font = new Font("Microsoft YaHei UI", 8.8F),
+            ForeColor = Palette.Muted,
+            TextAlign = ContentAlignment.MiddleLeft,
+            BackColor = Palette.Card
+        };
+    }
+
+    private void ResizeCards()
+    {
+        if (_flow == null) return;
+        int width = _flow.ClientSize.Width - 2;
+        if (_flow.VerticalScroll.Visible) width -= SystemInformation.VerticalScrollBarWidth;
+        width = Math.Max(640, width - 4);
+        foreach (Control c in _flow.Controls) c.Width = width;
+        _flow.Width = width;
+        if (_vddNoteLabel != null) _vddNoteLabel.Width = Math.Max(300, width - 44);
+        _flow.Height = _flow.Controls.Count > 0
+            ? _flow.Controls.Cast<Control>().Sum(c => c.Height + c.Margin.Vertical) + 4
+            : _flow.Height;
+    }
+
+    private void StartServer()
+    {
+        if (_server.IsRunning) return;
+        try
+        {
+            _server.Start(_settings.Port, _settings.Pin);
+            _servicePill.TextValue = "服务运行中";
+            _servicePill.DotColor = Palette.Green;
+            _servicePill.TextColor = Palette.Green;
+            _serviceButton.Text = "停止服务";
+            _serviceButton.Accent = false;
+            _serviceButton.Danger = true;
+            UpdateUrl();
+            _logLabel.Text = "服务已启动，等待 iPad 连接…";
+        }
+        catch (SocketException ex)
+        {
+            _servicePill.TextValue = "端口被占用";
+            _servicePill.DotColor = Palette.Red;
+            _servicePill.TextColor = Palette.Red;
+            _serviceButton.Text = "重试启动";
+            _serviceButton.Accent = true;
+            _serviceButton.Danger = false;
+            _logLabel.Text = "启动失败：端口 " + _settings.Port + " 被占用（" + ex.Message + "）";
+            MessageBox.Show(this, "端口 " + _settings.Port + " 被占用，无法启动服务。\r\n请关闭占用该端口的程序后重试。",
+                "PadScreen", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        catch (Exception ex)
+        {
+            _servicePill.TextValue = "启动失败";
+            _servicePill.DotColor = Palette.Red;
+            _servicePill.TextColor = Palette.Red;
+            _logLabel.Text = "启动失败：" + ex.Message;
+        }
+    }
+
+    private void ToggleServer()
+    {
+        if (_server.IsRunning)
+        {
+            _server.Stop();
+            _servicePill.TextValue = "服务已停止";
+            _servicePill.DotColor = Palette.Amber;
+            _servicePill.TextColor = Palette.Amber;
+            _serviceButton.Text = "启动服务";
+            _serviceButton.Accent = true;
+            _serviceButton.Danger = false;
+            _logLabel.Text = "服务已停止。iPad 无法连接。";
+        }
+        else
+        {
+            StartServer();
+        }
+        UpdateAll();
+    }
+
+    private void UpdateAll()
+    {
+        if (IsDisposed) return;
+        _pinDisplay.Pin = _settings.Pin;
+        _addressLabel.Text = _url;
+        int clients = _server.ClientCount;
+        _statsLabel.Text = clients + " 台设备 · " + Fmt(_capture.CurrentFps, 0) + " FPS · " + Fmt(_lastStats != null ? _lastStats.Mbps : 0, 1) + " Mbps";
+        if (_lastStats != null)
+            _headerSub.Text = "推流 " + _lastStats.Width + "×" + _lastStats.Height + " · 画质 " + _lastStats.Quality + " · 编码 " + Fmt(_lastStats.EncodeMs, 1) + " ms";
+        else if (_current != null)
+            _headerSub.Text = "目标 " + Math.Min(_capture.MaxWidth, _current.Bounds.Width) + "px · " + _capture.TargetFps + " FPS";
+        UpdateVddStatus();
+        _addVddButton.Enabled = true;
+        _removeVddButton.Enabled = _vdd != null && _vdd.Installed;
+    }
+
+    private void TickUi()
+    {
+        if (IsDisposed) return;
+        if (_lastStats != null)
+        {
+            int clients = _server.ClientCount;
+            _statsLabel.Text = clients + " 台设备 · " + Fmt(_lastStats.Fps, 0) + " FPS · " + Fmt(_lastStats.Mbps, 1) + " Mbps";
+        }
+        var sig = string.Join("|", _monitors.Select(m => m.DeviceName + ":" + m.Bounds));
+        var now = MonitorService.GetMonitors();
+        var newSig = string.Join("|", now.Select(m => m.DeviceName + ":" + m.Bounds));
+        if (newSig != sig)
+        {
+            RefreshMonitors(true);
+            RefreshVddAsync();
+        }
+        if (_vdd == null) RefreshVddAsync();
+        UpdateVddStatus();
+    }
+
+    private void UpdateVddStatus()
+    {
+        if (_vdd == null)
+        {
+            _vddStatusLabel.Text = "正在检测虚拟显示器…";
+            _vddStatusLabel.ForeColor = Palette.Muted;
+            _removeVddButton.Enabled = false;
+            return;
+        }
+        bool hasVirtual = _monitors.Any(m => m.IsVirtual);
+        if (_vdd.Installed)
+        {
+            string firstLine = string.IsNullOrWhiteSpace(_vdd.StatusText) ? "" : _vdd.StatusText.Split('\n')[0].Trim();
+            _vddStatusLabel.Text = hasVirtual ? "已连接虚拟显示器 · " + firstLine : "驱动已安装 · 尚未添加虚拟屏";
+            _vddStatusLabel.ForeColor = hasVirtual ? Palette.Green : Palette.Cyan;
+            _installVddButton.Text = "打开控制面板";
+        }
+        else
+        {
+            _vddStatusLabel.Text = "未安装 · 扩展模式需要一次性安装虚拟显示器驱动";
+            _vddStatusLabel.ForeColor = Palette.Amber;
+            _installVddButton.Text = "安装虚拟显示器";
+        }
+        _removeVddButton.Enabled = _vdd.Installed;
+    }
+
+    private void RefreshMonitors(bool preserveSelection)
+    {
+        string wanted = preserveSelection && _current != null ? _current.DeviceName : _settings.MonitorDevice;
+        var list = MonitorService.GetMonitors();
+        _monitors.Clear();
+        _monitors.AddRange(list);
+        _monitorSignature = string.Join("|", list.Select(m => m.DeviceName + ":" + m.Bounds));
+
+        _syncing = true;
+        var labels = _monitors.Select((m, i) => (i + 1) + "  " + m.Label).ToList();
+        _displayCombo.SetItems(labels, 0);
+        var target = MonitorService.Find(_monitors, wanted);
+        if (target == null && _current != null) target = MonitorService.Find(_monitors, _current.DeviceName);
+        int idx = target != null ? _monitors.IndexOf(target) : 0;
+        _displayCombo.SelectedIndex = idx;
+        _syncing = false;
+
+        if (idx >= 0 && idx < _monitors.Count)
+        {
+            _current = _monitors[idx];
+            _capture.SetMonitor(_current);
+            _input.Monitor = _current;
+            _settings.MonitorDevice = _current.DeviceName;
+            SaveSettings();
+        }
+
+        bool hasVirtual = _monitors.Any(m => m.IsVirtual);
+        if (hasVirtual && _modeCombo.SelectedIndex != 1)
+        {
+            _syncing = true;
+            _modeCombo.SelectedIndex = 1;
+            _syncing = false;
+        }
+        if (!hasVirtual && _modeCombo.SelectedIndex == 1)
+        {
+            _syncing = true;
+            _modeCombo.SelectedIndex = 0;
+            _syncing = false;
+        }
+        UpdateUrl();
+        UpdateAll();
+    }
+
+    private void OnDisplayChanged()
+    {
+        if (_syncing) return;
+        int idx = _displayCombo.SelectedIndex;
+        if (idx < 0 || idx >= _monitors.Count) return;
+        _current = _monitors[idx];
+        _capture.SetMonitor(_current);
+        _input.Monitor = _current;
+        _settings.MonitorDevice = _current.DeviceName;
+        SaveSettings();
+        _syncing = true;
+        _modeCombo.SelectedIndex = _current.IsVirtual ? 1 : (_current.IsPrimary ? 0 : _modeCombo.SelectedIndex);
+        _syncing = false;
+        _logLabel.Text = "已切换到 " + _current.Label;
+        UpdateAll();
+    }
+
+    private void OnModeChanged()
+    {
+        if (_syncing) return;
+        if (_modeCombo.SelectedIndex == 1)
+        {
+            var virt = _monitors.FirstOrDefault(m => m.IsVirtual);
+            if (virt == null)
+            {
+                _logLabel.Text = "还没有虚拟显示器。请先点“安装虚拟显示器”，再点“添加虚拟屏”。";
+                _syncing = true;
+                _modeCombo.SelectedIndex = 0;
+                _syncing = false;
+                UpdateVddStatus();
+                return;
+            }
+            int idx = _monitors.IndexOf(virt);
+            _syncing = true;
+            _displayCombo.SelectedIndex = idx;
+            _syncing = false;
+            _current = virt;
+            _capture.SetMonitor(virt);
+            _input.Monitor = virt;
+            _settings.MonitorDevice = virt.DeviceName;
+            SaveSettings();
+            _logLabel.Text = "扩展模式：iPad 显示虚拟屏 " + virt.DeviceName;
+        }
+        else
+        {
+            var primary = _monitors.FirstOrDefault(m => m.IsPrimary) ?? _monitors.FirstOrDefault();
+            if (primary != null)
+            {
+                _syncing = true;
+                _displayCombo.SelectedIndex = _monitors.IndexOf(primary);
+                _syncing = false;
+                _current = primary;
+                _capture.SetMonitor(primary);
+                _input.Monitor = primary;
+                _settings.MonitorDevice = primary.DeviceName;
+                SaveSettings();
+                _logLabel.Text = "镜像模式：iPad 显示主屏";
+            }
+        }
+        UpdateAll();
+    }
+
+    private void ApplyFps()
+    {
+        int[] values = { 24, 30, 45, 60 };
+        int idx = Math.Max(0, Math.Min(values.Length - 1, _fpsCombo.SelectedIndex));
+        _settings.TargetFps = values[idx];
+        _capture.TargetFps = values[idx];
+        SaveSettings();
+    }
+
+    private void ApplyWidth()
+    {
+        int[] values = { 1280, 1600, 1920, 2560 };
+        int idx = Math.Max(0, Math.Min(values.Length - 1, _widthCombo.SelectedIndex));
+        _settings.MaxWidth = values[idx];
+        _capture.MaxWidth = values[idx];
+        SaveSettings();
+    }
+
+    private void ApplyLinkMode()
+    {
+        _settings.LinkMode = _linkCombo.SelectedIndex == 1 ? 1 : 0;
+        SaveSettings();
+        UpdateUrl();
+        UpdateAll();
+        _logLabel.Text = _settings.LinkMode == 1
+            ? "已切换到有线模式：请让 iPad 通过 USB-C 以太网/共享接入同一网段。"
+            : "已切换到无线模式：iPad 与电脑连接同一 Wi-Fi。";
+    }
+
+    private static int FpsIndex(int fps)
+    {
+        if (fps >= 60) return 3;
+        if (fps >= 45) return 2;
+        if (fps >= 30) return 1;
+        return 0;
+    }
+
+    private static int WidthIndex(int width)
+    {
+        if (width >= 2560) return 3;
+        if (width >= 1920) return 2;
+        if (width >= 1600) return 1;
+        return 0;
+    }
+
+    private void RefreshPin()
+    {
+        _settings.Pin = AppSettings.NewPin();
+        _server.Pin = _settings.Pin;
+        _pinDisplay.Pin = _settings.Pin;
+        SaveSettings();
+        _logLabel.Text = "PIN 已更新为 " + _settings.Pin + "，已连接的设备不受影响。";
+    }
+
+    private void UpdateUrl()
+    {
+        var ep = NetworkInfo.Pick(_settings.LinkMode);
+        _url = ep != null
+            ? "http://" + ep.IP + ":" + _settings.Port + "/"
+            : "http://127.0.0.1:" + _settings.Port + "/";
+        var all = NetworkInfo.GetEndpoints();
+        if (_addressLabel != null) _addressLabel.Text = _url;
+        if (_ipHint != null)
+        {
+            if (ep == null)
+            {
+                _ipHint.Text = "没有检测到可用的局域网 IPv4 地址，请检查 Wi-Fi / 网线。";
+            }
+            else if (_settings.LinkMode == 1 && !ep.Wired)
+            {
+                _ipHint.Text = "未检测到有线网卡，已回退到 " + ep.Kind + "（" + ep.IP + "）。请连接 USB-C 以太网/共享后点刷新。";
+            }
+            else
+            {
+                string others = string.Join(" · ", all.Where(e => e.IP != ep.IP).Select(e => e.IP + "(" + e.Kind + ")").Take(2));
+                _ipHint.Text = ep.Kind + " 地址 " + ep.IP + (string.IsNullOrEmpty(others) ? "" : "；其他：" + others);
+            }
+        }
+    }
+
+    private void CopyAddress()
+    {
+        try
+        {
+            string oneClick = _url + "?pin=" + _settings.Pin;
+            Clipboard.SetText(oneClick);
+            _logLabel.Text = "已复制一键连接地址（含 PIN）：" + oneClick;
+        }
+        catch (Exception ex)
+        {
+            _logLabel.Text = "复制失败：" + ex.Message;
+        }
+    }
+
+    private void OpenLocalPreview()
+    {
+        try
+        {
+            string local = "http://127.0.0.1:" + _settings.Port + "/?pin=" + _settings.Pin;
+            Process.Start(new ProcessStartInfo(local) { UseShellExecute = true });
+            _logLabel.Text = "已打开本机预览：" + local;
+        }
+        catch (Exception ex)
+        {
+            _logLabel.Text = "打开浏览器失败：" + ex.Message;
+        }
+    }
+
+    private void InstallVirtualDisplay()
+    {
+        if (_vdd != null && _vdd.Installed && !string.IsNullOrEmpty(_vdd.ControlPanelPath))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(_vdd.ControlPanelPath) { UseShellExecute = true });
+                _logLabel.Text = "已打开 Parsec 控制面板，请点 Add display 添加虚拟屏。";
+                return;
+            }
+            catch { }
+        }
+        string msg;
+        if (VirtualDisplayService.LaunchInstaller(out msg))
+        {
+            _logLabel.Text = msg;
+        }
+        else
+        {
+            _logLabel.Text = msg;
+            MessageBox.Show(this, msg, "PadScreen", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+    }
+
+    private async void AddVirtualDisplay()
+    {
+        _addVddButton.Enabled = false;
+        _logLabel.Text = "正在添加虚拟显示器…";
+        string msg = "";
+        await Task.Run(delegate { VirtualDisplayService.TryAdd(out msg); });
+        _logLabel.Text = msg;
+        await Task.Delay(1800);
+        RefreshMonitors(true);
+        RefreshVddAsync();
+        _addVddButton.Enabled = true;
+    }
+
+    private async void RemoveVirtualDisplay()
+    {
+        if (MessageBox.Show(this, "移除最后添加的虚拟显示器？\r\n如果 iPad 正在使用扩展屏，请先把窗口移回主屏。",
+            "PadScreen", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        _removeVddButton.Enabled = false;
+        string msg = "";
+        await Task.Run(delegate { VirtualDisplayService.TryRemove(out msg); });
+        _logLabel.Text = msg;
+        await Task.Delay(1200);
+        RefreshMonitors(true);
+        RefreshVddAsync();
+        _removeVddButton.Enabled = true;
+    }
+
+    private async void RefreshVddAsync()
+    {
+        if (_vddLoading) return;
+        _vddLoading = true;
+        try
+        {
+            var detected = await Task.Run(delegate { return VirtualDisplayService.Detect(); });
+            _vdd = detected;
+        }
+        finally
+        {
+            _vddLoading = false;
+        }
+        UpdateVddStatus();
+    }
+
+    private void SaveSettings()
+    {
+        _settings.Save();
+    }
+
+    private void SafeUpdate()
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try { BeginInvoke(new Action(UpdateAll)); } catch { }
+    }
+
+    private void SafeLog(string message)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try
+        {
+            BeginInvoke(new Action(delegate
+            {
+                if (_logLabel != null) _logLabel.Text = message;
+            }));
+        }
+        catch { }
+    }
+
+    private void RestoreFromTray()
+    {
+        Show();
+        WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    private void LogGeometry()
+    {
+        try
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("time=" + DateTime.Now.ToString("HH:mm:ss"));
+            sb.AppendLine("awareness=" + Native.GetAwarenessFromDpiAwarenessContext(Native.GetThreadDpiAwarenessContext()));
+            sb.AppendLine("dpiSystem=" + Native.GetDpiForSystem() + " dpiWindow=" + Native.GetDpiForWindow(Handle));
+            sb.AppendLine("metrics=" + Native.GetSystemMetrics(Native.SM_XVIRTUALSCREEN) + "," + Native.GetSystemMetrics(Native.SM_YVIRTUALSCREEN)
+                + " " + Native.GetSystemMetrics(Native.SM_CXVIRTUALSCREEN) + "x" + Native.GetSystemMetrics(Native.SM_CYVIRTUALSCREEN));
+            foreach (var s in Screen.AllScreens)
+                sb.AppendLine("screen " + s.DeviceName + " " + s.Bounds + " primary=" + s.Primary);
+            foreach (var m in _monitors)
+                sb.AppendLine("monitor " + m.DeviceName + " " + m.Bounds + " primary=" + m.IsPrimary);
+            Native.POINT p;
+            Native.GetCursorPos(out p);
+            sb.AppendLine("cursor=" + p.X + "," + p.Y);
+            File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "geometry.log"), sb.ToString() + "\r\n");
+        }
+        catch { }
+    }
+
+    private void OnClosing(object sender, FormClosingEventArgs e)
+    {
+        if (!_reallyExit && e.CloseReason == CloseReason.UserClosing && _tray != null)
+        {
+            // 直接关闭就是退出；保留托盘图标只用于最小化。
+        }
+        _reallyExit = true;
+        _uiTimer?.Stop();
+        try { _server.Dispose(); } catch { }
+        try { _capture.Dispose(); } catch { }
+        if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
+        _settings.Save();
+    }
+
+    private static string Fmt(double v, int digits)
+    {
+        return v.ToString("F" + digits, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static Icon LoadAppIcon()
+    {
+        try
+        {
+            string disk = Path.Combine(AppContext.BaseDirectory, "padscreen.ico");
+            if (File.Exists(disk))
+            {
+                return new Icon(disk);
+            }
+        }
+        catch (Exception ex) { LogIcon("disk failed: " + ex.Message); }
+
+        try
+        {
+            using (var s = typeof(MainForm).Assembly.GetManifestResourceStream("PadScreen.AppIcon"))
+            {
+                if (s != null)
+                {
+                    var ico = new Icon(s);
+                    LogIcon("embedded ok " + ico.Width + "x" + ico.Height);
+                    return ico;
+                }
+                LogIcon("embedded resource missing");
+            }
+        }
+        catch (Exception ex) { LogIcon("embedded failed: " + ex.Message); }
+
+        try
+        {
+            var ico = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            if (ico != null) { LogIcon("exe icon"); return ico; }
+        }
+        catch (Exception ex) { LogIcon("exe failed: " + ex.Message); }
+        return SystemIcons.Application;
+    }
+
+    private static void LogIcon(string message)
+    {
+        try
+        {
+            File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "icon.log"),
+                DateTime.Now.ToString("HH:mm:ss") + " " + message + "\r\n");
+        }
+        catch { }
+    }
+
+    private static Image LoadLogoBitmap()
+    {
+        try
+        {
+            var ico = LoadAppIcon();
+            return ico.ToBitmap();
+        }
+        catch { return null; }
+    }
+}

@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\padscreen.ico</ApplicationIcon>
+    <AssemblyName>PadScreen</AssemblyName>
+    <RootNamespace>PadScreen</RootNamespace>
+    <Version>1.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Product>PadScreen</Product>
+    <Description>把 iPad 变成 Windows 的第二块屏</Description>
+    <Company>PadScreen</Company>
+    <Copyright>Copyright © 2026 PadScreen</Copyright>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>embedded</DebugType>
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="web\index.html" LogicalName="PadScreen.Web.index.html" />
+    <EmbeddedResource Include="web\manifest.webmanifest" LogicalName="PadScreen.Web.manifest.webmanifest" />
+    <EmbeddedResource Include="web\icon-180.png" LogicalName="PadScreen.Web.icon180" />
+    <EmbeddedResource Include="web\icon-512.png" LogicalName="PadScreen.Web.icon512" />
+    <EmbeddedResource Include="Assets\padscreen.ico" LogicalName="PadScreen.AppIcon" />
+    <None Include="Assets\padscreen.ico" />
+  </ItemGroup>
+
+</Project>
