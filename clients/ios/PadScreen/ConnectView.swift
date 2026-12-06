@@ -11,6 +11,7 @@ struct ConnectView: View {
     @State private var pin = ""
     @State private var errorText: String?
     @State private var didLoadSavedValues = false
+    @Environment(\.scenePhase) private var scenePhase
     @FocusState private var focusedField: Field?
 
     private enum Field: Hashable {
@@ -42,6 +43,9 @@ struct ConnectView: View {
         .onAppear {
             client.startUSB()
             loadSavedValuesIfNeeded()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { client.startUSB() }
         }
         .onChange(of: client.state) { newState in
             switch newState {
@@ -110,6 +114,8 @@ struct ConnectView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(Theme.accent.opacity(0.15), lineWidth: 1)
         )
+        .contentShape(Rectangle())
+        .onTapGesture { client.startUSB() }
     }
 
     // MARK: 连接表单

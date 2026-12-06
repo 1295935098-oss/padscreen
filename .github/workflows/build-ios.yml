@@ -36,6 +36,8 @@ jobs:
             "clients/ios/PadScreen/StreamClient.swift"
             "clients/ios/PadScreen/TouchSurface.swift"
             "clients/ios/PadScreen/Theme.swift"
+            "clients/ios/PadScreen/USBStreamServer.swift"
+            "clients/ios/PadScreen/SettingsView.swift"
             "clients/ios/PadScreen/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
           )
           for file in "${required[@]}"; do

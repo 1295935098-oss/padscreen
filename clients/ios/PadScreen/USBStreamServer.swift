@@ -17,6 +17,8 @@ final class USBStreamServer {
     private var connection: NWConnection?
     private var buffer = Data()
     private var running = false
+    private var shouldRun = false
+    private var retryWork: DispatchWorkItem?
 
     init(port: UInt16 = 8765) {
         self.port = port
@@ -24,10 +26,17 @@ final class USBStreamServer {
 
     func start() {
         queue.async { [weak self] in
-            guard let self, !self.running else { return }
+            guard let self else { return }
+            self.shouldRun = true
+            guard !self.running else { return }
+            self.retryWork?.cancel()
+            self.retryWork = nil
             self.running = true
             do {
-                let parameters = NWParameters.tcp
+                let tcp = NWProtocolTCP.Options()
+                tcp.noDelay = true
+                tcp.connectionTimeout = 5
+                let parameters = NWParameters(tls: nil, tcp: tcp)
                 parameters.allowLocalEndpointReuse = true
                 let listener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: self.port)!)
                 listener.stateUpdateHandler = { [weak self] state in
@@ -37,7 +46,10 @@ final class USBStreamServer {
                         self.onStateChange?(false, "USB 已就绪，插上数据线后电脑会自动连接")
                     case .failed(let error):
                         self.running = false
+                        self.listener?.cancel()
+                        self.listener = nil
                         self.onStateChange?(false, "USB 监听失败：\(error.localizedDescription)")
+                        self.scheduleRetry()
                     default:
                         break
                     }
@@ -50,20 +62,51 @@ final class USBStreamServer {
             } catch {
                 self.running = false
                 self.onStateChange?(false, "USB 监听启动失败：\(error.localizedDescription)")
+                self.scheduleRetry()
             }
         }
+    }
+
+    private func scheduleRetry() {
+        guard shouldRun else { return }
+        retryWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.shouldRun, !self.running else { return }
+            self.start()
+        }
+        retryWork = work
+        queue.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
     func stop() {
         queue.async { [weak self] in
             guard let self else { return }
+            self.shouldRun = false
+            self.retryWork?.cancel()
+            self.retryWork = nil
             self.running = false
-            self.connection?.cancel()
+            let old = self.connection
             self.connection = nil
+            old?.stateUpdateHandler = nil
+            old?.cancel()
+            self.listener?.stateUpdateHandler = nil
             self.listener?.cancel()
             self.listener = nil
             self.buffer.removeAll()
             self.onStateChange?(false, "USB 已停止")
+        }
+    }
+
+    /// 当前 TCP 连接僵死（有连接但无帧）时主动断开，让 Windows 的 ConnectLoop 重连。
+    func reconnect() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            guard let old = self.connection else { return }
+            self.connection = nil
+            self.buffer.removeAll()
+            old.stateUpdateHandler = nil
+            old.cancel()
+            self.onStateChange?(false, "USB 正在恢复…")
         }
     }
 
@@ -75,13 +118,19 @@ final class USBStreamServer {
     }
 
     private func accept(_ newConnection: NWConnection) {
-        connection?.cancel()
+        // 旧连接的 cancelled 回调可能在新连接 ready 之后才到；所有回调都必须校验身份，
+        // 绝不能无条件把 self.connection 置 nil，否则新连接会“显示已连接但发不出帧/输入”。
+        let old = connection
         connection = newConnection
         buffer.removeAll()
-        newConnection.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
+        old?.stateUpdateHandler = nil
+        old?.cancel()
+
+        newConnection.stateUpdateHandler = { [weak self, weak newConnection] state in
+            guard let self, let newConnection, self.connection === newConnection else { return }
             switch state {
             case .ready:
+                self.buffer.removeAll()
                 let ready = "{\"t\":\"usb_ready\",\"proto\":1,\"name\":\"iPad\"}"
                 if let data = ready.data(using: .utf8) {
                     self.send(type: 1, payload: data)
@@ -102,8 +151,8 @@ final class USBStreamServer {
     }
 
     private func receive(on connection: NWConnection) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, isComplete, error in
-            guard let self else { return }
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1024 * 1024) { [weak self, weak connection] data, _, isComplete, error in
+            guard let self, let connection, self.connection === connection else { return }
             if let data, !data.isEmpty {
                 self.buffer.append(data)
                 self.parseBuffer()

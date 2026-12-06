@@ -158,11 +158,36 @@ enum ConnectionState: Equatable {
 }
 
 /// 只把最新一帧交给 UIView，避免 SwiftUI 在 30fps 下反复刷新整棵视图树。
+/// push 可在解码队列调用；主线程最多排队一个更新，防止主线程卡顿时堆积整屏 UIImage。
 final class FrameStore {
     let images = PassthroughSubject<UIImage, Never>()
+    private let lock = NSLock()
+    private var latest: UIImage?
+    private var scheduled = false
+
+    var current: UIImage? {
+        lock.lock(); defer { lock.unlock() }
+        return latest
+    }
 
     func push(_ image: UIImage) {
-        images.send(image)
+        lock.lock()
+        latest = image
+        if scheduled {
+            lock.unlock()
+            return
+        }
+        scheduled = true
+        lock.unlock()
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let image = self.latest
+            self.scheduled = false
+            self.lock.unlock()
+            if let image { self.images.send(image) }
+        }
     }
 }
 
@@ -184,6 +209,7 @@ final class StreamClient: NSObject, ObservableObject {
     @Published private(set) var monitors: [MonitorOption] = []
     @Published private(set) var settingsApplyState: SettingsApplyState = .idle
     @Published private(set) var usbStatus: String = "USB 未启动"
+    @Published private(set) var linkLabel: String = ""
 
     let frames = FrameStore()
 
@@ -193,6 +219,8 @@ final class StreamClient: NSObject, ObservableObject {
     private var usbConnected = false
     private var transport = "wifi"
     private var usbLossWork: DispatchWorkItem?
+    private var settingsAckWork: DispatchWorkItem?
+    private var lastUsbRecovery = Date.distantPast
 
     // MARK: 私有状态（全部在主线程读写）
 
@@ -211,6 +239,7 @@ final class StreamClient: NSObject, ObservableObject {
     private var suspended = false
     private var resumeAfterForeground = false
     private var lastFrameAt = Date()
+    private let frameTimeLock = NSLock()
 
     private let receiveQueue = DispatchQueue(label: "com.padscreen.ws.receive")
     private let sendQueue = DispatchQueue(label: "com.padscreen.ws.send")
@@ -239,10 +268,12 @@ final class StreamClient: NSObject, ObservableObject {
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
 
         usbServer.onFrame = { [weak self] data in
-            DispatchQueue.main.async {
+            guard let self else { return }
+            // 解码入队不经过主线程；否则 60fps 下 SwiftUI 主线程会被一帧一帧拖慢。
+            self.markFrameReceived()
+            self.enqueueFrame(data)
+            DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.lastFrameAt = Date()
-                self.enqueueFrame(data)
                 if !self.state.isConnected { self.handleUSBOpen() }
             }
         }
@@ -275,7 +306,13 @@ final class StreamClient: NSObject, ObservableObject {
 
     /// 启动 USB 监听；RootView 出现时调用一次。插线后 Windows 端会自动连接。
     func startUSB() {
-        guard !usbEnabled else { return }
+        // 返回连接页后允许 USB 重新自动连接；manualDisconnect 只用于停止 Wi-Fi 重连。
+        manualDisconnect = false
+        suspended = false
+        if usbEnabled {
+            usbServer.start()
+            return
+        }
         usbEnabled = true
         usbStatus = "USB 启动中…"
         usbServer.start()
@@ -417,6 +454,12 @@ final class StreamClient: NSObject, ObservableObject {
         resumeAfterForeground = false
         suspended = false
         reconnectAttempt = 0
+        if transport == "usb" {
+            // 上次是 USB：先恢复 USB，不要同时发起 Wi-Fi 连接把 transport 抢回去。
+            usbStatus = "USB 正在恢复…"
+            state = .reconnecting(attempt: 1, delay: 0)
+            return
+        }
         state = .reconnecting(attempt: 1, delay: 0)
         startConnection()
     }
@@ -431,7 +474,7 @@ final class StreamClient: NSObject, ObservableObject {
 
         let newTask = session.webSocketTask(with: url)
         task = newTask
-        lastFrameAt = Date()
+        markFrameReceived()
         scheduleConnectTimeout(for: newTask)
         newTask.resume()
         receiveNext(on: newTask)
@@ -472,14 +515,22 @@ final class StreamClient: NSObject, ObservableObject {
         connectTimeoutWork?.cancel()
         connectTimeoutWork = nil
 
+        // USB 已经建立时，Wi-Fi 的迟到回调不能再把 transport 抢回 wifi。
+        if transport == "usb" && state.isConnected {
+            self.task = nil
+            task.cancel(with: .goingAway, reason: nil)
+            return
+        }
+
         guard !state.isConnected else { return }
 
         hasConnectedOnce = true
         reconnectAttempt = 0
         reconnectReason = ""
-        lastFrameAt = Date()
+        markFrameReceived()
         state = .connected
         transport = "wifi"
+        linkLabel = "Wi‑Fi"
         startPingTimer()
         startMonitorTimer()
     }
@@ -488,17 +539,27 @@ final class StreamClient: NSObject, ObservableObject {
         guard !manualDisconnect else { return }
         usbLossWork?.cancel()
         usbLossWork = nil
-        guard !state.isConnected || transport != "usb" else { return }
+        guard !state.isConnected || transport != "usb" else {
+            usbConnected = true
+            return
+        }
 
+        // 单通道原则：USB 一旦建立，立即关闭 Wi-Fi WebSocket 和重连定时器，
+        // 否则两路同时推流会双倍解码、抢 transport，表现为周期性卡顿。
         connectTimeoutWork?.cancel()
         connectTimeoutWork = nil
+        cancelPendingReconnect()
         pingTimer?.invalidate()
         pingTimer = nil
+        teardownSocket();
+
+        usbConnected = true
         hasConnectedOnce = true
         reconnectAttempt = 0
         reconnectReason = ""
-        lastFrameAt = Date()
+        markFrameReceived()
         transport = "usb"
+        linkLabel = "USB 数据线"
         state = .connected
         startMonitorTimer()
     }
@@ -568,8 +629,12 @@ final class StreamClient: NSObject, ObservableObject {
                     captureSettings.display = display
                     monitorName = Self.shortMonitorName(display)
                 }
+                settingsAckWork?.cancel()
+                settingsAckWork = nil
                 settingsApplyState = .succeeded
             } else {
+                settingsAckWork?.cancel()
+                settingsAckWork = nil
                 settingsApplyState = .failed(message)
             }
 
@@ -596,9 +661,13 @@ final class StreamClient: NSObject, ObservableObject {
 
     private func handleLoss(_ reason: String) {
         guard !manualDisconnect, !suspended else { return }
+        // USB 会话中 Wi-Fi 的迟到 close/错误不能打断当前投屏。
+        if transport == "usb" && state.isConnected { return }
 
         // 设置请求还没等到 ack 就断线时，让设置面板显示明确的结果，而不是一直转圈。
         if case .applying = settingsApplyState {
+            settingsAckWork?.cancel()
+            settingsAckWork = nil
             settingsApplyState = .failed("连接已断开，设置可能未生效。")
         }
 
@@ -665,19 +734,43 @@ final class StreamClient: NSObject, ObservableObject {
         }
     }
 
+    private func markFrameReceived() {
+        frameTimeLock.lock()
+        lastFrameAt = Date()
+        frameTimeLock.unlock()
+    }
+
+    private func frameAge() -> TimeInterval {
+        frameTimeLock.lock()
+        let age = Date().timeIntervalSince(lastFrameAt)
+        frameTimeLock.unlock()
+        return age
+    }
+
     private func startMonitorTimer() {
         monitorTimer?.invalidate()
 
         monitorTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self, self.state.isConnected else { return }
 
-            if Date().timeIntervalSince(self.lastFrameAt) > 30 {
-                if self.transport == "usb" {
-                    // USB 没有 WebSocket 可重连；直接提示，避免误触发 Wi-Fi 重连导致闪屏。
-                    self.state = .failed("USB 画面停滞超过 30 秒，请重新插拔数据线。")
-                } else {
-                    self.handleLoss("超过 30 秒没有收到画面，连接可能已断开。")
+            if self.transport == "usb" {
+                let age = self.frameAge()
+                if age > 3, self.usbConnected {
+                    // TCP 还连着但 iPad 长时间没收到帧：主动断开让 Windows 重连，
+                    // 这比用户手动插拔快，也不会立刻弹全屏错误。
+                    if self.lastUsbRecovery.timeIntervalSinceNow < -3 {
+                        self.lastUsbRecovery = Date()
+                        self.usbStatus = "USB 正在恢复…"
+                        self.usbServer.reconnect()
+                    }
                 }
+                if age > 10 {
+                    self.state = .failed("USB 画面停滞超过 10 秒，请重新插拔数据线。")
+                }
+                return
+            }
+            if self.frameAge() > 30 {
+                self.handleLoss("超过 30 秒没有收到画面，连接可能已断开。")
             }
         }
     }
@@ -737,7 +830,7 @@ final class StreamClient: NSObject, ObservableObject {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.task === task else { return }
 
-                self.lastFrameAt = Date()
+                self.markFrameReceived()
                 self.enqueueFrame(data)
 
                 if !self.state.isConnected {
@@ -848,8 +941,12 @@ final class StreamClient: NSObject, ObservableObject {
                         self.captureSettings.display = display
                         self.monitorName = Self.shortMonitorName(display)
                     }
+                    self.settingsAckWork?.cancel()
+                    self.settingsAckWork = nil
                     self.settingsApplyState = .succeeded
                 } else {
+                    self.settingsAckWork?.cancel()
+                    self.settingsAckWork = nil
                     self.settingsApplyState = .failed(message)
                 }
             }
@@ -1001,21 +1098,18 @@ final class StreamClient: NSObject, ObservableObject {
                 let displayImage = image.preparingForDisplay() ?? image
                 let decodedSize = image.size
 
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-
-                    // 服务端可能因为 maxw / 显示器 / 模式变化而改分辨率；
-                    // 用真实帧尺寸纠正 videoSize，触摸坐标与 letterbox 才能跟上新比例。
-                    if decodedSize.width > 0, decodedSize.height > 0 {
+                // 服务端可能因为 maxw / 显示器 / 模式变化而改分辨率；
+                // 用真实帧尺寸纠正 videoSize，触摸坐标与 letterbox 才能跟上新比例。
+                if decodedSize.width > 0, decodedSize.height > 0 {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
                         let changed = abs(self.videoSize.width - decodedSize.width) > 0.5
                             || abs(self.videoSize.height - decodedSize.height) > 0.5
-                        if changed {
-                            self.videoSize = decodedSize
-                        }
+                        if changed { self.videoSize = decodedSize }
                     }
-
-                    self.frames.push(displayImage)
                 }
+                // FrameStore 自己在主线程只保留最新一张，不随解码帧数堆积。
+                self.frames.push(displayImage)
             }
         }
     }
@@ -1037,6 +1131,16 @@ final class StreamClient: NSObject, ObservableObject {
             mode: mode,
             display: display
         )
+
+        settingsAckWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if case .applying = self.settingsApplyState {
+                self.settingsApplyState = .failed("Windows 端 5 秒内没有确认，设置可能未生效。")
+            }
+        }
+        settingsAckWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
 
         settingsApplyState = .applying
         send([

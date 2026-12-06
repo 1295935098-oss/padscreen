@@ -64,6 +64,12 @@ struct SettingsView: View {
         .onChange(of: mode) { _ in
             normalizeDisplay()
         }
+        .onChange(of: display) { _ in
+            if let m = client.monitors.first(where: { $0.name == display }) {
+                let derived: CaptureMode = m.isPrimary ? .mirror : .extend
+                if mode != derived { mode = derived }
+            }
+        }
         .onChange(of: client.monitors) { _ in
             normalizeDisplay()
         }
@@ -215,7 +221,7 @@ struct SettingsView: View {
 
             if extendUnavailable {
                 banner(
-                    "未检测到虚拟显示器。扩展模式需要先在 Windows 端安装并添加虚拟屏，然后重新连接或重新打开本面板。",
+                    "未检测到第二块屏。扩展模式需要先在 Windows 端安装并添加虚拟屏，然后重新连接或重新打开本面板。",
                     color: Theme.warning,
                     icon: "exclamationmark.triangle.fill"
                 )
@@ -273,8 +279,8 @@ struct SettingsView: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(Color.white.opacity(0.08), lineWidth: 1)
                 )
-                .disabled(mode == .extend)
-                .opacity(mode == .extend ? 0.55 : 1)
+                // display 是唯一真相：选主屏=镜像，选非主屏=扩展，不再因为切模式把选择器禁用。
+                .opacity(1)
             }
         }
     }
@@ -308,12 +314,12 @@ struct SettingsView: View {
         client.settingsApplyState == .applying
     }
 
-    private var hasVirtualMonitor: Bool {
-        client.monitors.contains(where: { $0.isVirtual })
+    private var hasExtendTarget: Bool {
+        client.monitors.contains(where: { !$0.isPrimary })
     }
 
     private var extendUnavailable: Bool {
-        mode == .extend && !hasVirtualMonitor
+        mode == .extend && !hasExtendTarget
     }
 
     private var applyDisabled: Bool {
@@ -342,7 +348,12 @@ struct SettingsView: View {
 
         let resolvedDisplay: String
         if mode == .extend {
-            resolvedDisplay = client.monitors.first(where: { $0.isVirtual })?.name ?? display
+            // 优先保留用户当前选中的非主屏；没有选中时才回退到任意非主屏。
+            if let chosen = client.monitors.first(where: { $0.name == display && !$0.isPrimary }) {
+                resolvedDisplay = chosen.name
+            } else {
+                resolvedDisplay = client.monitors.first(where: { !$0.isPrimary })?.name ?? display
+            }
         } else {
             resolvedDisplay = display
         }
@@ -366,9 +377,10 @@ struct SettingsView: View {
         guard !client.monitors.isEmpty else { return }
 
         if mode == .extend {
-            if let virtual = client.monitors.first(where: { $0.isVirtual }) {
-                display = virtual.name
-            }
+            let target = client.monitors.first(where: { $0.name == display && !$0.isPrimary })
+                ?? client.monitors.first(where: { $0.isVirtual })
+                ?? client.monitors.first(where: { !$0.isPrimary })
+            if let target { display = target.name }
             return
         }
 

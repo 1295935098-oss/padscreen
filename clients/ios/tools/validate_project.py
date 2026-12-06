@@ -202,6 +202,8 @@ def validate_swift() -> None:
         "StreamClient.swift",
         "TouchSurface.swift",
         "Theme.swift",
+        "USBStreamServer.swift",
+        "SettingsView.swift",
     }
     check(expected.issubset({path.name for path in swift_files}), "all required Swift files exist")
 

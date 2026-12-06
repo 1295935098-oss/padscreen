@@ -40,6 +40,8 @@ struct FrameImageView: UIViewRepresentable {
         private var cancellable: AnyCancellable?
 
         func bind(to imageView: UIImageView, store: FrameStore) {
+            // 切换页面时第一帧可能早于 bind 到达，先补上当前最新画面，避免闪黑。
+            imageView.image = store.current
             cancellable = store.images
                 .receive(on: DispatchQueue.main)
                 .sink { [weak imageView] image in
@@ -66,6 +68,7 @@ struct StreamView: View {
 
             FrameImageView(store: client.frames)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
                 .ignoresSafeArea()
 
             TouchSurface(client: client, videoSize: client.videoSize, mode: $mode)
@@ -79,6 +82,7 @@ struct StreamView: View {
             }
         }
         .background(Color.black)
+        .clipped()
         .statusBar(hidden: true)
         .hideSystemOverlaysIfAvailable()
         .onAppear {
@@ -364,6 +368,9 @@ struct StreamView: View {
     private var subtitle: String {
         var parts: [String] = []
 
+        if !client.linkLabel.isEmpty {
+            parts.append(client.linkLabel)
+        }
         if !client.monitorName.isEmpty {
             parts.append(client.monitorName)
         }
