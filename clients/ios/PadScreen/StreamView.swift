@@ -14,11 +14,23 @@ struct FrameImageView: UIViewRepresentable {
         imageView.backgroundColor = .black
         imageView.clipsToBounds = true
         imageView.isUserInteractionEnabled = false
+        // 关键：让 UIImageView 跟随 SwiftUI 给它的容器伸缩，而不是按图片 intrinsic size
+        // 反向撑大布局（否则会出现画面被裁切、只显示局部或比例异常）。
+        imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        imageView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        imageView.setContentHuggingPriority(.defaultLow, for: .vertical)
+        imageView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        imageView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         context.coordinator.bind(to: imageView, store: store)
         return imageView
     }
 
-    func updateUIView(_ uiView: UIImageView, context: Context) {}
+    func updateUIView(_ uiView: UIImageView, context: Context) {
+        // SwiftUI 重排时保持等比缩放（letterbox），不裁切、不按 intrinsic size 布局。
+        if uiView.contentMode != .scaleAspectFit {
+            uiView.contentMode = .scaleAspectFit
+        }
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -45,6 +57,7 @@ struct StreamView: View {
 
     @StateObject private var chrome = ChromeVisibility()
     @State private var mode: TouchMode = .direct
+    @State private var showingSettings = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -52,6 +65,7 @@ struct StreamView: View {
             Color.black.ignoresSafeArea()
 
             FrameImageView(store: client.frames)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea()
 
             TouchSurface(client: client, videoSize: client.videoSize, mode: $mode)
@@ -60,7 +74,7 @@ struct StreamView: View {
             chromeLayer
             edgeRevealLayer
 
-            if client.state.isBusy {
+            if client.state.isBusy || isFailed {
                 reconnectOverlay
             }
         }
@@ -90,6 +104,15 @@ struct StreamView: View {
                 client.resumeAfterBackground()
             default:
                 break
+            }
+        }
+        .sheet(isPresented: $showingSettings) {
+            SettingsView(client: client)
+        }
+        .onChange(of: showingSettings) { presented in
+            // 关闭设置面板后重新显示工具栏，并重新开始自动淡出计时。
+            if !presented {
+                chrome.poke()
             }
         }
     }
@@ -151,6 +174,17 @@ struct StreamView: View {
             }
             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
             .lineLimit(1)
+
+            Button(action: openSettings) {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.9))
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(Color.white.opacity(0.12)))
+                    .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("推流设置")
 
             StatusDot(color: statusColor)
                 .accessibilityLabel(client.state.shortLabel)
@@ -313,9 +347,16 @@ struct StreamView: View {
             return "正在重新建立连接…"
         case .connecting:
             return "正在连接 Windows，请稍候。"
+        case .failed(let message):
+            return message
         default:
             return ""
         }
+    }
+
+    private var isFailed: Bool {
+        if case .failed = client.state { return true }
+        return false
     }
 
     // MARK: 辅助
@@ -347,6 +388,11 @@ struct StreamView: View {
         case .idle:
             return Theme.textTertiary
         }
+    }
+
+    private func openSettings() {
+        chrome.poke()
+        showingSettings = true
     }
 
     private func exitStream() {

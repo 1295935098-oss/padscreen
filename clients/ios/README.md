@@ -1,6 +1,6 @@
 # PadScreen for iPad / iPhone
 
-PadScreen 的 iPad 原生客户端。Windows 端通过局域网持续推送 JPEG 帧，iPad 负责全屏显示，并把触摸、滚动换算成鼠标事件回传。支持**无线 Wi-Fi** 与**有线（USB-C 以太网 / USB 网络共享）**两种接入；有线是让 iPad 接入电脑所在局域网，**不是用数据线把 iPad 直接连电脑**。本目录只包含 iOS 客户端；Windows 端位于 `../../src/PadScreen.Windows`。
+PadScreen 的 iOS / iPadOS 原生客户端（iPad + iPhone）。Windows 端通过局域网持续推送 JPEG 帧，客户端负责全屏显示，并把触摸、滚动换算成鼠标事件回传。支持**无线 Wi-Fi** 与**有线（USB-C 以太网 / USB 网络共享）**两种接入；有线是让 iPad 接入电脑所在局域网，**不是用数据线把 iPad 直接连电脑**。本目录只包含 iOS 客户端；Windows 端位于 `../../src/PadScreen.Windows`。
 
 - 最低系统：iOS / iPadOS 15.0
 - 设备：iPad 与 iPhone（`TARGETED_DEVICE_FAMILY = 1,2`）
@@ -156,7 +156,7 @@ PadScreen 的 iPad 端只通过 `IP:8765` 建立连接，不区分物理链路�
 
 ```bash
 brew install xcodegen
-cd ipad
+cd clients/ios
 xcodegen generate
 open PadScreen.xcodeproj
 ```
@@ -176,7 +176,7 @@ xcodebuild \
   build
 ```
 
-没有 Mac 时，可以先跑静态校验（需要 PyYAML）：
+没有 Mac 时，可以在仓库根目录先跑静态校验（需要 PyYAML）：
 
 ```bash
 python clients/ios/tools/validate_project.py

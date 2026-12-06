@@ -26,6 +26,7 @@ struct ConnectView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 20) {
                         header
+                        usbCard
                         formCard
                         hintCard
                         footer
@@ -38,7 +39,10 @@ struct ConnectView: View {
                 }
             }
         }
-        .onAppear(perform: loadSavedValuesIfNeeded)
+        .onAppear {
+            client.startUSB()
+            loadSavedValuesIfNeeded()
+        }
         .onChange(of: client.state) { newState in
             switch newState {
             case .connected:
@@ -77,6 +81,35 @@ struct ConnectView: View {
             }
         }
         .padding(.bottom, 4)
+    }
+
+    private var usbCard: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "link")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("USB 数据线直连")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                Text(client.usbStatus)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(2)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Theme.accent.opacity(0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Theme.accent.opacity(0.15), lineWidth: 1)
+        )
     }
 
     // MARK: 连接表单

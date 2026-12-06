@@ -24,6 +24,102 @@ struct StreamStats: Equatable {
     var clients: Int = 0
 }
 
+// MARK: - 推流设置模型（与 Windows 端 settings 协议一一对应）
+
+enum CaptureMode: String, CaseIterable, Identifiable {
+    case mirror
+    case extend
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .mirror:
+            return "镜像"
+        case .extend:
+            return "扩展"
+        }
+    }
+
+    var hint: String {
+        switch self {
+        case .mirror:
+            return "把 Windows 主屏画面完整镜像到平板。"
+        case .extend:
+            return "把平板当作 Windows 的第二块屏，需要先创建虚拟显示器。"
+        }
+    }
+}
+
+struct CaptureSettings: Equatable {
+    /// 服务端协议允许的取值；Windows 端 UI 也是这四档。
+    static let fpsOptions = [24, 30, 45, 60]
+    static let maxwOptions = [1280, 1600, 1920, 2560]
+    static let qualityRange = 35...90
+
+    var fps: Int = 30
+    var maxw: Int = 1920
+    var quality: Int = 72
+    var mode: CaptureMode = .mirror
+    var display: String = ""
+
+    /// 服务端返回的数值可能不在选项里（例如旧版本自定义值），选最接近的一档，
+    /// 避免 SwiftUI Picker 没有匹配项而显示成空白。
+    static func nearestFps(_ value: Int) -> Int {
+        fpsOptions.min(by: { abs($0 - value) < abs($1 - value) }) ?? 30
+    }
+
+    static func nearestMaxw(_ value: Int) -> Int {
+        maxwOptions.min(by: { abs($0 - value) < abs($1 - value) }) ?? 1920
+    }
+
+    static func clampQuality(_ value: Int) -> Int {
+        min(max(value, qualityRange.lowerBound), qualityRange.upperBound)
+    }
+}
+
+struct MonitorOption: Identifiable, Equatable {
+    let name: String
+    let label: String
+    let width: Int
+    let height: Int
+    let isPrimary: Bool
+    let isVirtual: Bool
+
+    var id: String { name }
+
+    /// Windows 的 DeviceName 形如 `\\.\DISPLAY1`，界面里只显示 DISPLAY1。
+    var shortName: String {
+        name.replacingOccurrences(of: "\\\\.\\", with: "")
+    }
+
+    /// label 由 Windows 端生成（适配器名 + 分辨率 + 主屏/虚拟标记），优先直接使用。
+    var title: String {
+        if !label.isEmpty {
+            return label
+        }
+
+        var parts = [shortName]
+        if width > 0, height > 0 {
+            parts.append("\(width)×\(height)")
+        }
+        if isPrimary {
+            parts.append("主屏")
+        }
+        if isVirtual {
+            parts.append("虚拟")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+enum SettingsApplyState: Equatable {
+    case idle
+    case applying
+    case succeeded
+    case failed(String)
+}
+
 enum ConnectionState: Equatable {
     case idle
     case connecting
@@ -83,7 +179,19 @@ final class StreamClient: NSObject, ObservableObject {
     @Published private(set) var reconnectReason: String = ""
     @Published private(set) var address: ServerAddress?
 
+    // 推流设置：来自 hello 的 settings/monitors，以及 settings/settings_ack 广播。
+    @Published private(set) var captureSettings = CaptureSettings()
+    @Published private(set) var monitors: [MonitorOption] = []
+    @Published private(set) var settingsApplyState: SettingsApplyState = .idle
+    @Published private(set) var usbStatus: String = "USB 未启动"
+
     let frames = FrameStore()
+
+    // USB 数据线直连：iPad 作为 TCP 服务端，Windows 通过 iproxy 连接。
+    private let usbServer = USBStreamServer()
+    private var usbEnabled = false
+    private var usbConnected = false
+    private var transport = "wifi"
 
     // MARK: 私有状态（全部在主线程读写）
 
@@ -128,6 +236,45 @@ final class StreamClient: NSObject, ObservableObject {
         queue.qualityOfService = .userInitiated
 
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
+
+        usbServer.onFrame = { [weak self] data in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.lastFrameAt = Date()
+                self.enqueueFrame(data)
+                if !self.state.isConnected { self.handleUSBOpen() }
+            }
+        }
+        usbServer.onText = { [weak self] text in
+            DispatchQueue.main.async { self?.handleUSBText(text) }
+        }
+        usbServer.onStateChange = { [weak self] connected, status in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.usbStatus = status
+                self.usbConnected = connected
+                if connected {
+                    self.handleUSBOpen()
+                } else if self.transport == "usb", self.state.isConnected {
+                    self.state = .failed("USB 已断开，请重新插上数据线")
+                }
+            }
+        }
+    }
+
+    /// 启动 USB 监听；RootView 出现时调用一次。插线后 Windows 端会自动连接。
+    func startUSB() {
+        guard !usbEnabled else { return }
+        usbEnabled = true
+        usbStatus = "USB 启动中…"
+        usbServer.start()
+    }
+
+    func stopUSB() {
+        usbEnabled = false
+        usbServer.stop()
+        usbConnected = false
+        usbStatus = "USB 已停止"
     }
 
     deinit {
@@ -135,6 +282,7 @@ final class StreamClient: NSObject, ObservableObject {
         monitorTimer?.invalidate()
         reconnectWork?.cancel()
         connectTimeoutWork?.cancel()
+        usbServer.stop()
         session?.invalidateAndCancel()
     }
 
@@ -212,6 +360,9 @@ final class StreamClient: NSObject, ObservableObject {
         self.monitorName = ""
         self.videoSize = .zero
         self.stats = StreamStats()
+        self.captureSettings = CaptureSettings()
+        self.monitors = []
+        self.settingsApplyState = .idle
 
         cancelPendingReconnect()
         stopTimers()
@@ -224,6 +375,9 @@ final class StreamClient: NSObject, ObservableObject {
         manualDisconnect = true
         suspended = false
         resumeAfterForeground = false
+        usbEnabled = false
+        usbServer.stop()
+        usbConnected = false
         cancelPendingReconnect()
         stopTimers()
         teardownSocket()
@@ -232,6 +386,7 @@ final class StreamClient: NSObject, ObservableObject {
     }
 
     func suspendForBackground() {
+        usbServer.stop()
         guard !manualDisconnect else { return }
         guard state.isConnected || state.isBusy else { return }
 
@@ -245,6 +400,7 @@ final class StreamClient: NSObject, ObservableObject {
     }
 
     func resumeAfterBackground() {
+        if usbEnabled { usbServer.start() }
         guard resumeAfterForeground, !manualDisconnect else { return }
 
         resumeAfterForeground = false
@@ -312,8 +468,92 @@ final class StreamClient: NSObject, ObservableObject {
         reconnectReason = ""
         lastFrameAt = Date()
         state = .connected
+        transport = "wifi"
         startPingTimer()
         startMonitorTimer()
+    }
+
+    private func handleUSBOpen() {
+        guard !manualDisconnect else { return }
+        guard !state.isConnected || transport != "usb" else { return }
+
+        connectTimeoutWork?.cancel()
+        connectTimeoutWork = nil
+        pingTimer?.invalidate()
+        pingTimer = nil
+        hasConnectedOnce = true
+        reconnectAttempt = 0
+        reconnectReason = ""
+        lastFrameAt = Date()
+        transport = "usb"
+        state = .connected
+        startMonitorTimer()
+    }
+
+    /// USB 通道的文本消息（Windows 端发来的 hello/stats/settings/ack）。
+    /// 这里不复用 parseText，因为它绑定 URLSessionWebSocketTask，USB 没有 task。
+    private func handleUSBText(_ text: String) {
+        guard let data = text.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let dict = object as? [String: Any],
+              let type = dict["t"] as? String else {
+            return
+        }
+
+        switch type {
+        case "hello":
+            let width = Self.number(dict["w"])
+            let height = Self.number(dict["h"])
+            let name = (dict["name"] as? String) ?? "Windows (USB)"
+            let monitorRaw = (dict["monitor"] as? String) ?? ""
+            let monitor = Self.shortMonitorName(monitorRaw)
+            let monitorOptions = Self.parseMonitors(dict["monitors"])
+            var patch = Self.SettingsPatch.parse(dict["settings"])
+            if patch.display == nil, !monitorRaw.isEmpty {
+                patch.display = monitorRaw
+            }
+            serverName = name
+            monitorName = monitor
+            monitors = monitorOptions
+            patch.apply(to: &captureSettings)
+            if width > 0, height > 0 {
+                videoSize = CGSize(width: CGFloat(width), height: CGFloat(height))
+            }
+            if !state.isConnected { handleUSBOpen() }
+
+        case "stats":
+            var newStats = StreamStats()
+            newStats.fps = Self.number(dict["fps"])
+            newStats.mbps = Self.number(dict["mbps"])
+            newStats.quality = Int(Self.number(dict["quality"]))
+            newStats.latencyMs = Int(Self.number(dict["ms"]))
+            newStats.clients = Int(Self.number(dict["clients"]))
+            stats = newStats
+
+        case "settings":
+            let patch = Self.SettingsPatch.parse(dict)
+            patch.apply(to: &captureSettings)
+            if let display = patch.display, !display.isEmpty {
+                monitorName = Self.shortMonitorName(display)
+            }
+
+        case "settings_ack":
+            let ok = Self.flag(dict["ok"])
+            let message = (dict["error"] as? String) ?? "Windows 端拒绝了这次设置。"
+            if ok {
+                if let fps = Self.optionalInt(dict["fps"]) { captureSettings.fps = fps }
+                if let maxw = Self.optionalInt(dict["maxw"]) { captureSettings.maxw = maxw }
+                if let quality = Self.optionalInt(dict["quality"]) {
+                    captureSettings.quality = CaptureSettings.clampQuality(quality)
+                }
+                settingsApplyState = .succeeded
+            } else {
+                settingsApplyState = .failed(message)
+            }
+
+        default:
+            break
+        }
     }
 
     private func handleClose(_ task: URLSessionWebSocketTask,
@@ -334,6 +574,11 @@ final class StreamClient: NSObject, ObservableObject {
 
     private func handleLoss(_ reason: String) {
         guard !manualDisconnect, !suspended else { return }
+
+        // 设置请求还没等到 ack 就断线时，让设置面板显示明确的结果，而不是一直转圈。
+        if case .applying = settingsApplyState {
+            settingsApplyState = .failed("连接已断开，设置可能未生效。")
+        }
 
         stopTimers()
         connectTimeoutWork?.cancel()
@@ -496,13 +741,23 @@ final class StreamClient: NSObject, ObservableObject {
             let name = (dict["name"] as? String) ?? "Windows"
             let monitorRaw = (dict["monitor"] as? String) ?? ""
             // Windows 的 DeviceName 常带 "\\.\" 前缀，工具栏里只显示 DISPLAY1。
-            let monitor = monitorRaw.replacingOccurrences(of: "\\\\.\\", with: "")
+            let monitor = Self.shortMonitorName(monitorRaw)
+            let monitors = Self.parseMonitors(dict["monitors"])
+            var patch = Self.SettingsPatch.parse(dict["settings"])
+            if patch.display == nil, !monitorRaw.isEmpty {
+                // hello.settings 不带 display，用当前推流的 monitor 字段补上，
+                // 这样设置面板第一次打开就能选中正确的显示器。
+                patch.display = monitorRaw
+            }
+            let settingsPatch = patch
 
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.task === task else { return }
 
                 self.serverName = name
                 self.monitorName = monitor
+                self.monitors = monitors
+                settingsPatch.apply(to: &self.captureSettings)
                 if width > 0, height > 0 {
                     self.videoSize = CGSize(width: CGFloat(width), height: CGFloat(height))
                 }
@@ -524,6 +779,45 @@ final class StreamClient: NSObject, ObservableObject {
                 self.stats = newStats
             }
 
+        case "settings":
+            // Windows 端在设置变化时广播的权威值（例如 Windows UI 里改了 FPS）。
+            let patch = Self.SettingsPatch.parse(dict)
+
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.task === task else { return }
+                patch.apply(to: &self.captureSettings)
+                if let display = patch.display, !display.isEmpty {
+                    self.monitorName = Self.shortMonitorName(display)
+                }
+            }
+
+        case "settings_ack":
+            let ok = Self.flag(dict["ok"])
+            let message = (dict["error"] as? String) ?? "Windows 端拒绝了这次设置。"
+            let fps = Self.optionalInt(dict["fps"])
+            let maxw = Self.optionalInt(dict["maxw"])
+            let quality = Self.optionalInt(dict["quality"])
+
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.task === task else { return }
+
+                if ok {
+                    // ack 里是服务端 clamp 之后的真实值，以它为准。
+                    if let fps = fps {
+                        self.captureSettings.fps = fps
+                    }
+                    if let maxw = maxw {
+                        self.captureSettings.maxw = maxw
+                    }
+                    if let quality = quality {
+                        self.captureSettings.quality = CaptureSettings.clampQuality(quality)
+                    }
+                    self.settingsApplyState = .succeeded
+                } else {
+                    self.settingsApplyState = .failed(message)
+                }
+            }
+
         default:
             break
         }
@@ -540,6 +834,97 @@ final class StreamClient: NSObject, ObservableObject {
             return Double(string) ?? 0
         }
         return 0
+    }
+
+    fileprivate static func optionalInt(_ value: Any?) -> Int? {
+        guard let value = value else { return nil }
+        if let number = value as? NSNumber {
+            return number.intValue
+        }
+        if let string = value as? String {
+            return Int(string)
+        }
+        return nil
+    }
+
+    fileprivate static func flag(_ value: Any?) -> Bool {
+        if let bool = value as? Bool {
+            return bool
+        }
+        if let number = value as? NSNumber {
+            return number.boolValue
+        }
+        return false
+    }
+
+    private static func shortMonitorName(_ raw: String) -> String {
+        raw.replacingOccurrences(of: "\\\\.\\", with: "")
+    }
+
+    /// hello.monitors：`[{"name":"\\\\.\\DISPLAY1","label":"...","w":2240,"h":1400,"primary":true,"virtual":false}]`
+    private static func parseMonitors(_ value: Any?) -> [MonitorOption] {
+        guard let list = value as? [Any] else { return [] }
+
+        return list.compactMap { item in
+            guard let dict = item as? [String: Any],
+                  let name = dict["name"] as? String,
+                  !name.isEmpty else {
+                return nil
+            }
+
+            return MonitorOption(
+                name: name,
+                label: (dict["label"] as? String) ?? "",
+                width: optionalInt(dict["w"]) ?? 0,
+                height: optionalInt(dict["h"]) ?? 0,
+                isPrimary: flag(dict["primary"]),
+                isVirtual: flag(dict["virtual"])
+            )
+        }
+    }
+
+    /// settings / hello.settings 的增量补丁：只覆盖消息里出现过的字段，
+    /// 避免旧服务端省略字段时把已有设置重置成默认值。
+    private struct SettingsPatch {
+        var fps: Int?
+        var maxw: Int?
+        var quality: Int?
+        var mode: CaptureMode?
+        var display: String?
+
+        static func parse(_ value: Any?) -> SettingsPatch {
+            guard let dict = value as? [String: Any] else { return SettingsPatch() }
+
+            var patch = SettingsPatch()
+            patch.fps = StreamClient.optionalInt(dict["fps"])
+            patch.maxw = StreamClient.optionalInt(dict["maxw"])
+            patch.quality = StreamClient.optionalInt(dict["quality"])
+            if let rawMode = dict["mode"] as? String {
+                patch.mode = CaptureMode(rawValue: rawMode)
+            }
+            if let display = dict["display"] as? String, !display.isEmpty {
+                patch.display = display
+            }
+            return patch
+        }
+
+        func apply(to settings: inout CaptureSettings) {
+            if let fps = fps {
+                settings.fps = max(5, min(60, fps))
+            }
+            if let maxw = maxw {
+                settings.maxw = max(640, min(2560, maxw))
+            }
+            if let quality = quality {
+                settings.quality = CaptureSettings.clampQuality(quality)
+            }
+            if let mode = mode {
+                settings.mode = mode
+            }
+            if let display = display {
+                settings.display = display
+            }
+        }
     }
 
     // MARK: JPEG 解码（只保留最新帧）
@@ -575,10 +960,62 @@ final class StreamClient: NSObject, ObservableObject {
 
             // 在后台队列完成解码，主线程只负责替换 UIImageView.image。
             let displayImage = image.preparingForDisplay() ?? image
+            let decodedSize = image.size
 
             DispatchQueue.main.async { [weak self] in
-                self?.frames.push(displayImage)
+                guard let self else { return }
+
+                // 服务端可能因为 maxw / 显示器 / 模式变化而改分辨率；
+                // 用真实帧尺寸纠正 videoSize，触摸坐标与 letterbox 才能跟上新比例。
+                if decodedSize.width > 0, decodedSize.height > 0 {
+                    let changed = abs(self.videoSize.width - decodedSize.width) > 0.5
+                        || abs(self.videoSize.height - decodedSize.height) > 0.5
+                    if changed {
+                        self.videoSize = decodedSize
+                    }
+                }
+
+                self.frames.push(displayImage)
             }
+        }
+    }
+
+    // MARK: 推流设置
+
+    /// 发送 settings 给 Windows 端。JSON 序列化与 socket 写入都在 sendQueue 上完成，
+    /// 主线程只负责校验参数和更新 UI 状态，不会被网络写入阻塞。
+    func applySettings(fps: Int, maxw: Int, quality: Int, mode: CaptureMode, display: String) {
+        guard state.isConnected else {
+            settingsApplyState = .failed("尚未连接 Windows，无法应用设置。")
+            return
+        }
+
+        let settings = CaptureSettings(
+            fps: CaptureSettings.nearestFps(fps),
+            maxw: CaptureSettings.nearestMaxw(maxw),
+            quality: CaptureSettings.clampQuality(quality),
+            mode: mode,
+            display: display
+        )
+
+        settingsApplyState = .applying
+        send([
+            "t": "settings",
+            "fps": settings.fps,
+            "maxw": settings.maxw,
+            "quality": settings.quality,
+            "mode": settings.mode.rawValue,
+            "display": settings.display
+        ])
+    }
+
+    /// 设置面板关闭后清掉上一次 ack 的结果，避免下次打开时显示过期错误/成功提示。
+    func clearSettingsFeedback() {
+        switch settingsApplyState {
+        case .succeeded, .failed:
+            settingsApplyState = .idle
+        case .idle, .applying:
+            break
         }
     }
 
@@ -614,8 +1051,19 @@ final class StreamClient: NSObject, ObservableObject {
     }
 
     private func send(_ payload: [String: Any]) {
-        guard state.isConnected, let task = task else { return }
+        guard state.isConnected else { return }
 
+        if transport == "usb" {
+            guard usbConnected,
+                  let data = try? JSONSerialization.data(withJSONObject: payload),
+                  let text = String(data: data, encoding: .utf8) else {
+                return
+            }
+            usbServer.sendText(text)
+            return
+        }
+
+        guard let task = task else { return }
         sendQueue.async {
             guard let data = try? JSONSerialization.data(withJSONObject: payload),
                   let text = String(data: data, encoding: .utf8) else {
