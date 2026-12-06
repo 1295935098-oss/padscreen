@@ -559,6 +559,15 @@ final class StreamClient: NSObject, ObservableObject {
                 if let quality = Self.optionalInt(dict["quality"]) {
                     captureSettings.quality = CaptureSettings.clampQuality(quality)
                 }
+                // USB 没有 settings 广播，ack 就是唯一回执；必须把 mode/display 也应用回去，
+                // 否则扩展成功后面板仍停在“镜像”。
+                if let modeRaw = dict["mode"] as? String, let mode = CaptureMode(rawValue: modeRaw) {
+                    captureSettings.mode = mode
+                }
+                if let display = dict["display"] as? String, !display.isEmpty {
+                    captureSettings.display = display
+                    monitorName = Self.shortMonitorName(display)
+                }
                 settingsApplyState = .succeeded
             } else {
                 settingsApplyState = .failed(message)
@@ -815,6 +824,8 @@ final class StreamClient: NSObject, ObservableObject {
             let fps = Self.optionalInt(dict["fps"])
             let maxw = Self.optionalInt(dict["maxw"])
             let quality = Self.optionalInt(dict["quality"])
+            let modeRaw = dict["mode"] as? String
+            let display = dict["display"] as? String
 
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.task === task else { return }
@@ -829,6 +840,13 @@ final class StreamClient: NSObject, ObservableObject {
                     }
                     if let quality = quality {
                         self.captureSettings.quality = CaptureSettings.clampQuality(quality)
+                    }
+                    if let modeRaw = modeRaw, let mode = CaptureMode(rawValue: modeRaw) {
+                        self.captureSettings.mode = mode
+                    }
+                    if let display = display, !display.isEmpty {
+                        self.captureSettings.display = display
+                        self.monitorName = Self.shortMonitorName(display)
                     }
                     self.settingsApplyState = .succeeded
                 } else {
