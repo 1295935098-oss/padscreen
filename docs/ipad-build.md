@@ -4,8 +4,6 @@
 
 ## 1. 范围与约束
 
-- 只修改 `padscreen/ipad/`、`padscreen/.github/workflows/`、`padscreen/docs/`。
-- 不触碰 `padscreen/src/PadScreen.Windows/`。
 - iOS 客户端无第三方依赖，最低 iOS 15.0，支持 iPad + iPhone。
 - 不提交 `PadScreen.xcodeproj`；XcodeGen 在本地或 CI 现场生成。
 - 所有局域网连接使用明文 `ws://`，因此 Info.plist 必须放开 ATS。
