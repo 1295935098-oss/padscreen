@@ -146,9 +146,11 @@ public sealed class UsbTransport : IDisposable
                 }
                 client.EndConnect(ar);
                 client.NoDelay = true;
+                client.SendTimeout = 10000;
                 int generation = Interlocked.Increment(ref _generation);
                 _client = client;
                 _stream = client.GetStream();
+                try { _stream.WriteTimeout = 10000; } catch { }
                 if (!WaitForUsbReady())
                 {
                     try { client.Close(); } catch { }
@@ -301,7 +303,12 @@ public sealed class UsbTransport : IDisposable
                 OutMessage msg = null;
                 lock (_outbox) { if (_queue.Count > 0) msg = _queue.Dequeue(); }
                 if (msg == null) break;
-                if (!WriteMessage(msg.Type, msg.Data)) break;
+                if (!WriteMessage(msg.Type, msg.Data))
+                {
+                    // 写入超时/对端关闭：主动断开，让 ConnectLoop 重新建立连接。
+                    Disconnect();
+                    break;
+                }
             }
         }
     }
