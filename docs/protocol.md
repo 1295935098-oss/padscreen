@@ -30,9 +30,10 @@ PIN 错误返回 HTTP `401`，并延迟 600ms；同一 IP 连续失败 5 次会�
   "protocol": 1,
   "server": { "platform": "windows", "port": 8765 },
   "transport": "wireless",
-  "transports": ["websocket"],
+  "transports": ["websocket", "usb"],
   "codec": "jpeg",
   "auth": "pin",
+  "usb": { "ipadPort": 8765, "hostPort": 18765, "requires": "Apple Mobile Device Service" },
   "clients": ["web", "ios", "android", "harmony", "desktop"],
   "features": { "touch": true, "scroll": true, "keyboard": false, "audio": false, "clipboard": false },
   "endpoints": { "web": "/", "health": "/health", "info": "/api/info", "websocket": "/ws" }
@@ -58,6 +59,10 @@ PIN 错误返回 HTTP `401`，并延迟 600ms；同一 IP 连续失败 5 次会�
   "transport": "wireless",
   "clientKind": "web",
   "features": { "touch": true, "scroll": true, "keyboard": false, "audio": false },
+  "settings": { "fps": 30, "maxw": 1920, "quality": 72, "mode": "mirror" },
+  "monitors": [
+    { "name": "\\\\.\\DISPLAY1", "label": "主屏", "w": 2240, "h": 1400, "primary": true, "virtual": false }
+  ],
   "monitor": "\\\\.\\DISPLAY1"
 }
 ```
@@ -68,7 +73,18 @@ PIN 错误返回 HTTP `401`，并延迟 600ms；同一 IP 连续失败 5 次会�
 - `codec`：当前 `jpeg`
 - `features`：能力标记；`hello` 当前含 `touch/scroll/keyboard/audio`，`clipboard` 只在 `/api/info` 的 `features` 中声明（预留）
 - `transport`：Windows 端当前接入提示（`wireless` / `wired`），不影响协议
+- `settings`/`monitors`：用于客户端生成与 Windows 端一致的推流设置面板
 - 随后每个二进制消息就是**一整帧 JPEG**（不拆分、不拼接）。
+
+客户端发送设置：
+
+```json
+{"t":"settings","fps":30,"maxw":1920,"quality":72,"mode":"mirror","display":"\\\\.\\DISPLAY1"}
+```
+
+成功：`{"t":"settings_ack","ok":true,"fps":30,"maxw":1920,"quality":72}`；失败带 `error`。设置变化后服务端向所有客户端广播 `{"t":"settings",...}`。`display` 优先于 `mode`。
+
+USB 数据线直连使用独立 TCP 帧格式（1 字节 type + 4 字节长度 + payload，type 1=JSON、2=JPEG），消息内容与 WebSocket 相同；详见 [`platforms.md`](platforms.md)。
 - 服务器约每秒发送一条文本 `stats`：
 
 ```json
