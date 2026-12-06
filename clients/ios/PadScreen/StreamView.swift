@@ -58,9 +58,16 @@ struct StreamView: View {
     let onExit: () -> Void
 
     @StateObject private var chrome = ChromeVisibility()
+    @ObservedObject private var statsStore: StatsStore
     @State private var mode: TouchMode = .direct
     @State private var showingSettings = false
     @Environment(\.scenePhase) private var scenePhase
+
+    init(client: StreamClient, onExit: @escaping () -> Void) {
+        self.client = client
+        self.onExit = onExit
+        _statsStore = ObservedObject(wrappedValue: client.statsStore)
+    }
 
     var body: some View {
         ZStack {
@@ -171,9 +178,9 @@ struct StreamView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             VStack(alignment: .trailing, spacing: 2) {
-                Text(String(format: "%.0f FPS", client.stats.fps))
+                Text(String(format: "%.0f FPS", statsStore.value.fps))
                     .foregroundStyle(Color.white.opacity(0.9))
-                Text(String(format: "%.1f Mbps", client.stats.mbps))
+                Text(String(format: "%.1f Mbps", statsStore.value.mbps))
                     .foregroundStyle(Theme.textSecondary)
             }
             .font(.system(size: 10.5, weight: .medium, design: .monospaced))

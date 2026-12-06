@@ -24,6 +24,12 @@ struct StreamStats: Equatable {
     var clients: Int = 0
 }
 
+/// 独立的 ObservableObject：stats 每 1 秒变一次，单独观察它，
+/// 避免 StreamView 整棵视图树跟着 1Hz 重绘，造成每几秒一次的卡顿。
+final class StatsStore: ObservableObject {
+    @Published var value = StreamStats()
+}
+
 // MARK: - 推流设置模型（与 Windows 端 settings 协议一一对应）
 
 enum CaptureMode: String, CaseIterable, Identifiable {
@@ -200,7 +206,9 @@ final class StreamClient: NSObject, ObservableObject {
     @Published private(set) var serverName: String = ""
     @Published private(set) var monitorName: String = ""
     @Published private(set) var videoSize: CGSize = .zero
-    @Published private(set) var stats = StreamStats()
+    let statsStore = StatsStore()
+    /// 内部读取用；视图不要直接观察这个属性（观察 statsStore）。
+    var stats: StreamStats { statsStore.value }
     @Published private(set) var reconnectReason: String = ""
     @Published private(set) var address: ServerAddress?
 
@@ -407,7 +415,7 @@ final class StreamClient: NSObject, ObservableObject {
         self.serverName = ""
         self.monitorName = ""
         self.videoSize = .zero
-        self.stats = StreamStats()
+        self.statsStore.value = StreamStats()
         self.captureSettings = CaptureSettings()
         self.monitors = []
         self.settingsApplyState = .idle
@@ -603,7 +611,7 @@ final class StreamClient: NSObject, ObservableObject {
             newStats.quality = Int(Self.number(dict["quality"]))
             newStats.latencyMs = Int(Self.number(dict["ms"]))
             newStats.clients = Int(Self.number(dict["clients"]))
-            stats = newStats
+            statsStore.value = newStats
 
         case "settings":
             let patch = Self.SettingsPatch.parse(dict)
@@ -898,7 +906,7 @@ final class StreamClient: NSObject, ObservableObject {
 
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.task === task else { return }
-                self.stats = newStats
+                self.statsStore.value = newStats
             }
 
         case "settings":
