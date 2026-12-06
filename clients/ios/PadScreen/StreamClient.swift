@@ -53,7 +53,7 @@ enum CaptureMode: String, CaseIterable, Identifiable {
 
 struct CaptureSettings: Equatable {
     /// 服务端协议允许的取值；Windows 端 UI 也是这四档。
-    static let fpsOptions = [24, 30, 45, 60]
+    static let fpsOptions = [24, 30, 45, 60, 90, 120]
     static let maxwOptions = [1280, 1600, 1920, 2560]
     static let qualityRange = 35...90
 

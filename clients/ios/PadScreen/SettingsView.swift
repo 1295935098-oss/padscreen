@@ -183,7 +183,7 @@ struct SettingsView: View {
                         .tag(value)
                 }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
             .labelsHidden()
         }
     }
