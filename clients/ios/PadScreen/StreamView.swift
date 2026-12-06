@@ -70,7 +70,12 @@ private struct StatsBadge: View {
 /// 单独观察 chrome 可见性，隔离其 3 秒淡出的重绘范围。
 private struct ChromeOverlay<Content: View>: View {
     @ObservedObject var chrome: ChromeVisibility
-    let content: () -> Content
+    private let content: () -> Content
+
+    init(chrome: ChromeVisibility, @ViewBuilder content: @escaping () -> Content) {
+        self.chrome = chrome
+        self.content = content
+    }
 
     var body: some View {
         content()
