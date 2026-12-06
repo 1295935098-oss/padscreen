@@ -48,6 +48,12 @@ public sealed class UsbTransport : IDisposable
     public bool IsConnected { get { return _connected; } }
     public string Status { get { return _status; } }
 
+    /// <summary>给 iPad 侧发送一条 JSON（设置广播/状态用）。</summary>
+    public void SendJson(string json)
+    {
+        if (_connected) EnqueueJson(json);
+    }
+
     public event Action<string> StatusChanged;
     public event Action<bool> ConnectedChanged;
 
@@ -93,6 +99,13 @@ public sealed class UsbTransport : IDisposable
             }, null, 1000, 1000);
             SetStatus("USB 等待设备：请打开 iPad 端并插上数据线");
         }
+    }
+
+    /// <summary>手动重试 USB：先停掉旧 iproxy/连接，再重新监听。</summary>
+    public void Restart()
+    {
+        try { Stop(); } catch { }
+        Start();
     }
 
     public void Stop()

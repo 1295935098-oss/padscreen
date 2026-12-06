@@ -147,6 +147,12 @@ internal static class Native
     public static extern IntPtr GetDC(IntPtr hwnd);
 
     [DllImport("user32.dll")]
+    public static extern bool ShowScrollBar(IntPtr hWnd, int wBar, bool bShow);
+
+    public const int SB_HORZ = 0;
+    public const int SB_VERT = 1;
+
+    [DllImport("user32.dll")]
     public static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
 
     [DllImport("gdi32.dll")]

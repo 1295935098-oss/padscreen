@@ -113,6 +113,7 @@
   /* ---------- stream ---------- */
   #streamScreen{background:#000;z-index:5;overflow:hidden}
   #screen{position:absolute;inset:0;width:100%;height:100%;display:block;background:#000}
+  #streamScreen:fullscreen,#streamScreen:-webkit-full-screen{width:100vw;height:100vh;padding:0;margin:0;background:#000}
   #touch{position:absolute;inset:0;z-index:2;touch-action:none;-webkit-user-select:none;user-select:none;cursor:none}
   .chrome{position:absolute;left:0;right:0;z-index:4;display:flex;align-items:center;gap:10px;
     padding:max(10px,env(safe-area-inset-top)) 14px 10px;transition:opacity .28s,transform .28s;
@@ -759,7 +760,9 @@
     const msg = {t:'settings', fps:d.fps, maxw:d.maxw, quality:d.quality};
     if (d.mode === 'extend'){
       msg.mode = 'extend';
-      if (mon) msg.display = mon.name;   // 无虚拟屏时服务端会回 settings_ack.ok=false
+      // 主屏不能作为扩展目标：只传 mode，让服务端明确返回“没有第二块屏”错误，
+      // 而不是 display 优先把主屏当成功、UI 却显示镜像。
+      if (mon && !mon.primary) msg.display = mon.name;
     } else if (mon && !mon.primary && !mon.virtual){
       // 指定非主屏物理显示器：不传 mode，服务端才会按 display 选屏（传 mirror 会被强制回主屏）
       msg.display = mon.name;
@@ -826,6 +829,10 @@
   }
   window.addEventListener('resize', resizeCanvas);
   window.addEventListener('orientationchange', ()=>setTimeout(resizeCanvas, 120));
+  const onFullscreenChange = ()=>{ setTimeout(()=>{ resizeCanvas(); state.dirty = true; }, 60); };
+  document.addEventListener('fullscreenchange', onFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', ()=>setTimeout(resizeCanvas, 60));
 
   function draw(){
     requestAnimationFrame(draw);
@@ -839,8 +846,10 @@
     const iw = img.width || state.frameW, ih = img.height || state.frameH;
     if (!iw || !ih) return;
     const scale = Math.min(cw/iw, ch/ih);
-    const dw = iw*scale, dh = ih*scale;
-    const dx = (cw-dw)/2, dy = (ch-dh)/2;
+    // 全屏/旋转后用整数设备像素对齐，避免半像素缩放产生中间接缝或边缘亮线。
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dw = Math.round(iw*scale*dpr)/dpr, dh = Math.round(ih*scale*dpr)/dpr;
+    const dx = Math.round((cw-dw)/2*dpr)/dpr, dy = Math.round((ch-dh)/2*dpr)/dpr;
     state.rect = {x:dx, y:dy, w:dw, h:dh};
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';

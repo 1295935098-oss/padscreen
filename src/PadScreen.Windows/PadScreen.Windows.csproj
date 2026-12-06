@@ -27,6 +27,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="SharpDX" Version="4.2.0" />
+    <PackageReference Include="SharpDX.Direct3D11" Version="4.2.0" />
+    <PackageReference Include="SharpDX.D3DCompiler" Version="4.2.0" />
+    <PackageReference Include="SharpDX.DXGI" Version="4.2.0" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="web\index.html" LogicalName="PadScreen.Web.index.html" />
     <EmbeddedResource Include="web\manifest.webmanifest" LogicalName="PadScreen.Web.manifest.webmanifest" />
     <EmbeddedResource Include="web\icon-180.png" LogicalName="PadScreen.Web.icon180" />

@@ -147,11 +147,23 @@ public sealed class CaptureEngine : IDisposable
     private long _sequence;
     private ImageCodecInfo _jpegCodec;
     private EncoderParameters _encoderParams;
+    private EncoderParameter _encoderParam;
+    private int _encoderQuality = -1;
+    private readonly MemoryStream _encodeStream = new MemoryStream(512 * 1024);
     private int _quality;
     private Bitmap _frameBitmap;
     private Graphics _frameGraphics;
     private int _bufferW;
     private int _bufferH;
+    private readonly DxgiCapture _dxgi;
+    private FramePacket _lastPacket;
+    private long _lastSentTicks;
+    private IntPtr _cursorHandle;
+    private int _cursorHostX;
+    private int _cursorHostY;
+    private int _dxgiFailures;
+    private bool _forceGdi;
+    public string Backend { get; private set; } = "GDI";
 
     public event Action<FramePacket> FrameReady;
     public event Action<string> Error;
@@ -172,6 +184,7 @@ public sealed class CaptureEngine : IDisposable
     public CaptureEngine()
     {
         _quality = Quality;
+        _dxgi = new DxgiCapture();
         _jpegCodec = GetJpegCodec();
         _encoderParams = new EncoderParameters(1);
         _encoderParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)_quality);
@@ -227,6 +240,7 @@ public sealed class CaptureEngine : IDisposable
         var lastFrame = Stopwatch.StartNew();
         int slowStreak = 0;
         int fastStreak = 0;
+        long startedAt = Environment.TickCount64;
 
         while (_running)
         {
@@ -254,16 +268,25 @@ public sealed class CaptureEngine : IDisposable
 
             try
             {
-                var packet = CaptureOnce(monitor);
+                var packet = CaptureFast(monitor, startedAt);
                 if (packet != null)
                 {
+                    _lastPacket = packet;
+                    _lastSentTicks = Environment.TickCount64;
                     Interlocked.Increment(ref _sequence);
-                    CurrentFps = fpsWatch.Elapsed.TotalSeconds > 0.2 ? fpsFrames / fpsWatch.Elapsed.TotalSeconds : 0;
                     CurrentEncodeMs = packet.EncodeMs;
                     CurrentWidth = packet.Width;
                     CurrentHeight = packet.Height;
                     var handler = FrameReady;
                     if (handler != null) handler(packet);
+                    fpsFrames++;
+                }
+                else if (_lastPacket != null && Environment.TickCount64 - _lastSentTicks > 2000)
+                {
+                    // 静态桌面时保留画面，避免 iPad 30 秒无帧误判断线。
+                    var handler = FrameReady;
+                    if (handler != null) handler(_lastPacket);
+                    _lastSentTicks = Environment.TickCount64;
                     fpsFrames++;
                 }
             }
@@ -277,6 +300,7 @@ public sealed class CaptureEngine : IDisposable
 
             if (fpsWatch.ElapsedMilliseconds > 1000)
             {
+                // 先计数再计算，且重置窗口后保留上一次值，避免每秒闪一次 0.0 FPS。
                 CurrentFps = fpsFrames * 1000.0 / fpsWatch.ElapsedMilliseconds;
                 fpsFrames = 0;
                 fpsWatch.Restart();
@@ -294,11 +318,9 @@ public sealed class CaptureEngine : IDisposable
                     Quality = Math.Max(42, Quality - 4);
                     slowStreak = 0;
                 }
-                else if (fastStreak >= 60 && Quality < 78)
-                {
-                    Quality = Math.Min(78, Quality + 2);
-                    fastStreak = 0;
-                }
+                // 不自动提高画质：提高会突然增加带宽/编码耗时，在 USB 上正好造成周期性卡顿。
+                // 自适应只做“变慢时降质”，用户手动设置的画质作为上限。
+                fastStreak = 0;
             }
 
             int elapsed = (int)(lastFrame.ElapsedMilliseconds - started);
@@ -308,15 +330,67 @@ public sealed class CaptureEngine : IDisposable
         }
     }
 
-    private FramePacket CaptureOnce(MonitorInfo monitor)
+    private FramePacket CaptureFast(MonitorInfo monitor, long startedAt)
     {
-        var bounds = monitor.Bounds;
-        int targetW = Math.Min(MaxWidth, bounds.Width);
-        if (targetW < 320) targetW = Math.Min(bounds.Width, 320);
-        int targetH = (int)Math.Round(targetW * (double)bounds.Height / bounds.Width);
+        int targetW = Math.Min(MaxWidth, monitor.Bounds.Width);
+        if (targetW < 320) targetW = Math.Min(monitor.Bounds.Width, 320);
+        int targetH = (int)Math.Round(targetW * (double)monitor.Bounds.Height / monitor.Bounds.Width);
         if (targetH < 1) targetH = 1;
 
+        if (!_forceGdi && _dxgi != null)
+        {
+            Bitmap frame;
+            Action release;
+            if (_dxgi.TryGrabFrame(monitor, targetW, targetH, out frame, out release, out double copyMs))
+            {
+                try
+                {
+                    Backend = "DXGI";
+                    _dxgiFailures = 0;
+                    return EncodeBitmap(frame, monitor, copyMs, 0);
+                }
+                finally
+                {
+                    release?.Invoke();
+                }
+            }
+            if (_dxgi.IsAvailable && _dxgi.TryRenderLastFrame(out frame, out release))
+            {
+                try
+                {
+                    Backend = "DXGI";
+                    _dxgiFailures = 0;
+                    return EncodeBitmap(frame, monitor, 0, 0);
+                }
+                finally
+                {
+                    release?.Invoke();
+                }
+            }
+            if (_dxgi.InitFailed)
+            {
+                _forceGdi = true;
+            }
+            else if (!_dxgi.IsAvailable)
+            {
+                _dxgiFailures++;
+                if (_dxgiFailures > 8) _forceGdi = true;
+            }
+            else if (_lastPacket == null && Environment.TickCount64 - startedAt < 700)
+            {
+                // 刚启动、桌面完全静态时 DXGI 可能暂时没有帧；短暂等待后再退回 GDI。
+                return null;
+            }
+        }
+
+        Backend = "GDI";
         EnsureBuffers(targetW, targetH);
+        return CaptureOnceGdi(monitor, targetW, targetH);
+    }
+
+    private FramePacket CaptureOnceGdi(MonitorInfo monitor, int targetW, int targetH)
+    {
+        var bounds = monitor.Bounds;
         var copyWatch = Stopwatch.StartNew();
         if (!CaptureScreen(bounds, _frameBitmap, _frameGraphics))
         {
@@ -324,27 +398,52 @@ public sealed class CaptureEngine : IDisposable
             return null;
         }
         copyWatch.Stop();
+        return EncodeBitmap(_frameBitmap, monitor, copyWatch.Elapsed.TotalMilliseconds, 0);
+    }
 
+    private FramePacket EncodeBitmap(Bitmap frame, MonitorInfo monitor, double copyMs, double scaleMs)
+    {
         var cursorWatch = Stopwatch.StartNew();
         if (DrawCursor)
         {
-            DrawCursorOn(_frameGraphics, bounds, _frameBitmap.Width, _frameBitmap.Height);
+            using (var graphics = Graphics.FromImage(frame))
+            {
+                DrawCursorOn(graphics, monitor.Bounds, frame.Width, frame.Height);
+            }
         }
         cursorWatch.Stop();
 
         var sw = Stopwatch.StartNew();
-        using (var ms = new MemoryStream(256 * 1024))
+        int q = Math.Max(30, Math.Min(95, Quality));
+        if (_encoderQuality != q)
         {
-            int q = Math.Max(30, Math.Min(95, Quality));
-            _encoderParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)q);
-            _frameBitmap.Save(ms, _jpegCodec, _encoderParams);
-            sw.Stop();
-            var packet = new FramePacket(ms.ToArray(), _frameBitmap.Width, _frameBitmap.Height, _sequence + 1, sw.Elapsed.TotalMilliseconds);
-            packet.CopyMs = copyWatch.Elapsed.TotalMilliseconds;
-            packet.ScaleMs = 0;
-            packet.CursorMs = cursorWatch.Elapsed.TotalMilliseconds;
-            return packet;
+            try { _encoderParam?.Dispose(); } catch { }
+            _encoderParam = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)q);
+            _encoderParams.Param[0] = _encoderParam;
+            _encoderQuality = q;
         }
+        _encodeStream.SetLength(0);
+        frame.Save(_encodeStream, _jpegCodec, _encoderParams);
+        sw.Stop();
+        var packet = new FramePacket(_encodeStream.ToArray(), frame.Width, frame.Height, _sequence + 1, sw.Elapsed.TotalMilliseconds);
+        if (Environment.GetEnvironmentVariable("PADSCREEN_PERF") == "1" && (_sequence % 20) == 0)
+        {
+            try
+            {
+                System.IO.File.AppendAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "perf.log"),
+                    DateTime.Now.ToString("HH:mm:ss.fff") + " backend=" + Backend
+                    + " copy=" + copyMs.ToString("0.0") + " scale=" + scaleMs.ToString("0.0")
+                    + " cursor=" + cursorWatch.Elapsed.TotalMilliseconds.ToString("0.0")
+                    + " jpeg=" + sw.Elapsed.TotalMilliseconds.ToString("0.0")
+                    + " size=" + frame.Width + "x" + frame.Height
+                    + " fps=" + CurrentFps.ToString("0.0") + "\r\n");
+            }
+            catch { }
+        }
+        packet.CopyMs = copyMs;
+        packet.ScaleMs = scaleMs;
+        packet.CursorMs = cursorWatch.Elapsed.TotalMilliseconds;
+        return packet;
     }
 
     private static bool CaptureScreen(Rectangle src, Bitmap dest, Graphics destGraphics)
@@ -384,39 +483,48 @@ public sealed class CaptureEngine : IDisposable
         if (_frameBitmap != null) { _frameBitmap.Dispose(); _frameBitmap = null; }
     }
 
-    private static void DrawCursorOn(Graphics g, Rectangle bounds, int outW, int outH)
+    private void DrawCursorOn(Graphics g, Rectangle bounds, int outW, int outH)
     {
         var ci = new Native.CURSORINFO();
         ci.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.CURSORINFO));
-        if (!Native.GetCursorInfo(ref ci) || (ci.flags & Native.CURSOR_SHOWING) == 0 || ci.hCursor == IntPtr.Zero) return;
+        if (!Native.GetCursorInfo(ref ci) || (ci.flags & Native.CURSOR_SHOWING) == 0 || ci.hCursor == IntPtr.Zero)
+        {
+            _cursorHandle = IntPtr.Zero;
+            return;
+        }
         if (!bounds.Contains(ci.ptScreenPos.X, ci.ptScreenPos.Y)) return;
 
-        var ii = new Native.ICONINFO();
-        if (!Native.GetIconInfo(ci.hCursor, ref ii)) return;
+        // 光标热点只随光标句柄变化；原实现每帧 GetIconInfo + DeleteObject，
+        // 在 60fps 下是明显的 GDI 开销。缓存热点即可。
+        if (ci.hCursor != _cursorHandle)
+        {
+            var ii = new Native.ICONINFO();
+            if (Native.GetIconInfo(ci.hCursor, ref ii))
+            {
+                _cursorHostX = ii.xHotspot;
+                _cursorHostY = ii.yHotspot;
+                if (ii.hbmColor != IntPtr.Zero) Native.DeleteObject(ii.hbmColor);
+                if (ii.hbmMask != IntPtr.Zero) Native.DeleteObject(ii.hbmMask);
+            }
+            _cursorHandle = ci.hCursor;
+        }
+
+        double sx = outW / (double)bounds.Width;
+        double sy = outH / (double)bounds.Height;
+        int baseCx = Native.GetSystemMetrics(Native.SM_CXCURSOR);
+        int baseCy = Native.GetSystemMetrics(Native.SM_CYCURSOR);
+        int cx = Math.Max(12, (int)Math.Round(baseCx * sx));
+        int cy = Math.Max(12, (int)Math.Round(baseCy * sy));
+        int x = (int)Math.Round((ci.ptScreenPos.X - bounds.Left) * sx) - (int)Math.Round(_cursorHostX * sx);
+        int y = (int)Math.Round((ci.ptScreenPos.Y - bounds.Top) * sy) - (int)Math.Round(_cursorHostY * sy);
+        IntPtr hdc = g.GetHdc();
         try
         {
-            double sx = outW / (double)bounds.Width;
-            double sy = outH / (double)bounds.Height;
-            int baseCx = Native.GetSystemMetrics(Native.SM_CXCURSOR);
-            int baseCy = Native.GetSystemMetrics(Native.SM_CYCURSOR);
-            int cx = Math.Max(12, (int)Math.Round(baseCx * sx));
-            int cy = Math.Max(12, (int)Math.Round(baseCy * sy));
-            int x = (int)Math.Round((ci.ptScreenPos.X - bounds.Left) * sx) - (int)Math.Round(ii.xHotspot * sx);
-            int y = (int)Math.Round((ci.ptScreenPos.Y - bounds.Top) * sy) - (int)Math.Round(ii.yHotspot * sy);
-            IntPtr hdc = g.GetHdc();
-            try
-            {
-                Native.DrawIconEx(hdc, x, y, ci.hCursor, cx, cy, 0, IntPtr.Zero, Native.DI_NORMAL);
-            }
-            finally
-            {
-                g.ReleaseHdc(hdc);
-            }
+            Native.DrawIconEx(hdc, x, y, ci.hCursor, cx, cy, 0, IntPtr.Zero, Native.DI_NORMAL);
         }
         finally
         {
-            if (ii.hbmColor != IntPtr.Zero) Native.DeleteObject(ii.hbmColor);
-            if (ii.hbmMask != IntPtr.Zero) Native.DeleteObject(ii.hbmMask);
+            g.ReleaseHdc(hdc);
         }
     }
 
@@ -433,6 +541,9 @@ public sealed class CaptureEngine : IDisposable
     {
         Stop();
         DisposeBuffers();
+        try { _dxgi?.Dispose(); } catch { }
+        try { _encodeStream.Dispose(); } catch { }
+        try { _encoderParam?.Dispose(); } catch { }
         if (_encoderParams != null) _encoderParams.Dispose();
     }
 }

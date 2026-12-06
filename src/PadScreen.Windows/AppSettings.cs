@@ -7,7 +7,7 @@ public sealed class AppSettings
     public int Port { get; set; } = 8765;
     public string Pin { get; set; } = "";
     public int TargetFps { get; set; } = 30;
-    public int MaxWidth { get; set; } = 1920;
+    public int MaxWidth { get; set; } = 1600;
     public int Quality { get; set; } = 72;
     public bool DrawCursor { get; set; } = true;
     public bool AdaptiveQuality { get; set; } = true;
@@ -57,12 +57,14 @@ public sealed class AppSettings
                 var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsPath));
                 if (s != null)
                 {
-                    if (string.IsNullOrEmpty(s.Pin) || s.Pin.Length != 4) s.Pin = NewPin();
+                    if (!IsValidPin(s.Pin)) s.Pin = NewPin();
                     if (s.Port < 1024 || s.Port > 65535) s.Port = 8765;
                     if (s.TargetFps < 5 || s.TargetFps > 60) s.TargetFps = 30;
                     if (s.MaxWidth < 640 || s.MaxWidth > 4096) s.MaxWidth = 1920;
                     if (s.Quality < 30 || s.Quality > 95) s.Quality = 72;
                     if (s.LinkMode < 0 || s.LinkMode > 1) s.LinkMode = 0;
+                    // 首次运行/旧配置没有 PIN 时立刻落盘，避免崩溃后 PIN 悄悄变化。
+                    s.Save();
                     return s;
                 }
             }
@@ -71,7 +73,15 @@ public sealed class AppSettings
 
         var fresh = new AppSettings();
         fresh.Pin = NewPin();
+        fresh.Save();
         return fresh;
+    }
+
+    public static bool IsValidPin(string pin)
+    {
+        if (string.IsNullOrEmpty(pin) || pin.Length != 4) return false;
+        foreach (char c in pin) if (c < '0' || c > '9') return false;
+        return true;
     }
 
     public void Save()

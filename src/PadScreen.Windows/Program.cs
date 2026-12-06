@@ -1,13 +1,35 @@
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace PadScreen;
 
 internal static class Program
 {
+    [DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
+    private static extern uint TimeBeginPeriod(uint milliseconds);
+
+    [DllImport("winmm.dll", EntryPoint = "timeEndPeriod")]
+    private static extern uint TimeEndPeriod(uint milliseconds);
+
     [STAThread]
     private static void Main()
     {
-        Native.EnableBestDpiAwareness();
+        // 1ms 定时器精度：推流循环按 16/33ms 节拍走，默认 15.6ms 粒度会额外抖动。
+        try { TimeBeginPeriod(1); } catch { }
+        try { System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency; } catch { }
+
+        // 单实例：双开会让第二个窗口端口被占用、两个 iproxy 抢 18765，
+        // 表现成“有时连不上/反复重连”。
+        bool isFirst;
+        using (var mutex = new System.Threading.Mutex(true, "PadScreen.SingleInstance.v1", out isFirst))
+        {
+            if (!isFirst)
+            {
+                MessageBox.Show("PadScreen 已经在运行。请使用任务栏/托盘里的现有窗口。", "PadScreen",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            Native.EnableBestDpiAwareness();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         try { Application.SetHighDpiMode(HighDpiMode.PerMonitorV2); } catch { }
@@ -32,6 +54,11 @@ internal static class Program
             LogFatal(ex);
             MessageBox.Show("PadScreen 启动失败：\r\n" + ex, "PadScreen",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            try { TimeEndPeriod(1); } catch { }
+        }
         }
     }
 

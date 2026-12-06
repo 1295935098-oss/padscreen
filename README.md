@@ -17,7 +17,7 @@
 | 平台 | 现在能用什么 | 状态 |
 | --- | --- | --- |
 | iPadOS / iOS | 网页 + 原生 SwiftUI App（GitHub Actions 出未签名 IPA） | ✅ 原生已交付 |
-| Android | 浏览器打开 Windows 地址（Web/PWA） | ✅ 网页可用，原生按接口扩展 |
+| Android | 原生 APK + 网页（Wi‑Fi / USB-C 以太网） | ✅ 原生 APK 已交付 |
 | HarmonyOS | 浏览器打开 Windows 地址（Web/PWA） | ✅ 网页可用，原生按接口扩展 |
 | Windows / macOS / Linux 浏览器 | 任意现代浏览器 | ✅ 网页可用 |
 | 其他平板 / 手机 | 支持 WebSocket + Canvas 的浏览器 | ✅ 网页可用 |
@@ -124,15 +124,18 @@ Windows 端直接提供，平板/手机浏览器打开地址即可：
 
 详细步骤见 [`clients/ios/README.md`](clients/ios/README.md) 和 [`docs/ios-build.md`](docs/ios-build.md)。
 
-### 4.3 Android / HarmonyOS 原生（接口已预留）
+### 4.3 Android 原生 APK
 
-当前请直接用网页客户端。原生接入规范、消息样例和建议技术栈见：
+`clients/android/` 是原生 Kotlin 客户端（OkHttp WebSocket + Canvas + 原生设置面板），通过 GitHub Actions 构建：
 
-- [`docs/platforms.md`](docs/platforms.md)
-- [`clients/android/README.md`](clients/android/README.md)
-- [`clients/harmony/README.md`](clients/harmony/README.md)
+1. Actions → **Build Android APK** → Run workflow。
+2. 下载 artifact `PadScreen-android-debug-apk`，得到 `PadScreen-android-debug.apk`。
+3. 传到 Android 手机/平板，允许“安装未知来源应用”后安装。
+4. Android 使用 Wi‑Fi、USB‑C 以太网或 USB 网络共享接入；不支持 iOS 那种 `iproxy` 数据线通道。
 
-新增原生客户端只需要实现“连接 + JPEG 解码 + 输入 JSON”，Windows 端无需改动。
+连接页填 Windows 地址 + PIN，会自动保存并下次自动连接；投屏页支持直接触控/触控板、双指滚动、长按右键和完整推流设置。
+
+HarmonyOS 目前请直接用网页客户端，原生接入规范见 [`docs/platforms.md`](docs/platforms.md) 和 [`clients/harmony/README.md`](clients/harmony/README.md)。
 
 ## 5. 操作说明
 
@@ -154,8 +157,10 @@ Windows 端直接提供，平板/手机浏览器打开地址即可：
 - 默认 `1920px` 宽、30 FPS、JPEG 画质 72；可在设置里调 `1280 / 1600 / 1920 / 2560`、`24 / 30 / 45 / 60 FPS`、画质 35–90。
 - 服务器只保留**最新一帧**：网络慢时丢旧帧，不会越堆越延迟。
 - 自适应画质会在编码变慢时自动降质量，优先保证流畅。
-- 在 2240×1400 的测试机上，GDI 抓屏约 40 ms，实际约 19–20 FPS；1080p 屏幕通常可接近 30 FPS。4K/高刷屏建议选 1600 或 1920 宽。
-- 延迟主要由 Wi‑Fi 质量、抓屏和 JPEG 编码决定；5 GHz Wi‑Fi 明显优于 2.4 GHz。
+- 默认 **1600px / 30 FPS / 画质 72**：2240×1400 测试机上稳定 30 FPS（帧间隔 p95 约 38ms）。
+- 新版本默认使用 **DXGI Desktop Duplication + GPU 缩放**，不再走 40ms 的 GDI 抓屏；显卡/远程桌面不支持时自动回退 GDI。
+- 想要更高帧率：**关闭“显示鼠标指针”**后 1920×1200 可到 50–60 FPS（服务端光标绘制约占 3–7ms/帧）；开启光标时建议 30–45 FPS。
+- 延迟主要由 Wi‑Fi/USB 质量、抓屏和 JPEG 编码决定；5 GHz Wi‑Fi 或 USB 数据线明显优于 2.4 GHz。
 
 ## 7. 常见问题
 
@@ -169,7 +174,7 @@ Windows 端直接提供，平板/手机浏览器打开地址即可：
 4. 设备第一次连接时允许“本地网络”（iOS 会弹窗；Android/HarmonyOS 视系统而定）。
 5. 用设备浏览器打开 `http://电脑IP:8765/health` 验证。
 
-**USB 数据线连不上？** 确认 Windows 有 `Apple Mobile Device Service`（安装 iTunes/Apple Devices 后存在），iPad 已打开 PadScreen 并允许“本地网络”，数据线支持数据传输（不是只充电线）。Windows 端底部会显示 USB 状态；仍不行时点“刷新列表”，或先用 Wi‑Fi。
+**USB 数据线连不上？** 确认 Windows 有 `Apple Mobile Device Service`（安装 iTunes/Apple Devices 后存在），iPad 已打开 PadScreen 并允许“本地网络”，数据线支持数据传输（不是只充电线）。Windows 端底部会显示 USB 状态；仍不行时点“刷新地址”会同时重启 USB 代理，或先用 Wi‑Fi。
 
 **扩展模式没有虚拟屏？** 安装包已内置驱动，点“安装虚拟显示器”并按 UAC 允许即可；安装后 Windows 可能需要几秒才识别。仍不显示时，点“添加虚拟屏”，再回 PadScreen 点“刷新列表”。
 

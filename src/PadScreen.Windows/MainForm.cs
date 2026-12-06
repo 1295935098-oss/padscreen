@@ -53,6 +53,7 @@ public sealed class MainForm : Form
     private CardPanel _settingsCard;
     private CardPanel _heroCard;
     private CardPanel _vddCard;
+    private Panel _content;
 
     public MainForm()
     {
@@ -68,6 +69,7 @@ public sealed class MainForm : Form
         _input = new InputController { Enabled = _settings.InputEnabled };
         _server = new WebServer(_capture, _input);
         _usb = new UsbTransport(_server, _capture, _input);
+        _server.UsbConnectedProvider = delegate { return _usb != null && _usb.IsConnected; };
         _usb.StatusChanged += delegate (string s) { SafeLog("USB：" + s); SafeUpdate(); };
         _usb.ConnectedChanged += delegate { SafeUpdate(); };
         _server.ClientsChanged += delegate { SafeUpdate(); };
@@ -77,6 +79,15 @@ public sealed class MainForm : Form
         };
         _server.StatsUpdated += delegate (ServerStats s) { _lastStats = s; SafeUpdate(); };
         _server.Log += delegate (string s) { SafeLog(s); };
+        try
+        {
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += delegate
+            {
+                try { if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(UpdateUrl)); }
+                catch { }
+            };
+        }
+        catch { }
 
         BuildUi();
         RefreshMonitors(true);
@@ -88,6 +99,16 @@ public sealed class MainForm : Form
 
         Shown += delegate
         {
+            // 小屏/高 DPI 下初始 1080 逻辑宽度可能超出工作区，窗口会被裁掉右侧，
+            // 看起来像“接缝/拉伸错位”。启动时按实际工作区收一次尺寸。
+            try
+            {
+                var wa = Screen.FromControl(this).WorkingArea;
+                if (Width > wa.Width - 8) Width = Math.Max(MinimumSize.Width, wa.Width - 8);
+                if (Height > wa.Height - 8) Height = Math.Max(MinimumSize.Height, wa.Height - 8);
+            }
+            catch { }
+            ResizeCards();
             StartServer();
             _usb.Start();
             UpdateAll();
@@ -113,8 +134,8 @@ public sealed class MainForm : Form
         Font = new Font("Microsoft YaHei UI", 9F);
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
-        ClientSize = new Size(900, 848);
-        MinimumSize = new Size(820, 760);
+        ClientSize = new Size(1080, 900);
+        MinimumSize = new Size(900, 760);
         StartPosition = FormStartPosition.CenterScreen;
         DoubleBuffered = true;
         Icon = LoadAppIcon();
@@ -128,6 +149,7 @@ public sealed class MainForm : Form
             AutoScroll = true,
             Padding = new Padding(26, 20, 26, 14)
         };
+        _content = content;
         _flow = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
@@ -321,7 +343,12 @@ public sealed class MainForm : Form
         var open = new UiButton { Text = "本机预览", Size = new Size(104, 38) };
         open.Click += delegate { OpenLocalPreview(); };
         var refresh = new UiButton { Text = "刷新地址", Size = new Size(104, 38) };
-        refresh.Click += delegate { UpdateUrl(); };
+        refresh.Click += delegate
+        {
+            // 这个按钮也承担“USB 没自动连上时手动重试”，避免用户只能重启程序。
+            if (_usb != null && !_usb.IsConnected) _usb.Restart();
+            UpdateUrl();
+        };
         buttons.Controls.Add(copy);
         buttons.Controls.Add(open);
         buttons.Controls.Add(refresh);
@@ -396,7 +423,7 @@ public sealed class MainForm : Form
         displayPanel.Controls.Add(refresh);
 
         _modeCombo = new UiCombo { Dock = DockStyle.Fill };
-        _modeCombo.SetItems(new[] { "镜像 · 当前主屏", "扩展 · 虚拟显示器" }, 0);
+        _modeCombo.SetItems(new[] { "镜像 · 当前主屏", "扩展 · 第二块屏" }, 0);
         _modeCombo.SelectedIndexChanged += delegate { OnModeChanged(); };
 
         _fpsCombo = new UiCombo { Dock = DockStyle.Fill };
@@ -429,7 +456,7 @@ public sealed class MainForm : Form
         qualityPanel.Controls.Add(_qualitySlider);
         qualityPanel.Controls.Add(_qualityValue);
 
-        grid.Controls.Add(MakeFieldLabel("连接方式"), 0, 0);
+        grid.Controls.Add(MakeFieldLabel("网络模式"), 0, 0);
         grid.Controls.Add(_linkCombo, 1, 0);
         grid.Controls.Add(MakeFieldLabel("显示器"), 2, 0);
         grid.Controls.Add(displayPanel, 3, 0);
@@ -462,7 +489,7 @@ public sealed class MainForm : Form
             WrapContents = false,
             BackColor = Palette.Card
         };
-        _cursorCheck = new UiCheck { Text = "显示鼠标指针", Checked = _settings.DrawCursor, Width = 150 };
+        _cursorCheck = new UiCheck { Text = "显示鼠标指针（高帧率建议关）", Checked = _settings.DrawCursor, Width = 210 };
         _cursorCheck.CheckedChanged += delegate { _settings.DrawCursor = _cursorCheck.Checked; _capture.DrawCursor = _cursorCheck.Checked; SaveSettings(); };
         _adaptiveCheck = new UiCheck { Text = "自适应画质", Checked = _settings.AdaptiveQuality, Width = 140 };
         _adaptiveCheck.CheckedChanged += delegate { _settings.AdaptiveQuality = _adaptiveCheck.Checked; _capture.AdaptiveQuality = _adaptiveCheck.Checked; SaveSettings(); };
@@ -552,15 +579,30 @@ public sealed class MainForm : Form
     private void ResizeCards()
     {
         if (_flow == null) return;
-        int width = _flow.ClientSize.Width - 2;
+        // 不能只读 _flow.ClientSize：DPI/最大化时它可能还是上一次布局的旧宽度，
+        // 会把卡片撑到窗口外面，表现为右侧被裁、拉伸时出现条带接缝。
+        int available = _flow.Parent != null
+            ? _flow.Parent.ClientSize.Width - _flow.Parent.Padding.Horizontal
+            : _flow.ClientSize.Width;
+        int width = available - 4;
         if (_flow.VerticalScroll.Visible) width -= SystemInformation.VerticalScrollBarWidth;
-        width = Math.Max(640, width - 4);
+        width = Math.Max(640, width);
         foreach (Control c in _flow.Controls) c.Width = width;
         _flow.Width = width;
         if (_vddNoteLabel != null) _vddNoteLabel.Width = Math.Max(300, width - 44);
         _flow.Height = _flow.Controls.Count > 0
             ? _flow.Controls.Cast<Control>().Sum(c => c.Height + c.Margin.Vertical) + 4
             : _flow.Height;
+        // WinForms 原生滚动条在深色 UI 上会露出一条白边；隐藏它，滚轮/触控板仍可滚动。
+        if (_content != null && _content.IsHandleCreated)
+        {
+            try
+            {
+                Native.ShowScrollBar(_content.Handle, Native.SB_VERT, false);
+                Native.ShowScrollBar(_content.Handle, Native.SB_HORZ, false);
+            }
+            catch { }
+        }
     }
 
     private void StartServer()
@@ -605,17 +647,19 @@ public sealed class MainForm : Form
         if (_server.IsRunning)
         {
             _server.Stop();
+            _usb?.Stop();
             _servicePill.TextValue = "服务已停止";
             _servicePill.DotColor = Palette.Amber;
             _servicePill.TextColor = Palette.Amber;
             _serviceButton.Text = "启动服务";
             _serviceButton.Accent = true;
             _serviceButton.Danger = false;
-            _logLabel.Text = "服务已停止。设备无法连接。";
+            _logLabel.Text = "服务与 USB 直连已停止。";
         }
         else
         {
             StartServer();
+            _usb?.Start();
         }
         UpdateAll();
     }
@@ -625,17 +669,30 @@ public sealed class MainForm : Form
         if (IsDisposed) return;
         _pinDisplay.Pin = _settings.Pin;
         _addressLabel.Text = _url;
-        int clients = _server.ClientCount;
+        int clients = _lastStats != null ? _lastStats.Clients : _server.ClientCount + (_usb != null && _usb.IsConnected ? 1 : 0);
         _statsLabel.Text = clients + " 台设备 · " + Fmt(_capture.CurrentFps, 0) + " FPS · " + Fmt(_lastStats != null ? _lastStats.Mbps : 0, 1) + " Mbps";
+        string channel = _usb != null && _usb.IsConnected ? "USB 数据线" : (_server.IsRunning ? "Wi‑Fi / 网络" : "未连接");
         if (_lastStats != null)
-            _headerSub.Text = "推流 " + _lastStats.Width + "×" + _lastStats.Height + " · 画质 " + _lastStats.Quality + " · 编码 " + Fmt(_lastStats.EncodeMs, 1) + " ms";
+            _headerSub.Text = "当前 " + channel + " · 推流 " + _lastStats.Width + "×" + _lastStats.Height + " · 画质 " + _lastStats.Quality + " · 编码 " + Fmt(_lastStats.EncodeMs, 1) + " ms";
         else if (_current != null)
-            _headerSub.Text = "目标 " + Math.Min(_capture.MaxWidth, _current.Bounds.Width) + "px · " + _capture.TargetFps + " FPS";
+            _headerSub.Text = "当前 " + channel + " · 目标 " + Math.Min(_capture.MaxWidth, _current.Bounds.Width) + "px · " + _capture.TargetFps + " FPS";
+        if (_usb != null && _usb.IsConnected)
+        {
+            _servicePill.TextValue = "USB 已连接";
+            _servicePill.DotColor = Palette.Green;
+            _servicePill.TextColor = Palette.Green;
+        }
+        else if (_servicePill.TextValue == "USB 已连接")
+        {
+            _servicePill.TextValue = _server.IsRunning ? "服务运行中" : "服务已停止";
+            _servicePill.DotColor = _server.IsRunning ? Palette.Green : Palette.Amber;
+            _servicePill.TextColor = _servicePill.DotColor;
+        }
         if (_usbHint != null && _usb != null)
         {
-            _usbHint.Text = _usb.IsConnected
-                ? "USB 数据线：已连接（iPad 端自动切换）"
-                : "USB 数据线：" + _usb.Status;
+            string usbText = _usb.Status ?? "";
+            if (usbText.StartsWith("USB ", StringComparison.Ordinal)) usbText = usbText.Substring(4);
+            _usbHint.Text = _usb.IsConnected ? "USB：已连接（当前主通道）" : "USB：" + usbText;
             _usbHint.ForeColor = _usb.IsConnected ? Palette.Green : Palette.Cyan;
         }
         UpdateVddStatus();
@@ -648,7 +705,7 @@ public sealed class MainForm : Form
         if (IsDisposed) return;
         if (_lastStats != null)
         {
-            int clients = _server.ClientCount;
+            int clients = _lastStats.Clients;
             _statsLabel.Text = clients + " 台设备 · " + Fmt(_lastStats.Fps, 0) + " FPS · " + Fmt(_lastStats.Mbps, 1) + " Mbps";
         }
         var sig = string.Join("|", _monitors.Select(m => m.DeviceName + ":" + m.Bounds));
@@ -710,8 +767,8 @@ public sealed class MainForm : Form
             _current = _monitors[idx];
             _capture.SetMonitor(_current);
             _input.Monitor = _current;
-            _settings.MonitorDevice = _current.DeviceName;
-            SaveSettings();
+            // 自动刷新（显示器休眠/驱动重载）不能把用户保存的扩展屏悄悄改回主屏。
+            // 只有用户显式选择显示器/模式时才写 MonitorDevice。
         }
 
         // 模式只是当前选中显示器的映射：主屏=镜像，任何非主屏=扩展。
@@ -861,6 +918,10 @@ public sealed class MainForm : Form
             else if (_settings.LinkMode == 1 && !ep.Wired)
             {
                 _ipHint.Text = "未检测到有线网卡，已回退到 " + ep.Kind + "（" + ep.IP + "）。请连接 USB-C 以太网/共享后点刷新。";
+            }
+            else if (_settings.LinkMode == 0 && !ep.Wireless)
+            {
+                _ipHint.Text = "未检测到 Wi-Fi 地址，已回退到 " + ep.Kind + "（" + ep.IP + "）。USB 直连不依赖此地址。";
             }
             else
             {
@@ -1013,6 +1074,13 @@ public sealed class MainForm : Form
     private void SaveSettings()
     {
         _settings.Save();
+        // Windows 本地改设置也要通知客户端；USB 没有 WebSocket 广播通道，单独发一份。
+        try
+        {
+            _server.PublishSettings();
+            if (_usb != null && _usb.IsConnected) _usb.SendJson(_server.BuildSettingsJson());
+        }
+        catch { }
     }
 
     private void SafeRemoteSettings(int fps, int maxw, int quality, string display, bool virtualDisplay)
@@ -1033,9 +1101,15 @@ public sealed class MainForm : Form
                     _widthCombo.SelectedIndex = WidthIndex(maxw);
                     _qualitySlider.Value = quality;
                     _qualityValue.Text = quality.ToString();
-                    _modeCombo.SelectedIndex = virtualDisplay ? 1 : 0;
                     int idx = _monitors.FindIndex(m => m.DeviceName == display);
-                    if (idx >= 0) _displayCombo.SelectedIndex = idx;
+                    if (idx >= 0)
+                    {
+                        _displayCombo.SelectedIndex = idx;
+                        _current = _monitors[idx];
+                        _capture.SetMonitor(_current);
+                        _input.Monitor = _current;
+                    }
+                    _modeCombo.SelectedIndex = (_current != null && !_current.IsPrimary) ? 1 : 0;
                     SaveSettings();
                 }
                 finally
@@ -1074,11 +1148,49 @@ public sealed class MainForm : Form
         Activate();
     }
 
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            // 让 DWM 合成整个窗口，避免最大化/拉伸/DPI 切换时出现条带接缝。
+            cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
+            return cp;
+        }
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        BeginInvoke(new Action(delegate
+        {
+            PerformLayout();
+            ResizeCards();
+            Invalidate(true);
+            Update();
+        }));
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (IsHandleCreated)
+        {
+            ResizeCards();
+            Invalidate(true);
+        }
+    }
+
     private void OnClosing(object sender, FormClosingEventArgs e)
     {
         if (!_reallyExit && e.CloseReason == CloseReason.UserClosing && _tray != null)
         {
-            // 直接关闭就是退出；保留托盘图标只用于最小化。
+            // 点 X 最小化到托盘，保持服务继续运行；真正退出走托盘菜单“退出”。
+            e.Cancel = true;
+            Hide();
+            _tray.ShowBalloonTip(1500, "PadScreen 仍在运行",
+                "服务与 USB 直连没有停止。双击托盘图标恢复窗口；右键托盘菜单可退出。", ToolTipIcon.Info);
+            return;
         }
         _reallyExit = true;
         _uiTimer?.Stop();

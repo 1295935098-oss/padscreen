@@ -7,7 +7,7 @@ PadScreen 的服务端（Windows）只负责三件事：**抓屏、编码、输�
 | 平台 | 当前状态 | 入口 | 说明 |
 | --- | --- | --- | --- |
 | iPadOS / iOS | ✅ 原生 + 网页 | `clients/ios/` / `/` | 原生 SwiftUI App，GitHub Actions 出未签名 IPA |
-| Android | ✅ 网页；原生规划中 | `/` | Safari/Chrome 等浏览器直接打开；原生客户端按 `docs/platforms.md` 接入 |
+| Android | ✅ 原生 APK + 网页 | `clients/android/` / `/` | 原生 Kotlin 客户端，GitHub Actions 出 debug APK；支持 Wi‑Fi / USB‑C 以太网 |
 | HarmonyOS | ✅ 网页；原生规划中 | `/` | 鸿蒙浏览器直接打开；原生 ArkTS 客户端按同一协议接入 |
 | Windows / macOS / Linux 浏览器 | ✅ 网页 | `/` | 任意支持 WebSocket + Canvas 的现代浏览器 |
 | 其他平板 / 手机 | ✅ 网页 | `/` | 只要能访问 Windows 的 8765 端口 |
@@ -19,7 +19,7 @@ PadScreen 的服务端（Windows）只负责三件事：**抓屏、编码、输�
 ```text
 clients/
 ├── ios/          # 当前原生 iOS/iPadOS 客户端（SwiftUI，XcodeGen）
-├── android/      # 预留：Kotlin + MediaCodec/JPEG + WebSocket
+├── android/      # 原生 Android：Kotlin + OkHttp WebSocket + Canvas
 └── harmony/      # 预留：ArkTS + ArkUI + WebSocket
 ```
 

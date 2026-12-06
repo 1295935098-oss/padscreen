@@ -47,6 +47,8 @@ public sealed class WebServer : IDisposable
     public int Port { get; private set; }
     public string Pin { get; set; }
     public int LinkMode { get; set; }
+    public Func<bool> UsbConnectedProvider { get; set; }
+    public bool UsbConnected => UsbConnectedProvider != null && UsbConnectedProvider();
     public bool IsRunning => _running;
     public int ClientCount { get { lock (_clientsGate) return _clients.Count; } }
     public InputController Input => _input;
@@ -57,6 +59,7 @@ public sealed class WebServer : IDisposable
 
     internal string BuildHelloJson(string clientKind, string transport)
     {
+        if (UsbConnected) transport = "usb";
         int w = ExpectedStreamWidth;
         int h = ExpectedStreamHeight;
         var mon = CurrentMonitor;
@@ -304,6 +307,25 @@ public sealed class WebServer : IDisposable
         Interlocked.Add(ref _totalBytes, bytes);
     }
 
+    internal string BuildSettingsJson()
+    {
+        var target = _capture.Monitor;
+        return "{\"t\":\"settings\",\"fps\":" + CurrentFps
+            + ",\"maxw\":" + CurrentMaxWidth
+            + ",\"quality\":" + CurrentQuality
+            + ",\"mode\":\"" + (target != null && !target.IsPrimary ? "extend" : "mirror") + "\""
+            + ",\"display\":\"" + JsonEscape(target != null ? target.DeviceName : "") + "\"}";
+    }
+
+    /// <summary>Windows 本地改设置后广播给所有已连接客户端（含 USB 由 MainForm 另发）。</summary>
+    public void PublishSettings()
+    {
+        string text = BuildSettingsJson();
+        ClientSession[] snapshot;
+        lock (_clientsGate) snapshot = _clients.ToArray();
+        foreach (var c in snapshot) c.EnqueueText(text);
+    }
+
     internal string ApplyClientSettings(JsonElement root)
     {
         try
@@ -375,7 +397,7 @@ public sealed class WebServer : IDisposable
 
     internal string BuildInfoJson()
     {
-        string transport = LinkMode == 1 ? "wired" : "wireless";
+        string transport = UsbConnected ? "usb" : (LinkMode == 1 ? "wired" : "wireless");
         return "{\"app\":\"PadScreen\",\"version\":\"1.0.0\",\"protocol\":1,"
             + "\"server\":{\"platform\":\"windows\",\"port\":" + Port + "},"
             + "\"transport\":\"" + transport + "\","
@@ -414,7 +436,7 @@ public sealed class WebServer : IDisposable
             _lastBytes = now;
             _lastStatsAt = DateTime.UtcNow;
 
-            int clients = ClientCount;
+            int clients = ClientCount + (UsbConnected ? 1 : 0);
             var stats = new ServerStats
             {
                 Fps = clients == 0 ? 0 : _capture.CurrentFps,
