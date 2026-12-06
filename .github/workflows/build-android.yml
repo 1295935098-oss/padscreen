@@ -101,9 +101,8 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
+      # ubuntu-latest 已自带 Android SDK/cmdline-tools；不再调用 setup-android@v3
+      # （该 action 会尝试安装已下架的 “tools” 包，直接导致 403/包不存在）。
       - name: Configure Android SDK environment
         shell: bash
         run: |
@@ -127,9 +126,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager --version
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+          if command -v sdkmanager >/dev/null 2>&1; then
+            SDKM=$(command -v sdkmanager)
+          else
+            SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          "$SDKM" --version
+          yes | "$SDKM" --licenses >/dev/null 2>&1 || true
+          "$SDKM" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
           test -f "$ANDROID_HOME/platforms/android-35/android.jar"
           echo "installed platforms: $(ls "$ANDROID_HOME/platforms")"
           echo "installed build-tools: $(ls "$ANDROID_HOME/build-tools")"
