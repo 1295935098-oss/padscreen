@@ -31,9 +31,10 @@ GET /api/info
   "protocol": 1,
   "server": { "platform": "windows", "port": 8765 },
   "transport": "wireless",
-  "transports": ["websocket"],
+  "transports": ["websocket", "usb"],
   "codec": "jpeg",
   "auth": "pin",
+  "usb": { "ipadPort": 8765, "hostPort": 18765, "requires": "Apple Mobile Device Service" },
   "clients": ["web", "ios", "android", "harmony", "desktop"],
   "features": { "touch": true, "scroll": true, "keyboard": false, "audio": false, "clipboard": false },
   "endpoints": { "web": "/", "health": "/health", "info": "/api/info", "websocket": "/ws" }
@@ -61,6 +62,10 @@ GET /api/info
   "transport": "wireless",
   "clientKind": "android",
   "features": { "touch": true, "scroll": true, "keyboard": false, "audio": false },
+  "settings": { "fps": 30, "maxw": 1920, "quality": 72, "mode": "mirror" },
+  "monitors": [
+    { "name": "\\\\.\\DISPLAY1", "label": "主屏", "w": 2240, "h": 1400, "primary": true, "virtual": false }
+  ],
   "monitor": "\\\\.\\DISPLAY1"
 }
 ```
@@ -94,6 +99,28 @@ GET /api/info
 ```json
 { "t": "stats", "fps": 29.7, "mbps": 5.2, "clients": 1, "quality": 72, "ms": 4.1, "w": 1920, "h": 1080 }
 ```
+
+## 4.1 推流设置
+
+客户端可发送：
+
+```json
+{"t":"settings","fps":30,"maxw":1920,"quality":72,"mode":"mirror","display":"\\\\.\\DISPLAY1"}
+```
+
+- `fps`：24/30/45/60
+- `maxw`：1280/1600/1920/2560（v1 只作为上限，服务端会 clamp）
+- `quality`：35–90
+- `mode`：`mirror` / `extend`
+- `display`：`monitors[].name`；优先于 `mode`，为空时才用 `mode` 兜底
+
+服务端返回：
+
+```json
+{"t":"settings_ack","ok":true,"fps":30,"maxw":1920,"quality":72}
+```
+
+失败：`{"t":"settings_ack","ok":false,"error":"未检测到虚拟显示器..."}`。设置变化时服务端还会向所有客户端广播 `{"t":"settings",...}`。
 
 ## 5. 输入事件
 
@@ -130,6 +157,21 @@ GET /api/info
 1. 在 `/api/info` 的 `features` 里声明；
 2. 保留旧消息字段的含义；
 3. 不依赖客户端类型做破坏性分支。
+
+## 6.1 USB 数据线直连通道
+
+网络模式是 Windows 作为 WebSocket 服务端；USB 模式反过来：iPad 监听 TCP 8765，Windows 运行 `iproxy 18765 8765` 并连接本机 18765。
+
+USB 帧格式（大端）：
+
+```text
+1 byte type (1 = JSON, 2 = JPEG) + 4 byte length + payload
+```
+
+- Windows 连接后先等 iPad 发 `{"t":"usb_ready","proto":1}`，再发与 WebSocket 相同的 `hello`。
+- 之后 JPEG 帧用 type=2；输入/设置 JSON 用 type=1。
+- iPad 不需要 PIN（物理线缆即认证）；Windows 需要 Apple Mobile Device Service 与 `iproxy`。
+- 这条通道与网络协议共用 `hello`/`settings`/输入 JSON，客户端可复用解析逻辑。
 
 ## 7. 平台实现建议
 
