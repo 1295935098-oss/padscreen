@@ -192,6 +192,7 @@ final class StreamClient: NSObject, ObservableObject {
     private var usbEnabled = false
     private var usbConnected = false
     private var transport = "wifi"
+    private var usbLossWork: DispatchWorkItem?
 
     // MARK: 私有状态（全部在主线程读写）
 
@@ -254,9 +255,19 @@ final class StreamClient: NSObject, ObservableObject {
                 self.usbStatus = status
                 self.usbConnected = connected
                 if connected {
+                    self.usbLossWork?.cancel()
+                    self.usbLossWork = nil
                     self.handleUSBOpen()
                 } else if self.transport == "usb", self.state.isConnected {
-                    self.state = .failed("USB 已断开，请重新插上数据线")
+                    // 瞬时断线很常见（iproxy 重连、USB 电源抖动）。先等 1.5 秒，
+                    // 期间恢复就不要弹“已断开”，避免画面闪一下又回来。
+                    self.usbLossWork?.cancel()
+                    let work = DispatchWorkItem { [weak self] in
+                        guard let self, !self.usbConnected, self.transport == "usb", self.state.isConnected else { return }
+                        self.state = .failed("USB 已断开，请重新插上数据线")
+                    }
+                    self.usbLossWork = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
                 }
             }
         }
@@ -475,6 +486,8 @@ final class StreamClient: NSObject, ObservableObject {
 
     private func handleUSBOpen() {
         guard !manualDisconnect else { return }
+        usbLossWork?.cancel()
+        usbLossWork = nil
         guard !state.isConnected || transport != "usb" else { return }
 
         connectTimeoutWork?.cancel()
@@ -650,7 +663,12 @@ final class StreamClient: NSObject, ObservableObject {
             guard let self, self.state.isConnected else { return }
 
             if Date().timeIntervalSince(self.lastFrameAt) > 30 {
-                self.handleLoss("超过 30 秒没有收到画面，连接可能已断开。")
+                if self.transport == "usb" {
+                    // USB 没有 WebSocket 可重连；直接提示，避免误触发 Wi-Fi 重连导致闪屏。
+                    self.state = .failed("USB 画面停滞超过 30 秒，请重新插拔数据线。")
+                } else {
+                    self.handleLoss("超过 30 秒没有收到画面，连接可能已断开。")
+                }
             }
         }
     }
@@ -956,26 +974,30 @@ final class StreamClient: NSObject, ObservableObject {
             pendingFrame = nil
             frameLock.unlock()
 
-            guard let image = UIImage(data: data) else { continue }
+            // 每个 autoreleasepool 及时释放 UIImage/CGImage，避免 USB 高帧率下
+            // 解码对象堆积触发内存压力，表现为突然卡顿、闪屏或 App 被系统回收。
+            autoreleasepool {
+                guard let image = UIImage(data: data) else { return }
 
-            // 在后台队列完成解码，主线程只负责替换 UIImageView.image。
-            let displayImage = image.preparingForDisplay() ?? image
-            let decodedSize = image.size
+                // 在后台队列完成解码，主线程只负责替换 UIImageView.image。
+                let displayImage = image.preparingForDisplay() ?? image
+                let decodedSize = image.size
 
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
 
-                // 服务端可能因为 maxw / 显示器 / 模式变化而改分辨率；
-                // 用真实帧尺寸纠正 videoSize，触摸坐标与 letterbox 才能跟上新比例。
-                if decodedSize.width > 0, decodedSize.height > 0 {
-                    let changed = abs(self.videoSize.width - decodedSize.width) > 0.5
-                        || abs(self.videoSize.height - decodedSize.height) > 0.5
-                    if changed {
-                        self.videoSize = decodedSize
+                    // 服务端可能因为 maxw / 显示器 / 模式变化而改分辨率；
+                    // 用真实帧尺寸纠正 videoSize，触摸坐标与 letterbox 才能跟上新比例。
+                    if decodedSize.width > 0, decodedSize.height > 0 {
+                        let changed = abs(self.videoSize.width - decodedSize.width) > 0.5
+                            || abs(self.videoSize.height - decodedSize.height) > 0.5
+                        if changed {
+                            self.videoSize = decodedSize
+                        }
                     }
-                }
 
-                self.frames.push(displayImage)
+                    self.frames.push(displayImage)
+                }
             }
         }
     }

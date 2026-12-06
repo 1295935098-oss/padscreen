@@ -195,10 +195,10 @@ python clients/ios/tools/validate_project.py
 核对 Windows 窗口当前显示的 4 位数字；PIN 可能每次启动都会变化。仍失败时确认连接的是 PadScreen 而不是同端口的其他服务。
 
 **Q：连接超时 / 无法连接？**
-依次检查：地址是否输错、iPad 与电脑是否在同一局域网（Wi-Fi 或有线）、Windows 防火墙是否放行、Wi-Fi 是否开了 AP 隔离、Windows 是否监听 `8765`、iPad 是否开了 VPN/代理。可先在 iPad Safari 打开 `http://<电脑IP>:8765/health`，能返回 JSON 说明网络通了。有线模式下请确认 iPad 设置 → 以太网 已获得同网段 IP，且 Windows 窗口切换到「有线」显示的是对应地址。
+USB 直连：确认 Windows 有 Apple Mobile Device Service（iTunes/Apple Devices）、iPad 已打开 App 并允许本地网络、数据线支持数据传输；Windows 底部应显示 `USB：已连接`。Wi-Fi：检查地址、同网段、防火墙、AP 隔离、VPN/代理，可用 iPad Safari 打开 `http://<电脑IP>:8765/health` 验证。
 
-**Q：有线模式连不上？**
-先确认这是「USB-C 以太网/USB 网络共享」，不是数据线直连。检查：iPad 设置 → 以太网 是否有 IP、是否与 Windows 有线网卡同网段、Windows 窗口是否切到「有线 · USB-C 以太网/共享」、地址是否填成 Windows 的有线地址（不是 iPad 自己的 IP）。如果 iPad 同时开着 Wi-Fi，可临时关闭 Wi-Fi 再试，避免路由走错接口。
+**Q：USB 数据线连不上？**
+先看 Windows 底部 USB 状态。若显示等待设备，确认 iPad App 停在连接页、线不是纯充电线；若显示代理未运行，安装 iTunes/Apple Devices 后重启 PadScreen。仍不行可改用 Wi-Fi 或 USB-C 以太网。
 
 **Q：地址被判定为无效？**
 只填 host 或 `host:port` 即可；客户端接受 `http://` / `ws://` 前缀，但会拒绝带多余路径的地址。默认端口 8765。
