@@ -426,6 +426,7 @@ final class StreamClient: NSObject, ObservableObject {
         usbEnabled = false
         usbServer.stop()
         usbConnected = false
+        linkLabel = ""
         cancelPendingReconnect()
         stopTimers()
         teardownSocket()
@@ -675,6 +676,7 @@ final class StreamClient: NSObject, ObservableObject {
         connectTimeoutWork?.cancel()
         connectTimeoutWork = nil
         teardownSocket()
+        linkLabel = ""
 
         if !hasConnectedOnce {
             reconnectReason = ""

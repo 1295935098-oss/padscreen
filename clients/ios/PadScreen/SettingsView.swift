@@ -73,6 +73,18 @@ struct SettingsView: View {
         .onChange(of: client.monitors) { _ in
             normalizeDisplay()
         }
+        .onChange(of: client.captureSettings) { settings in
+            // hello / Windows 本地设置变化时刷新面板，避免面板拿着默认值把服务端设置覆盖回去。
+            guard !isApplying else { return }
+            fps = CaptureSettings.nearestFps(settings.fps)
+            maxw = CaptureSettings.nearestMaxw(settings.maxw)
+            quality = Double(CaptureSettings.clampQuality(settings.quality))
+            mode = settings.mode
+            if client.monitors.contains(where: { $0.name == settings.display }) {
+                display = settings.display
+            }
+            normalizeDisplay()
+        }
     }
 
     // MARK: 头部 / 底部
