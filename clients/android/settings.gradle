@@ -1,0 +1,20 @@
+// PadScreen Android 客户端 — Gradle 设置
+// 不提交 Gradle Wrapper：CI 与本地都使用系统安装的 Gradle 8.7（见 README）。
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'PadScreenAndroid'
+include ':app'

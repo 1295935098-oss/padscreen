@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stat_fps_placeholder">0 FPS</string>
+    <string name="stat_mbps_placeholder">0 Mbps</string>
+    <string name="overlay_reconnecting_plain">正在重连…</string>
+</resources>

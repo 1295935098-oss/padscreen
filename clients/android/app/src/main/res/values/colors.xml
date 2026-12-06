@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#060912</color>
+    <color name="bg_alt">#0B1020</color>
+    <color name="card">#0F172A</color>
+    <color name="card_solid">#0B1224</color>
+    <color name="text">#F8FAFC</color>
+    <color name="text_soft">#CBD5E1</color>
+    <color name="muted">#94A3B8</color>
+    <color name="dim">#64748B</color>
+    <color name="hint">#475569</color>
+    <color name="accent">#22D3EE</color>
+    <color name="accent_sky">#38BDF8</color>
+    <color name="accent_violet">#A78BFA</color>
+    <color name="green">#34D399</color>
+    <color name="red">#FB7185</color>
+    <color name="amber">#FBBF24</color>
+    <color name="black">#000000</color>
+    <color name="white">#FFFFFF</color>
+    <color name="button_text">#06121C</color>
+    <color name="line">#2E94A3B8</color>
+    <color name="line_soft">#1F94A3B8</color>
+    <color name="panel">#B30B1220</color>
+    <color name="panel_strong">#E60F172A</color>
+    <color name="scrim">#B3020617</color>
+    <color name="input_bg">#99020617</color>
+    <color name="ripple_light">#33FFFFFF</color>
+    <color name="ripple_dark">#3306121C</color>
+    <color name="ic_launcher_background">#0B1220</color>
+</resources>

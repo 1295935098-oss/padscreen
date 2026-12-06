@@ -1,0 +1,66 @@
+package com.padscreen.android
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** 连接参数与推流设置的本地持久化（SharedPreferences 明文，仅保存局域网连接便利信息）。 */
+class Prefs(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+
+    var host: String
+        get() = prefs.getString(KEY_HOST, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_HOST, value).apply()
+        }
+
+    var port: Int
+        get() = prefs.getInt(KEY_PORT, AddressParser.DEFAULT_PORT)
+        set(value) {
+            prefs.edit().putInt(KEY_PORT, value).apply()
+        }
+
+    var pin: String
+        get() = prefs.getString(KEY_PIN, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_PIN, value).apply()
+        }
+
+    var touchMode: TouchMode
+        get() = TouchMode.fromSaved(prefs.getString(KEY_TOUCH_MODE, null))
+        set(value) {
+            prefs.edit().putString(KEY_TOUCH_MODE, value.name).apply()
+        }
+
+    var settings: StreamSettings
+        get() = StreamSettings(
+            fps = StreamSettings.nearestFps(prefs.getInt(KEY_FPS, 30)),
+            maxw = StreamSettings.nearestMaxw(prefs.getInt(KEY_MAXW, 1920)),
+            quality = StreamSettings.clampQuality(prefs.getInt(KEY_QUALITY, 72)),
+            mode = CaptureMode.fromWire(prefs.getString(KEY_MODE, CaptureMode.MIRROR.wire)),
+            display = prefs.getString(KEY_DISPLAY, "") ?: ""
+        )
+        set(value) {
+            prefs.edit()
+                .putInt(KEY_FPS, value.fps)
+                .putInt(KEY_MAXW, value.maxw)
+                .putInt(KEY_QUALITY, value.quality)
+                .putString(KEY_MODE, value.mode.wire)
+                .putString(KEY_DISPLAY, value.display)
+                .apply()
+        }
+
+    private companion object {
+        const val NAME = "padscreen"
+        const val KEY_HOST = "host"
+        const val KEY_PORT = "port"
+        const val KEY_PIN = "pin"
+        const val KEY_TOUCH_MODE = "touchMode"
+        const val KEY_FPS = "settings.fps"
+        const val KEY_MAXW = "settings.maxw"
+        const val KEY_QUALITY = "settings.quality"
+        const val KEY_MODE = "settings.mode"
+        const val KEY_DISPLAY = "settings.display"
+    }
+}

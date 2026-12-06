@@ -1,0 +1,184 @@
+name: Build Android APK
+
+# 触发方式：
+#   1. GitHub 页面 → Actions → Build Android APK → Run workflow；
+#   2. push 到任意分支，且改动涉及 Android 客户端或本工作流。
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "clients/android/**"
+      - ".github/workflows/build-android.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build PadScreen Android debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "::group::Repository layout"
+          pwd
+          ls -la clients/android
+          echo "::endgroup::"
+
+          echo "::group::Required files"
+          required=(
+            "clients/android/settings.gradle"
+            "clients/android/build.gradle"
+            "clients/android/gradle.properties"
+            "clients/android/app/build.gradle"
+            "clients/android/app/src/main/AndroidManifest.xml"
+            "clients/android/app/src/main/java/com/padscreen/android/MainActivity.kt"
+            "clients/android/app/src/main/java/com/padscreen/android/StreamActivity.kt"
+            "clients/android/app/src/main/java/com/padscreen/android/StreamClient.kt"
+            "clients/android/app/src/main/java/com/padscreen/android/StreamView.kt"
+            "clients/android/app/src/main/java/com/padscreen/android/SettingsSheet.kt"
+            "clients/android/app/src/main/java/com/padscreen/android/Protocol.kt"
+            "clients/android/app/src/main/java/com/padscreen/android/Prefs.kt"
+            "clients/android/app/src/main/java/com/padscreen/android/AddressParser.kt"
+            "clients/android/app/src/main/java/com/padscreen/android/PadScreenApp.kt"
+            "clients/android/app/src/main/res/layout/activity_connect.xml"
+            "clients/android/app/src/main/res/layout/activity_stream.xml"
+            "clients/android/app/src/main/res/layout/dialog_settings.xml"
+            "clients/android/app/src/main/res/values/strings.xml"
+            "clients/android/app/src/main/res/values/colors.xml"
+            "clients/android/app/src/main/res/values/themes.xml"
+            "clients/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
+          )
+          for file in "${required[@]}"; do
+            if [[ ! -f "$file" ]]; then
+              echo "::error file=$file::Missing required file"
+              exit 1
+            fi
+            echo "ok: $file"
+          done
+          echo "::endgroup::"
+
+          echo "::group::Forbidden Gradle wrapper jar"
+          if git ls-files --error-unmatch clients/android/gradle/wrapper/gradle-wrapper.jar >/dev/null 2>&1; then
+            echo "::error::Do not commit gradle-wrapper.jar; CI uses Gradle 8.7 from setup-gradle."
+            exit 1
+          fi
+          echo "ok: no wrapper jar committed"
+          echo "::endgroup::"
+
+          echo "::group::Validate XML/resources"
+          python3 - <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          root = Path("clients/android")
+          files = sorted(root.rglob("*.xml"))
+          if not files:
+              sys.exit("no XML files found")
+          for path in files:
+              ET.parse(path)
+              print(f"ok XML: {path}")
+          text = (root / "app/build.gradle").read_text(encoding="utf-8")
+          for needle in ("compileSdk 35", "minSdk 26", "targetSdk 35", "VERSION_17"):
+              if needle not in text:
+                  sys.exit(f"app/build.gradle missing: {needle}")
+          print("ok: app/build.gradle SDK levels")
+          PY
+          echo "::endgroup::"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Configure Android SDK environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${ANDROID_HOME:-}" ]]; then
+            if [[ -n "${ANDROID_SDK_ROOT:-}" ]]; then
+              export ANDROID_HOME="$ANDROID_SDK_ROOT"
+            elif [[ -d /usr/local/lib/android/sdk ]]; then
+              export ANDROID_HOME=/usr/local/lib/android/sdk
+            else
+              echo "::error::Android SDK not found on runner"
+              exit 1
+            fi
+          fi
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-$ANDROID_HOME}" >> "$GITHUB_ENV"
+          echo "Android SDK: $ANDROID_HOME"
+          ls "$ANDROID_HOME"
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --version
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          echo "installed platforms: $(ls "$ANDROID_HOME/platforms")"
+          echo "installed build-tools: $(ls "$ANDROID_HOME/build-tools")"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build debug APK
+        working-directory: clients/android
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle --version
+          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Verify and stage APK
+        working-directory: clients/android
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          if [[ -z "$APK" || ! -f "$APK" ]]; then
+            echo "::error::assembleDebug did not produce an APK"
+            find app/build/outputs -maxdepth 4 -type f || true
+            exit 1
+          fi
+          echo "built: $APK"
+          cp "$APK" PadScreen-android-debug.apk
+          ls -lh PadScreen-android-debug.apk
+          sha256sum PadScreen-android-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging PadScreen-android-debug.apk | head -n 8 || true
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PadScreen-android-debug-apk
+          path: clients/android/PadScreen-android-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PadScreen-android-build-log
+          path: |
+            clients/android/build.log
+            clients/android/app/build/reports/**
+          if-no-files-found: ignore
+          retention-days: 7

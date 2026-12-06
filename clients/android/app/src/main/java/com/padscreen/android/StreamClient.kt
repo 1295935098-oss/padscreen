@@ -1,0 +1,695 @@
+package com.padscreen.android
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.json.JSONObject
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.SSLException
+
+/** 连接状态机，Activity 只根据它渲染界面。 */
+sealed class ConnectionState {
+    object Idle : ConnectionState()
+    object Connecting : ConnectionState()
+    object Connected : ConnectionState()
+    data class Reconnecting(val attempt: Int, val delayMs: Long, val reason: String) : ConnectionState()
+    data class Failed(val reason: String) : ConnectionState()
+}
+
+/**
+ * PadScreen WebSocket 客户端（应用级单例，连接页和投屏页共享同一条连接）。
+ *
+ * 职责：
+ * - 建连 / 心跳 / 断线指数退避重连；
+ * - 解析 hello / stats / settings / settings_ack；
+ * - 后台线程把 JPEG 解码成 [Bitmap]，只保留最新一帧（慢设备自动丢旧帧）；
+ * - 把触摸事件序列化为协议 JSON 并发送（OkHttp 的 send 不阻塞调用线程）。
+ *
+ * 所有对外状态字段与 [Listener] 回调都在主线程更新。
+ */
+class StreamClient(private val appContext: Context) {
+
+    interface Listener {
+        fun onStateChanged(state: ConnectionState) {}
+        fun onHello(hello: HelloInfo) {}
+        fun onStatsChanged(stats: StreamStats) {}
+        fun onSettingsChanged(settings: StreamSettings, monitors: List<MonitorInfo>, display: String) {}
+        fun onSettingsAck(ok: Boolean, error: String?) {}
+        fun onVideoSizeChanged(width: Int, height: Int) {}
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .pingInterval(10, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
+
+    @Volatile
+    private var webSocket: WebSocket? = null
+    @Volatile
+    private var manualClose = false
+    @Volatile
+    private var hasConnected = false
+    @Volatile
+    private var lastFrameAt = 0L
+
+    private var host = ""
+    private var port = AddressParser.DEFAULT_PORT
+    private var pin = ""
+    private var reconnectAttempt = 0
+    private var reconnectAt = 0L
+    private var ackPending = false
+
+    /** 当前界面监听者；由前台 Activity 设置，切后台时清空。 */
+    var listener: Listener? = null
+
+    /** 解码后的最新帧消费者；为空时帧被直接回收。 */
+    var frameListener: ((Bitmap) -> Unit)? = null
+
+    var state: ConnectionState = ConnectionState.Idle
+        private set
+
+    var lastError: String = ""
+        private set
+
+    var serverName: String = ""
+        private set
+
+    var monitorName: String = ""
+        private set
+
+    var videoWidth: Int = 0
+        private set
+
+    var videoHeight: Int = 0
+        private set
+
+    var stats: StreamStats = StreamStats()
+        private set
+
+    var settings: StreamSettings = StreamSettings()
+        private set
+
+    var monitors: List<MonitorInfo> = emptyList()
+        private set
+
+    var display: String = ""
+        private set
+
+    var connectedOnce: Boolean = false
+        private set
+
+    /** 记录最近一次掉线原因，重连遮罩显示用。 */
+    var reconnectReason: String = ""
+        private set
+
+    val isConnected: Boolean
+        get() = state is ConnectionState.Connected
+
+    val reconnectRemainingMs: Long
+        get() = if (state is ConnectionState.Reconnecting) {
+            (reconnectAt - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+
+    // ---------------------------------------------------------------- 连接 / 断开
+
+    fun connect(host: String, port: Int, pin: String, initialSettings: StreamSettings? = null) {
+        manualClose = false
+        this.host = host
+        this.port = port
+        this.pin = pin
+        hasConnected = false
+        connectedOnce = false
+        reconnectAttempt = 0
+        reconnectAt = 0L
+        reconnectReason = ""
+        lastError = ""
+        serverName = ""
+        monitorName = ""
+        display = ""
+        monitors = emptyList()
+        updateVideoSize(0, 0)
+        stats = StreamStats()
+        settings = initialSettings?.copy() ?: StreamSettings()
+        ackPending = false
+
+        cancelScheduledWork()
+        abandonSocket()
+        ensureDecodeExecutor()
+        setState(ConnectionState.Connecting)
+        startSocket()
+    }
+
+    /** 连接页“立即重试”/投屏页重连遮罩按钮使用。 */
+    fun retryNow() {
+        if (manualClose) return
+        reconnectAttempt = 0
+        reconnectReason = ""
+        mainHandler.removeCallbacks(reconnectRunnable)
+        cancelTimers()
+        abandonSocket()
+        ensureDecodeExecutor()
+        setState(ConnectionState.Connecting)
+        startSocket()
+    }
+
+    fun disconnect() {
+        manualClose = true
+        ackPending = false
+        cancelScheduledWork()
+        sendJsonQuietly(JSONObject().put("t", "release"))
+        val socket = webSocket
+        webSocket = null
+        try {
+            socket?.close(1000, "bye")
+        } catch (e: Exception) {
+            try {
+                socket?.cancel()
+            } catch (ignored: Exception) {
+            }
+        }
+        setState(ConnectionState.Idle)
+        shutdownDecodeExecutor()
+        frameListener = null
+    }
+
+    /** 切后台/切页时尽力释放按下的鼠标键，避免 Windows 端卡在左键按下状态。 */
+    fun releaseButtons() {
+        sendJsonQuietly(JSONObject().put("t", "release"))
+    }
+
+    private fun startSocket(): Boolean {
+        val url = buildUrl()
+        val request = try {
+            Request.Builder().url(url).build()
+        } catch (e: Exception) {
+            handleSocketLost("连接地址无效：${e.message ?: "无法生成 WebSocket 地址"}")
+            return false
+        }
+        lastFrameAt = SystemClock.uptimeMillis()
+        hasConnected = false
+        val socket = httpClient.newWebSocket(request, PadSocketListener())
+        webSocket = socket
+        mainHandler.removeCallbacks(helloTimeoutRunnable)
+        mainHandler.postDelayed(helloTimeoutRunnable, CONNECT_TIMEOUT_MS)
+        mainHandler.removeCallbacks(livenessRunnable)
+        mainHandler.postDelayed(livenessRunnable, LIVENESS_INTERVAL_MS)
+        return true
+    }
+
+    private fun buildUrl(): String {
+        val hostPart = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+        return "ws://$hostPart:$port/ws?pin=$pin&client=android&maxw=2048"
+    }
+
+    private fun abandonSocket() {
+        val socket = webSocket
+        webSocket = null
+        try {
+            socket?.cancel()
+        } catch (ignored: Exception) {
+        }
+    }
+
+    private fun cancelScheduledWork() {
+        mainHandler.removeCallbacks(helloTimeoutRunnable)
+        mainHandler.removeCallbacks(livenessRunnable)
+        mainHandler.removeCallbacks(reconnectRunnable)
+        mainHandler.removeCallbacks(ackTimeoutRunnable)
+    }
+
+    private fun cancelTimers() {
+        mainHandler.removeCallbacks(helloTimeoutRunnable)
+        mainHandler.removeCallbacks(livenessRunnable)
+        mainHandler.removeCallbacks(ackTimeoutRunnable)
+    }
+
+    private fun scheduleReconnect(reason: String) {
+        if (manualClose) return
+        reconnectReason = reason
+        reconnectAttempt += 1
+        val delay = backoffMillis(reconnectAttempt)
+        reconnectAt = SystemClock.uptimeMillis() + delay
+        setState(ConnectionState.Reconnecting(reconnectAttempt, delay, reason))
+        mainHandler.removeCallbacks(reconnectRunnable)
+        mainHandler.postDelayed(reconnectRunnable, delay)
+    }
+
+    /** 1s → 2s → 4s → 8s → 15s 封顶，与 iOS 客户端一致。 */
+    private fun backoffMillis(attempt: Int): Long {
+        val table = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L)
+        val index = attempt.coerceIn(1, table.size) - 1
+        return table[index]
+    }
+
+    private fun handleSocketLost(reason: String) {
+        if (manualClose) return
+        abandonSocket()
+        mainHandler.removeCallbacks(helloTimeoutRunnable)
+        mainHandler.removeCallbacks(livenessRunnable)
+
+        if (ackPending) {
+            ackPending = false
+            mainHandler.removeCallbacks(ackTimeoutRunnable)
+            listener?.onSettingsAck(false, appContext.getString(R.string.error_settings_disconnected))
+        }
+
+        // 第一次连接就失败（例如 PIN 错误）不自动重连，直接把原因交给连接页；
+        // 曾经连接成功过则进入自动重连，避免网络抖动时要求用户手动重连。
+        if (!hasConnected && !connectedOnce) {
+            lastError = reason
+            setState(ConnectionState.Failed(reason))
+            return
+        }
+        scheduleReconnect(reason)
+    }
+
+    // ---------------------------------------------------------------- WebSocket 回调
+
+    private inner class PadSocketListener : WebSocketListener() {
+
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            // 等 hello 到达后才切换为已连接；连接超时由 helloTimeoutRunnable 负责。
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            if (this@StreamClient.webSocket !== webSocket) return
+            val root = ProtocolParser.parseJson(text) ?: return
+            mainHandler.post {
+                if (this@StreamClient.webSocket !== webSocket) return@post
+                handleText(root)
+            }
+        }
+
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            if (this@StreamClient.webSocket !== webSocket) return
+            lastFrameAt = SystemClock.uptimeMillis()
+            if (!hasConnected) {
+                mainHandler.post {
+                    if (this@StreamClient.webSocket === webSocket) {
+                        markConnected()
+                    }
+                }
+            }
+            enqueueFrame(bytes.toByteArray())
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            try {
+                webSocket.close(1000, null)
+            } catch (ignored: Exception) {
+            }
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            if (this@StreamClient.webSocket !== webSocket) return
+            mainHandler.post {
+                if (this@StreamClient.webSocket !== webSocket) return@post
+                handleSocketLost(describeClose(code, reason))
+            }
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            if (this@StreamClient.webSocket !== webSocket) return
+            mainHandler.post {
+                if (this@StreamClient.webSocket !== webSocket) return@post
+                handleSocketLost(readableFailure(t, response))
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 文本消息
+
+    private fun handleText(root: JSONObject) {
+        when (root.optString("t", "")) {
+            "hello" -> handleHello(root)
+            "stats" -> {
+                stats = ProtocolParser.parseStats(root)
+                listener?.onStatsChanged(stats)
+            }
+            "settings" -> handleSettingsBroadcast(root)
+            "settings_ack" -> handleSettingsAck(root)
+            else -> Unit
+        }
+    }
+
+    private fun handleHello(root: JSONObject) {
+        val hello = ProtocolParser.parseHello(root)
+        serverName = hello.name
+        monitorName = hello.monitorShortName
+        monitors = hello.monitors
+        settings = hello.settings
+        display = hello.settings.display
+        if (hello.width > 0 && hello.height > 0) {
+            updateVideoSize(hello.width, hello.height)
+        }
+        markConnected()
+        listener?.onHello(hello)
+        listener?.onSettingsChanged(settings, monitors, display)
+    }
+
+    private fun markConnected() {
+        if (!hasConnected) {
+            hasConnected = true
+            connectedOnce = true
+            reconnectAttempt = 0
+            reconnectAt = 0L
+            reconnectReason = ""
+            lastError = ""
+            mainHandler.removeCallbacks(helloTimeoutRunnable)
+            setState(ConnectionState.Connected)
+        }
+    }
+
+    private fun handleSettingsBroadcast(root: JSONObject) {
+        ProtocolParser.parseSettingsPatch(root)?.applyTo(settings)
+        val shown = root.optString("display", "")
+        if (shown.isNotEmpty()) settings.display = shown
+        display = settings.display
+        if (display.isNotEmpty()) monitorName = display.replace("\\\\.\\", "")
+        listener?.onSettingsChanged(settings, monitors, display)
+    }
+
+    private fun handleSettingsAck(root: JSONObject) {
+        val ack = ProtocolParser.parseSettingsAck(root)
+        ackPending = false
+        mainHandler.removeCallbacks(ackTimeoutRunnable)
+        if (ack.ok) {
+            ack.patch?.applyTo(settings)
+            val shown = root.optString("display", "")
+            if (shown.isNotEmpty()) settings.display = shown
+            display = settings.display
+            if (display.isNotEmpty()) monitorName = display.replace("\\\\.\\", "")
+            listener?.onSettingsChanged(settings, monitors, display)
+        }
+        listener?.onSettingsAck(
+            ack.ok,
+            ack.error ?: if (ack.ok) null else appContext.getString(R.string.error_settings_rejected)
+        )
+    }
+
+    // ---------------------------------------------------------------- 推流设置
+
+    /**
+     * 发送 `settings` 给 Windows 端。mode/display 的组合规则与 Web 客户端一致：
+     * - 扩展：mode=extend，优先带虚拟显示器；
+     * - 选中非主屏物理显示器：只带 display，不传 mode（服务端按 display 选屏）；
+     * - 其它：mode=mirror + display。
+     */
+    fun applySettings(draft: StreamSettings) {
+        if (!isConnected) {
+            listener?.onSettingsAck(false, appContext.getString(R.string.error_settings_not_connected))
+            return
+        }
+        val normalized = StreamSettings(
+            fps = StreamSettings.nearestFps(draft.fps),
+            maxw = StreamSettings.nearestMaxw(draft.maxw),
+            quality = StreamSettings.clampQuality(draft.quality),
+            mode = draft.mode,
+            display = draft.display
+        )
+
+        val payload = JSONObject()
+        payload.put("t", "settings")
+        payload.put("fps", normalized.fps)
+        payload.put("maxw", normalized.maxw)
+        payload.put("quality", normalized.quality)
+
+        val selected = monitors.firstOrNull { it.name == normalized.display }
+        when {
+            normalized.mode == CaptureMode.EXTEND -> {
+                payload.put("mode", CaptureMode.EXTEND.wire)
+                val virtual = monitors.firstOrNull { it.isVirtual }
+                val displayName = virtual?.name ?: normalized.display
+                if (displayName.isNotEmpty()) payload.put("display", displayName)
+            }
+            selected != null && !selected.isPrimary && !selected.isVirtual -> {
+                payload.put("display", selected.name)
+            }
+            else -> {
+                payload.put("mode", CaptureMode.MIRROR.wire)
+                if (normalized.display.isNotEmpty()) payload.put("display", normalized.display)
+            }
+        }
+
+        ackPending = true
+        mainHandler.removeCallbacks(ackTimeoutRunnable)
+        mainHandler.postDelayed(ackTimeoutRunnable, ACK_TIMEOUT_MS)
+        sendJsonQuietly(payload)
+    }
+
+    // ---------------------------------------------------------------- 输入事件
+
+    fun sendMove(x: Double, y: Double) {
+        sendJsonQuietly(JSONObject().put("t", "move").put("x", x).put("y", y))
+    }
+
+    fun sendDown(x: Double, y: Double) {
+        sendJsonQuietly(JSONObject().put("t", "down").put("x", x).put("y", y).put("button", "left"))
+    }
+
+    fun sendUp(x: Double, y: Double) {
+        sendJsonQuietly(JSONObject().put("t", "up").put("x", x).put("y", y).put("button", "left"))
+    }
+
+    fun sendClick(x: Double, y: Double, button: String) {
+        sendJsonQuietly(JSONObject().put("t", "click").put("x", x).put("y", y).put("button", button))
+    }
+
+    /** 在当前 Windows 光标处点击（触控板模式轻点，不传坐标避免光标跳回）。 */
+    fun sendClickCurrent(button: String) {
+        sendJsonQuietly(JSONObject().put("t", "click").put("button", button))
+    }
+
+    fun sendRemoteMove(dx: Double, dy: Double) {
+        sendJsonQuietly(JSONObject().put("t", "rmove").put("dx", dx).put("dy", dy))
+    }
+
+    fun sendScroll(dy: Double) {
+        sendJsonQuietly(JSONObject().put("t", "scroll").put("dx", 0).put("dy", dy))
+    }
+
+    private fun sendJsonQuietly(payload: JSONObject) {
+        val socket = webSocket ?: return
+        try {
+            socket.send(payload.toString())
+        } catch (ignored: Exception) {
+        }
+    }
+
+    // ---------------------------------------------------------------- 定时器
+
+    private val helloTimeoutRunnable = object : Runnable {
+        override fun run() {
+            if (manualClose || hasConnected) return
+            handleSocketLost(appContext.getString(R.string.error_connect_timeout))
+        }
+    }
+
+    private val reconnectRunnable = object : Runnable {
+        override fun run() {
+            if (manualClose || state !is ConnectionState.Reconnecting) return
+            abandonSocket()
+            ensureDecodeExecutor()
+            startSocket()
+        }
+    }
+
+    private val livenessRunnable = object : Runnable {
+        override fun run() {
+            if (manualClose) return
+            if (state is ConnectionState.Connected &&
+                SystemClock.uptimeMillis() - lastFrameAt > FRAME_STALL_MS
+            ) {
+                handleSocketLost(appContext.getString(R.string.error_no_frames))
+                return
+            }
+            mainHandler.postDelayed(this, LIVENESS_INTERVAL_MS)
+        }
+    }
+
+    private val ackTimeoutRunnable = object : Runnable {
+        override fun run() {
+            if (!ackPending) return
+            ackPending = false
+            listener?.onSettingsAck(false, appContext.getString(R.string.error_settings_timeout))
+        }
+    }
+
+    // ---------------------------------------------------------------- JPEG 解码（只保留最新帧）
+
+    @Volatile
+    private var decodeExecutor: ExecutorService? = null
+    private val pendingFrame = AtomicReference<ByteArray?>(null)
+    private val decoding = AtomicBoolean(false)
+    private val frameDeliveryPending = AtomicBoolean(false)
+
+    private fun ensureDecodeExecutor() {
+        frameDeliveryPending.set(false)
+        if (decodeExecutor != null) return
+        synchronized(this) {
+            if (decodeExecutor == null) {
+                decodeExecutor = Executors.newSingleThreadExecutor(ThreadFactory { runnable ->
+                    Thread(runnable, "padscreen-jpeg-decode").apply { isDaemon = true }
+                })
+            }
+        }
+    }
+
+    private fun shutdownDecodeExecutor() {
+        val executor = decodeExecutor
+        decodeExecutor = null
+        pendingFrame.set(null)
+        decoding.set(false)
+        frameDeliveryPending.set(false)
+        try {
+            executor?.shutdownNow()
+        } catch (ignored: Exception) {
+        }
+    }
+
+    private fun enqueueFrame(data: ByteArray) {
+        if (data.isEmpty() || manualClose) return
+        ensureDecodeExecutor()
+        pendingFrame.set(data)
+        if (decoding.compareAndSet(false, true)) {
+            val executor = decodeExecutor
+            if (executor == null) {
+                decoding.set(false)
+                return
+            }
+            try {
+                executor.execute { decodeLoop() }
+            } catch (ignored: Exception) {
+                decoding.set(false)
+            }
+        }
+    }
+
+    private fun decodeLoop() {
+        while (true) {
+            val data = pendingFrame.getAndSet(null)
+            if (data == null) {
+                decoding.set(false)
+                // 处理“清空 pending 之后、重置 decoding 之前”又到达的新帧。
+                if (pendingFrame.get() != null && decoding.compareAndSet(false, true)) continue
+                return
+            }
+            val bitmap = decodeJpeg(data)
+            if (bitmap != null) {
+                deliverFrame(bitmap)
+            }
+        }
+    }
+
+    private fun decodeJpeg(data: ByteArray): Bitmap? {
+        return try {
+            val options = BitmapFactory.Options()
+            // 低端平板上 2560px 宽的 ARGB_8888 帧内存压力较大；RGB_565 减半且观感可接受。
+            options.inPreferredConfig = Bitmap.Config.RGB_565
+            BitmapFactory.decodeByteArray(data, 0, data.size, options)
+        } catch (error: Throwable) {
+            null
+        }
+    }
+
+    private fun deliverFrame(bitmap: Bitmap) {
+        // 主线程若被阻塞，最多只排一张待绘制帧，避免解码结果在 UI 队列里堆积占内存。
+        if (!frameDeliveryPending.compareAndSet(false, true)) {
+            bitmap.recycle()
+            return
+        }
+        mainHandler.post {
+            frameDeliveryPending.set(false)
+            if (bitmap.width > 0 && bitmap.height > 0) {
+                updateVideoSize(bitmap.width, bitmap.height)
+            }
+            val sink = frameListener
+            if (sink != null && !manualClose) {
+                sink.invoke(bitmap)
+            } else {
+                bitmap.recycle()
+            }
+        }
+    }
+
+    private fun updateVideoSize(width: Int, height: Int) {
+        if (width == videoWidth && height == videoHeight) return
+        videoWidth = width
+        videoHeight = height
+        listener?.onVideoSizeChanged(width, height)
+    }
+
+    // ---------------------------------------------------------------- 状态广播
+
+    private fun setState(newState: ConnectionState) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            state = newState
+            listener?.onStateChanged(newState)
+        } else {
+            mainHandler.post {
+                state = newState
+                listener?.onStateChanged(newState)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 错误文案
+
+    private fun describeClose(code: Int, reason: String): String {
+        val suffix = reason.trim().takeIf { it.isNotEmpty() }?.let { "（$it）" } ?: ""
+        return when (code) {
+            1000 -> appContext.getString(R.string.error_closed_normal)
+            1001 -> appContext.getString(R.string.error_closed_going_away)
+            1008 -> appContext.getString(R.string.error_closed_policy)
+            1011 -> appContext.getString(R.string.error_closed_internal)
+            else -> appContext.getString(R.string.error_closed_code, code) + suffix
+        }
+    }
+
+    private fun readableFailure(error: Throwable, response: Response?): String {
+        val code = response?.code ?: 0
+        if (code == 401) return appContext.getString(R.string.error_pin_wrong)
+        if (code == 403) return appContext.getString(R.string.error_forbidden)
+        if (code == 404) return appContext.getString(R.string.error_not_found)
+        if (code in 500..599) return appContext.getString(R.string.error_server_error, code)
+        return when (error) {
+            is ConnectException -> appContext.getString(R.string.error_connect_refused)
+            is SocketTimeoutException -> appContext.getString(R.string.error_timeout)
+            is UnknownHostException -> appContext.getString(R.string.error_unknown_host)
+            is SSLException -> appContext.getString(R.string.error_ssl)
+            else -> appContext.getString(
+                R.string.error_connect_failed,
+                error.message ?: error.javaClass.simpleName
+            )
+        }
+    }
+
+    private companion object {
+        const val CONNECT_TIMEOUT_MS = 12_000L
+        const val FRAME_STALL_MS = 30_000L
+        const val LIVENESS_INTERVAL_MS = 5_000L
+        const val ACK_TIMEOUT_MS = 6_000L
+    }
+}

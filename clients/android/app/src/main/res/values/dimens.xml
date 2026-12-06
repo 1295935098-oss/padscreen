@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 界面上所有按钮/标签共用的文字尺寸与间距 -->
+    <dimen name="screen_padding">22dp</dimen>
+    <dimen name="card_radius">24dp</dimen>
+    <dimen name="input_height">52dp</dimen>
+    <dimen name="button_height">54dp</dimen>
+    <dimen name="toolbar_height">46dp</dimen>
+</resources>
