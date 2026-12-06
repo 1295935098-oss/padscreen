@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon-180.png">
-<title>PadScreen · iPad 副屏</title>
+<title>PadScreen · 全平台副屏</title>
 <style>
   :root{
     --bg:#060912; --bg2:#0b1020; --card:rgba(15,23,42,.72); --line:rgba(148,163,184,.18);
@@ -172,8 +172,9 @@
     h1{font-size:clamp(38px,11vw,58px)}
     .lede{margin-bottom:20px}
     .features{display:none}
-    #connectScreen{align-items:flex-start;padding-top:max(26px,env(safe-area-inset-top))}
-    .foot{position:static;margin-top:18px}
+    #connectScreen{flex-direction:column;justify-content:flex-start;align-items:center;padding-top:max(26px,env(safe-area-inset-top))}
+    .connect-wrap{width:100%}
+    .foot{position:static;margin-top:18px;width:100%;text-align:center;align-self:stretch}
     .brand{margin-bottom:18px}
   }
   @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
@@ -191,10 +192,10 @@
         </div>
         <div><b>PadScreen</b><span>Wired + Wireless</span></div>
       </div>
-      <h1>把 iPad 变成<br><em>第二块屏</em></h1>
-      <p class="lede">同一 Wi-Fi，或 iPad 通过 USB-C 以太网/共享接入，Windows 画面实时推到 iPad。触摸、拖拽、滚动都能反向控制电脑，延迟低到可以当扩展屏用。</p>
+      <h1>把平板变成<br><em>第二块屏</em></h1>
+      <p class="lede">iPad、Android、HarmonyOS 浏览器都能打开。同一 Wi-Fi，或通过 USB-C 以太网/共享接入，Windows 画面实时推到平板，触摸、拖拽、滚动反向控制电脑。</p>
       <div class="features">
-        <span class="feat"><i></i>局域网直连</span>
+        <span class="feat"><i></i>iPad / Android / HarmonyOS</span>
         <span class="feat"><i></i>触控回传</span>
         <span class="feat"><i></i>无需装 App</span>
       </div>
@@ -212,13 +213,13 @@
       <form id="connectForm" autocomplete="off">
         <label for="pin">Windows 上显示的 4 位 PIN</label>
         <div class="pin-wrap"><input id="pin" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="••••" autocomplete="one-time-code" aria-label="4 位 PIN"></div>
-        <p class="hint">在 Windows 的 PadScreen 窗口顶部可以看到 PIN。首次连接请在 iPad 弹窗中允许“本地网络”。</p>
+        <p class="hint">在 Windows 的 PadScreen 窗口顶部可以看到 PIN。首次连接请在设备弹窗中允许“本地网络”。</p>
         <button class="primary" id="connectBtn" type="submit"><span id="connectLabel">连接</span><span id="connectSpin" class="spinner hidden"></span></button>
         <div id="error" class="error" role="alert"></div>
       </form>
       <div class="steps">
-        <div><span class="num">1</span><span>Windows 端保持 <b>PadScreen</b> 运行；iPad 与电脑连同一个 Wi-Fi，或用 USB-C 以太网/共享。</span></div>
-        <div><span class="num">2</span><span>有线模式请在 Windows 端切到「有线」，输入它显示的地址和 PIN。建议 Safari「分享 → 添加到主屏幕」。</span></div>
+        <div><span class="num">1</span><span>Windows 端保持 <b>PadScreen</b> 运行；平板/手机与电脑连同一个 Wi-Fi，或用 USB-C 以太网/共享。</span></div>
+        <div><span class="num">2</span><span>有线模式请在 Windows 端切到「有线」，输入它显示的地址和 PIN。建议用浏览器菜单「添加到主屏幕」。</span></div>
         <div><span class="num">3</span><span>底部可切换 <b>直接触控</b> / <b>触控板</b>；双指滚动，双指轻点右键。</span></div>
       </div>
     </section>

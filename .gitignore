@@ -2,11 +2,11 @@
 bin/
 obj/
 dist/
-ipad/build/
-ipad/Payload/
-ipad/*.xcodeproj/
-ipad/*.ipa
-ipad/build.log
+clients/ios/build/
+clients/ios/Payload/
+clients/ios/*.xcodeproj/
+clients/ios/*.ipa
+clients/ios/build.log
 
 # Local tooling / credentials
 .tools/

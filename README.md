@@ -1,65 +1,75 @@
 # PadScreen
 
-**把 iPad 变成 Windows 的第二块屏。** 无线 / USB‑C 有线双模式，支持镜像、扩展屏、触摸回传，全中文界面。
+**把平板 / 手机变成 Windows 的第二块屏。** 无线 + USB‑C 有线双模式，支持镜像、扩展屏、触摸回传；Windows 端与协议不绑定 iPad，Android / HarmonyOS 等客户端按同一接口接入。全中文界面。
 
 ![Windows 端](docs/images/windows-app.png)
 
-| Safari / PWA 连接页 | iPad 投屏中 |
+| 浏览器连接页（平板 / 手机通用） | 投屏中 |
 | --- | --- |
 | ![连接页](docs/images/web-connect.png) | ![投屏](docs/images/web-stream.png) |
 
 ---
 
-## 1. 它能做什么
+## 1. 平台支持
 
-- **无线模式**：iPad 与 Windows 连同一个 Wi‑Fi，输入地址 + 4 位 PIN 即可。
-- **有线模式**：iPad 通过 USB‑C 以太网转接器 / USB 网络共享接入，Windows 端自动优先选择有线网卡，延迟更稳。
+| 平台 | 现在能用什么 | 状态 |
+| --- | --- | --- |
+| iPadOS / iOS | 网页 + 原生 SwiftUI App（GitHub Actions 出未签名 IPA） | ✅ 原生已交付 |
+| Android | 浏览器打开 Windows 地址（Web/PWA） | ✅ 网页可用，原生按接口扩展 |
+| HarmonyOS | 浏览器打开 Windows 地址（Web/PWA） | ✅ 网页可用，原生按接口扩展 |
+| Windows / macOS / Linux 浏览器 | 任意现代浏览器 | ✅ 网页可用 |
+| 其他平板 / 手机 | 支持 WebSocket + Canvas 的浏览器 | ✅ 网页可用 |
+
+> 原生客户端不是必须的：网页客户端已经能显示画面并把触摸/滚动回传。原生客户端只是体验更好；新增平台不需要改 Windows 服务端。
+
+## 2. 它能做什么
+
+- **无线模式**：平板/手机与 Windows 连同一个 Wi‑Fi，输入地址 + 4 位 PIN。
+- **有线模式**：设备通过 USB‑C 以太网转接器 / USB 网络共享接入，Windows 自动优先选择有线网卡，延迟更稳。
 - **两种画面**：
-  - **镜像**：把当前主屏完整投到 iPad，不需要装驱动。
-  - **扩展**：安装虚拟显示器后，iPad 成为真正的第二块屏，窗口可以拖过去。
+  - **镜像**：把当前主屏完整投到平板，不需要装驱动。
+  - **扩展**：安装虚拟显示器后，平板成为真正的第二块屏，窗口可以拖过去。
 - **触摸回传**：直接触控 / 触控板两种模式，单击、拖拽、双指滚动、长按右键。
-- **两个客户端**：
-  - `web/`：iPad Safari 直接打开，无需安装，可“添加到主屏幕”。
-  - `ipad/`：原生 SwiftUI App，GitHub Actions 在 macOS runner 上构建未签名 IPA，不需要自己有 Mac。
+- **多客户端接口**：`/api/info` + WebSocket `hello` 暴露协议、编码、能力、端点与客户端列表；`client=ios|android|harmony|web|desktop` 只用于标识（未知值归为 `unknown`），不改变协议。
 - **局域网直连**：画面和输入不经过任何云端；默认端口 `8765`。
 
-## 2. 快速开始（Windows）
+## 3. 快速开始（Windows）
 
-### 2.1 运行
+### 3.1 运行
 
 1. 下载/解压 `PadScreen-win-x64-v1.0.0.zip`。
 2. 双击 `PadScreen.exe`。Windows 防火墙第一次询问时，勾选**专用网络**并允许。
 3. 窗口会显示：
    - 连接地址，例如 `http://192.168.1.8:8765/`
    - 4 位 PIN，例如 `3327`
-4. iPad 与电脑连同一个 Wi‑Fi，Safari 打开地址，输入 PIN，点“连接”。
-5. 想当 App 用：Safari → 分享 → **添加到主屏幕**。
+4. 平板/手机与电脑连同一个 Wi‑Fi，浏览器打开地址，输入 PIN，点“连接”。
+5. 想当 App 用：浏览器菜单 → **添加到主屏幕**（iPad Safari、Android Chrome 等平板/手机浏览器均支持）。
 
-> 也可以直接点 Windows 端的“复制地址”，它复制的是带 PIN 的一键连接地址，iPad 打开后会自动连接。
+> 也可以点 Windows 端的“复制地址”，它复制的是带 PIN 的一键连接地址，设备打开后会自动连接。
 
-### 2.2 无线模式
+### 3.2 无线模式
 
 - Windows 端“连接方式”选 **无线 · 同一 Wi‑Fi**。
 - 确保路由器没有开启“AP 隔离/客户端隔离”；公司网络常会拦截 8765 端口。
-- 如果连不上，先在 iPad Safari 打开 `http://电脑IP:8765/health`，能返回 JSON 就说明网络通了。
+- 如果连不上，先在设备浏览器打开 `http://电脑IP:8765/health`，能返回 JSON 就说明网络通了。
 
-### 2.3 有线模式（USB‑C）
+### 3.3 有线模式（USB‑C）
 
-iPad 没有原生 USB 网卡，需要下面任意一种方式：
+平板没有原生 USB 网卡，需要下面任意一种方式：
 
-- **USB‑C 转以太网转接器**（推荐，最稳）：iPad 插上转接器 → 设置 → 以太网 → 确认拿到 IP；Windows 用网线接同一个路由器/交换机。
-- **USB 网络共享**：部分 iPad 蜂窝版 / 共享设备会把 USB 网络共享识别成以太网。Windows 的“网络连接”里会出现新的以太网适配器。
-- 也可以把 iPad 和 Windows 都接到同一个 USB‑C 扩展坞的以太网口。
+- **USB‑C 转以太网转接器**（推荐，最稳）：平板插上转接器 → 设置 → 以太网 → 确认拿到 IP；Windows 用网线接同一个路由器/交换机。
+- **USB 网络共享**：部分蜂窝版平板 / 共享设备会把 USB 网络共享识别成以太网。Windows 的“网络连接”里会出现新的以太网适配器。
+- 也可以把平板和 Windows 都接到同一个 USB‑C 扩展坞的以太网口。
 
 然后在 Windows 端：
 
 1. “连接方式”选 **有线 · USB‑C 以太网/共享**。
 2. 看窗口里显示的“有线地址”，确认不是 Wi‑Fi 地址。
-3. iPad 用这个地址 + PIN 连接。
+3. 设备用这个地址 + PIN 连接。
 
-> v1.0 的“有线”指 **USB‑C 以太网 / USB 网络共享**，不是一根 USB 数据线直连。纯数据线直连需要 `usbmuxd` 隧道，暂未集成，见 §8。
+> v1.0 的“有线”指 **USB‑C 以太网 / USB 网络共享**，不是一根 USB 数据线直连。纯数据线直连需要 `usbmuxd` 隧道，暂未集成，见 §9。
 
-### 2.4 扩展模式（真正的第二块屏）
+### 3.4 扩展模式（真正的第二块屏）
 
 镜像模式不需要驱动；扩展模式需要一块虚拟显示器：
 
@@ -70,29 +80,49 @@ iPad 没有原生 USB 网卡，需要下面任意一种方式：
 5. 在 PadScreen 的“显示器”下拉框里选择带“**虚拟**”标记的那块屏。
 6. “模式”选 **扩展 · 虚拟显示器**。
 
-之后把窗口拖到 iPad 方向，就是第二块屏。虚拟屏不需要时可以点“移除虚拟屏”。
+之后把窗口拖到平板方向，就是第二块屏。虚拟屏不需要时可以点“移除虚拟屏”。详见 [`docs/virtual-display.md`](docs/virtual-display.md)。
 
-## 3. iPad 原生 App（无需 Mac）
+## 4. 客户端
 
-`ipad/` 是完整的 SwiftUI 工程，用 XcodeGen 生成，不提交 `.xcodeproj`。
+### 4.1 网页 / PWA（全平台）
 
-### 3.1 GitHub Actions 出包
+Windows 端直接提供，平板/手机浏览器打开地址即可：
+
+- iPad Safari、Android Chrome/Edge、HarmonyOS 浏览器均可。
+- 可“添加到主屏幕”，全屏使用。
+- 支持直接触控、触控板、双指滚动、长按右键。
+
+源码在 `src/PadScreen.Windows/web/index.html`，构建时内嵌进 exe。
+
+### 4.2 iOS / iPadOS 原生 App（无需 Mac）
+
+`clients/ios/` 是完整的 SwiftUI 工程，用 XcodeGen 生成，不提交 `.xcodeproj`。
 
 1. 把仓库推到 GitHub（或直接用本项目的仓库）。
 2. Actions → **Build unsigned iOS IPA** → Run workflow。
 3. 等待 5–10 分钟，绿色对勾后在该次运行页面底部下载 artifact `PadScreen-unsigned-ipa`。
 4. 解压得到 `PadScreen-unsigned.ipa`。
 
-### 3.2 自签安装
+自签安装：
 
 - **Sideloadly**（Windows，最常用）：iPad 用数据线连电脑 → 拖入 IPA → 填 Apple ID → Start。
 - **AltStore**：Windows 装 AltServer，iPad 装 AltStore，在 My Apps 里导入 IPA；保持 AltServer 运行可自动续签。
 - 免费 Apple ID 签名 **7 天过期**，到期重签；AltStore 可自动刷新。
 - 首次打开如果提示“未受信任的开发者”：设置 → 通用 → VPN 与设备管理 → 信任你的 Apple ID。
 
-详细步骤见 [`ipad/README.md`](ipad/README.md) 和 [`docs/ipad-build.md`](docs/ipad-build.md)。
+详细步骤见 [`clients/ios/README.md`](clients/ios/README.md) 和 [`docs/ios-build.md`](docs/ios-build.md)。
 
-## 4. 操作说明
+### 4.3 Android / HarmonyOS 原生（接口已预留）
+
+当前请直接用网页客户端。原生接入规范、消息样例和建议技术栈见：
+
+- [`docs/platforms.md`](docs/platforms.md)
+- [`clients/android/README.md`](clients/android/README.md)
+- [`clients/harmony/README.md`](clients/harmony/README.md)
+
+新增原生客户端只需要实现“连接 + JPEG 解码 + 输入 JSON”，Windows 端无需改动。
+
+## 5. 操作说明
 
 | 操作 | 直接触控 | 触控板 |
 | --- | --- | --- |
@@ -105,9 +135,9 @@ iPad 没有原生 USB 网卡，需要下面任意一种方式：
 
 - 画面按 aspect‑fit 居中，黑边区域不发送坐标。
 - 顶部/底部工具栏 3–4 秒无操作自动淡出；点屏幕边缘可再唤出。
-- 关闭 Windows 端“允许 iPad 触摸/鼠标”后，iPad 只能看不能控。
+- 关闭 Windows 端“允许平板/手机触摸/鼠标”后，设备只能看不能控。
 
-## 5. 性能与画质
+## 6. 性能与画质
 
 - 默认 `1920px` 宽、30 FPS、JPEG 画质 72；可在设置里调 `1280 / 1600 / 1920 / 2560`、`24 / 30 / 45 / 60 FPS`、画质 35–90。
 - 服务器只保留**最新一帧**：网络慢时丢旧帧，不会越堆越延迟。
@@ -115,29 +145,29 @@ iPad 没有原生 USB 网卡，需要下面任意一种方式：
 - 在 2240×1400 的测试机上，GDI 抓屏约 40 ms，实际约 19–20 FPS；1080p 屏幕通常可接近 30 FPS。4K/高刷屏建议选 1600 或 1920 宽。
 - 延迟主要由 Wi‑Fi 质量、抓屏和 JPEG 编码决定；5 GHz Wi‑Fi 明显优于 2.4 GHz。
 
-## 6. 常见问题
+## 7. 常见问题
 
-**PIN 不对？** 以 Windows 窗口当前显示的 4 位数字为准；点 PIN 右边的 `↻` 可重新生成（已连接设备不受影响）。
+**PIN 不对？** 以 Windows 窗口当前显示的 4 位数字为准；点 PIN 右边的 `↻` 可重新生成（已连接设备不受影响）。连续输错 5 次，同一 IP 会被锁定 60 秒。
 
-**iPad 连不上？**
+**设备连不上？**
 
 1. 确认在同一网段（例如都是 `192.168.1.x`）。
 2. Windows 防火墙允许 `PadScreen.exe` 的专用网络入站；或管理员运行 `allow-firewall.ps1`。
 3. 路由器关闭 AP 隔离。
-4. iPad 第一次连接时允许“本地网络”。
-5. 用 Safari 打开 `http://电脑IP:8765/health` 验证。
+4. 设备第一次连接时允许“本地网络”（iOS 会弹窗；Android/HarmonyOS 视系统而定）。
+5. 用设备浏览器打开 `http://电脑IP:8765/health` 验证。
 
 **扩展模式没有虚拟屏？** 先安装驱动；安装后 Windows 可能需要几秒才识别。仍不显示时，打开 ParsecVDisplay 控制面板点 `Add display`，再回 PadScreen 点“刷新列表”。
 
 **画面是黑的？** 检查是否选了正确的显示器；扩展模式下虚拟屏可能被 Windows 放在主屏的左边/右边。也可以在 Windows 显示设置里点“标识”确认。
 
-**能看不能点？** 确认 Windows 端“允许 iPad 触摸/鼠标”已勾选。如果要控制“以管理员身份运行”的程序（任务管理器、部分游戏/工具），Windows 会阻止普通权限程序注入输入，请右键 PadScreen.exe → **以管理员身份运行**。
+**能看不能点？** 确认 Windows 端“允许平板/手机触摸/鼠标”已勾选。如果要控制“以管理员身份运行”的程序（任务管理器、部分游戏/工具），Windows 会阻止普通权限程序注入输入，请右键 PadScreen.exe → **以管理员身份运行**。
 
-**首次运行被 SmartScreen 拦截？** 这是未购买代码签名证书的自制软件常见提示：更多信息 → 仍要运行。也可以对 exe 做一次本地签名/哈希校验。
+**首次运行被 SmartScreen 拦截？** 这是未购买代码签名证书的自制软件常见提示：更多信息 → 仍要运行。
 
 **能上架 App Store 吗？** 当前是自签/侧载用途，使用局域网明文 `ws://`；上架需要额外审核与 ATS 说明，不在 v1.0 范围。
 
-## 7. 从源码构建
+## 8. 从源码构建
 
 ### Windows（需要 .NET 8 SDK）
 
@@ -153,11 +183,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
 dotnet build .\src\PadScreen.Windows\PadScreen.Windows.csproj -c Release
 ```
 
-### iPad（需要 macOS + Xcode，或直接用 GitHub Actions）
+### iOS（需要 macOS + Xcode，或直接用 GitHub Actions）
 
 ```bash
 brew install xcodegen
-cd ipad
+cd clients/ios
 xcodegen generate
 open PadScreen.xcodeproj
 ```
@@ -170,33 +200,41 @@ open PadScreen.xcodeproj
 padscreen/
 ├── src/PadScreen.Windows/     # Windows WinForms 端（C# / .NET 8）
 │   ├── CaptureEngine.cs       # GDI 抓屏 + JPEG 编码 + 鼠标指针
-│   ├── WebServer.cs           # TCP HTTP + WebSocket + 帧广播
+│   ├── WebServer.cs           # HTTP API + WebSocket + 帧广播
 │   ├── InputController.cs     # SendInput 绝对/相对鼠标
 │   ├── VirtualDisplay.cs      # 检测/添加 Parsec 虚拟显示器
 │   ├── MainForm.cs            # 深色中文 UI
-│   └── web/index.html         # Safari/PWA 客户端
-├── ipad/                      # SwiftUI 原生客户端（XcodeGen）
+│   └── web/index.html         # 全平台 Web/PWA 客户端
+├── clients/
+│   ├── ios/                   # SwiftUI 原生客户端（XcodeGen）
+│   ├── android/               # 预留：Kotlin 客户端
+│   └── harmony/               # 预留：ArkTS 客户端
 ├── scripts/                   # 构建、防火墙、虚拟显示器安装
-├── docs/protocol.md           # 局域网协议
+├── docs/
+│   ├── protocol.md            # 局域网协议
+│   ├── platforms.md           # 平台接入规范（Android/HarmonyOS）
+│   ├── ios-build.md           # iOS 构建/签名
+│   └── virtual-display.md     # 扩展模式
 └── .github/workflows/         # Windows / iOS 自动构建
 ```
 
-## 8. 已知限制
+## 9. 已知限制
 
-- **纯 USB 数据线直连暂未支持**：v1.0 的“有线”是 USB‑C 以太网/USB 网络共享。数据线直连需要集成 `usbmuxd`/`iproxy` 并把 iPad 端改成 TCP 服务端，计划在后续版本实现。
+- **纯 USB 数据线直连暂未支持**：v1.0 的“有线”是 USB‑C 以太网/USB 网络共享。数据线直连需要集成 `usbmuxd`/`iproxy` 并把客户端改成 TCP 服务端，计划在后续版本实现。
 - 抓屏使用 GDI BitBlt，兼容性最好，但高分辨率高 DPI 下 CPU 占用较高；后续可换 Windows.Graphics.Capture + 硬件编码。
 - 无音频传输；无剪贴板同步；无多指手势（缩放/旋转）。
+- Android / HarmonyOS 原生客户端尚未实现；当前网页客户端已可用，接口见 `docs/platforms.md`。
 - 明文局域网协议，仅限可信网络；不要把 8765 暴露到公网。
-- 虚拟显示器驱动由第三方提供，安装需要管理员权限；卸载请在 Windows 设备管理器/Parsec 控制面板中操作。详见 [`docs/virtual-display.md`](docs/virtual-display.md)。
+- 虚拟显示器驱动由第三方提供，安装需要管理员权限；卸载请在 Windows 设备管理器/Parsec 控制面板中操作。
 
-## 9. 安全说明
+## 10. 安全说明
 
 - 默认只接受带 4 位 PIN 的 WebSocket 连接；PIN 错误会延迟 600 ms。
 - 服务监听所有网卡的 8765 端口；建议只在专用网络使用，并在 Windows 防火墙中限制为专用/域网络。
 - 不要把端口映射到公网，不要在公共 Wi‑Fi 上使用。
 - PIN 会显示在 Windows 窗口和复制出的链接里；截屏分享时注意遮挡。
 
-## 10. 第三方与许可
+## 11. 第三方与许可
 
 - 本项目代码：MIT License，见 [`LICENSE`](LICENSE)。
 - 扩展模式的虚拟显示器：[nomi-san/parsec-vdd](https://github.com/nomi-san/parsec-vdd)，MIT License；安装脚本只从官方 GitHub Release 下载，不修改驱动。
@@ -204,4 +242,4 @@ padscreen/
 
 ---
 
-**PadScreen 1.0** · 把 iPad 变成 Windows 的第二块屏 · 局域网直连，不经过云端
+**PadScreen 1.0** · 把平板 / 手机变成 Windows 的第二块屏 · 局域网直连，不经过云端

@@ -1,33 +1,85 @@
 # PadScreen 局域网协议 v1
 
-PadScreen 在 Windows 上监听 TCP `8765`，同时提供 HTTP 页面与 WebSocket 推流。
-所有坐标都是相对当前被投屏显示器的归一化坐标，范围 `0.0 .. 1.0`，左上角为 `(0,0)`。
+PadScreen 的 Windows 服务端不绑定客户端类型；iPadOS、Android、HarmonyOS、桌面浏览器都使用同一套 HTTP + WebSocket + JSON 协议。所有坐标都是相对当前被投屏显示器的归一化坐标，范围 `0.0 .. 1.0`，左上角为 `(0,0)`。
 
-## 1. HTTP
+## 1. 服务端信息
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/` | 网页客户端 |
-| GET | `/health` | 返回 `{"ok":true,"app":"PadScreen","version":"1.0.0"}` |
-| GET | `/ws?pin=1234&maxw=1920&client=web` | WebSocket 升级 |
+| GET | `/` | 内嵌的全平台 Web/PWA 客户端 |
+| GET | `/health` | `{"ok":true,"app":"PadScreen","version":"1.0.0","protocol":1}` |
+| GET | `/api/info` | 协议、编码、能力、端点、客户端列表 |
+| GET | `/ws?pin=1234&client=web&maxw=1920` | WebSocket 升级 |
 
-PIN 错误返回 `401`，并延迟 600ms。默认只允许局域网访问。
+`client` 仅用于标识客户端类型，建议值：
 
-## 2. WebSocket
+```text
+ios | android | harmony | web | desktop | unknown
+```
+
+`maxw` 只是期望帧宽的提示：v1 服务端忽略该参数，客户端以 `hello` 的 `w/h` 为准。
+
+PIN 错误返回 HTTP `401`，并延迟 600ms；同一 IP 连续失败 5 次会锁定 60 秒。默认只允许局域网访问。
+
+### `/api/info` 示例
+
+```json
+{
+  "app": "PadScreen",
+  "version": "1.0.0",
+  "protocol": 1,
+  "server": { "platform": "windows", "port": 8765 },
+  "transport": "wireless",
+  "transports": ["websocket"],
+  "codec": "jpeg",
+  "auth": "pin",
+  "clients": ["web", "ios", "android", "harmony", "desktop"],
+  "features": { "touch": true, "scroll": true, "keyboard": false, "audio": false, "clipboard": false },
+  "endpoints": { "web": "/", "health": "/health", "info": "/api/info", "websocket": "/ws" }
+}
+```
+
+## 2. WebSocket 握手
 
 连接建立后，服务器先发一条文本 `hello`：
 
 ```json
-{"t":"hello","w":1920,"h":1080,"sw":2560,"sh":1440,"fps":30,"name":"DESKTOP","monitor":"DISPLAY1"}
+{
+  "t": "hello",
+  "proto": 1,
+  "codec": "jpeg",
+  "w": 1920,
+  "h": 1200,
+  "sw": 2240,
+  "sh": 1400,
+  "fps": 30,
+  "name": "DESKTOP",
+  "platform": "windows",
+  "transport": "wireless",
+  "clientKind": "web",
+  "features": { "touch": true, "scroll": true, "keyboard": false, "audio": false },
+  "monitor": "\\\\.\\DISPLAY1"
+}
 ```
 
 - `w/h`：实际推流尺寸
 - `sw/sh`：被投屏显示器的原始像素尺寸
+- `proto`：协议版本（当前 `1`）
+- `codec`：当前 `jpeg`
+- `features`：能力标记；`hello` 当前含 `touch/scroll/keyboard/audio`，`clipboard` 只在 `/api/info` 的 `features` 中声明（预留）
+- `transport`：Windows 端当前接入提示（`wireless` / `wired`），不影响协议
 - 随后每个二进制消息就是**一整帧 JPEG**（不拆分、不拼接）。
 - 服务器约每秒发送一条文本 `stats`：
 
 ```json
-{"t":"stats","fps":29.7,"mbps":5.2,"clients":1,"quality":72,"ms":4}
+{"t":"stats","fps":29.7,"mbps":5.2,"clients":1,"quality":72,"ms":4.1,"w":1920,"h":1080}
+```
+
+客户端可选发送能力协商（`caps` 当前被服务端忽略，仅作兼容保留；客户端 `hello` 只更新服务端记录的客户端类型）：
+
+```json
+{"t":"caps","client":"android","proto":1,"caps":["touch","scroll"],"input":"touch"}
+{"t":"hello","client":"harmony","proto":1}
 ```
 
 ## 3. 客户端 -> 服务器
@@ -60,7 +112,13 @@ PIN 错误返回 `401`，并延迟 600ms。默认只允许局域网访问。
 {"t":"scroll","dx":0,"dy":3}
 ```
 
-按键（可选，v1 先保留）：
+释放所有鼠标键：
+
+```json
+{"t":"release"}
+```
+
+键盘（预留，v1 服务端暂不处理）：
 
 ```json
 {"t":"key","code":"Escape","mods":["ctrl","shift"]}
@@ -70,4 +128,8 @@ PIN 错误返回 `401`，并延迟 600ms。默认只允许局域网访问。
 
 - 文本消息最大 64 KiB，二进制帧建议 < 1 MiB。
 - 服务器每个客户端只保留最新一帧，网络慢时自动丢旧帧，不会把延迟越堆越高。
+- 客户端必须忽略未知的 `t` 类型和未知字段；服务端必须忽略未知的客户端消息。
+- 新增字段只能追加，不能改变旧字段语义；破坏性变更提升 `proto`。
 - 鉴权仅用于家庭/办公室局域网，不提供 TLS；不要把端口暴露到公网。
+
+平台接入规范（Android / HarmonyOS）见 [`platforms.md`](platforms.md)。

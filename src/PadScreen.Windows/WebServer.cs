@@ -27,7 +27,16 @@ public sealed class WebServer : IDisposable
     private volatile bool _running;
     private readonly object _clientsGate = new object();
     private readonly List<ClientSession> _clients = new List<ClientSession>();
-    private readonly ConcurrentDictionary<string, DateTime> _badPinByIp = new ConcurrentDictionary<string, DateTime>();
+    private sealed class PinFailState
+    {
+        public int Count;
+        public DateTime LockedUntil;
+    }
+
+    private readonly object _pinGate = new object();
+    private readonly Dictionary<string, PinFailState> _pinFails = new Dictionary<string, PinFailState>(StringComparer.OrdinalIgnoreCase);
+    private int _globalPinFails;
+    private DateTime _globalPinLockedUntil;
     private System.Threading.Timer _statsTimer;
     private long _totalBytes;
     private long _lastBytes;
@@ -37,6 +46,7 @@ public sealed class WebServer : IDisposable
 
     public int Port { get; private set; }
     public string Pin { get; set; }
+    public int LinkMode { get; set; }
     public bool IsRunning => _running;
     public int ClientCount { get { lock (_clientsGate) return _clients.Count; } }
     public InputController Input => _input;
@@ -51,6 +61,27 @@ public sealed class WebServer : IDisposable
             var m = _capture.Monitor;
             if (m == null) return 1280;
             return Math.Min(_capture.MaxWidth, m.Bounds.Width);
+        }
+    }
+
+    public int ExpectedStreamWidth
+    {
+        get
+        {
+            var m = _capture.Monitor;
+            if (m == null) return 1280;
+            return Math.Min(_capture.MaxWidth, m.Bounds.Width);
+        }
+    }
+
+    public int ExpectedStreamHeight
+    {
+        get
+        {
+            var m = _capture.Monitor;
+            if (m == null) return 720;
+            int w = ExpectedStreamWidth;
+            return (int)Math.Round(w * (double)m.Bounds.Height / Math.Max(1, m.Bounds.Width));
         }
     }
 
@@ -139,19 +170,65 @@ public sealed class WebServer : IDisposable
         }
         ok &= diff == 0;
 
-        if (!ok && remoteIp != null)
+        bool locked = false;
+        lock (_pinGate)
         {
-            _badPinByIp[remoteIp] = DateTime.UtcNow;
-            Thread.Sleep(600);
+            DateTime now = DateTime.UtcNow;
+            if (now < _globalPinLockedUntil)
+            {
+                locked = true;
+            }
+            else if (!ok && remoteIp != null)
+            {
+                PinFailState state;
+                if (!_pinFails.TryGetValue(remoteIp, out state))
+                {
+                    state = new PinFailState();
+                    _pinFails[remoteIp] = state;
+                }
+                if (now < state.LockedUntil)
+                {
+                    locked = true;
+                }
+                else
+                {
+                    state.Count++;
+                    _globalPinFails++;
+                    if (state.Count >= 5)
+                    {
+                        state.Count = 0;
+                        state.LockedUntil = now.AddSeconds(60);
+                    }
+                    if (_globalPinFails >= 30)
+                    {
+                        _globalPinFails = 0;
+                        _globalPinLockedUntil = now.AddSeconds(30);
+                        _pinFails.Clear();
+                    }
+                }
+            }
+            else if (ok && remoteIp != null)
+            {
+                _pinFails.Remove(remoteIp);
+                if (_globalPinFails > 0) _globalPinFails--;
+            }
         }
+
+        if (locked) { Thread.Sleep(400); return false; }
+        if (!ok) Thread.Sleep(600);
         return ok;
     }
 
     internal void SessionOpened(ClientSession session)
     {
-        lock (_clientsGate) _clients.Add(session);
+        if (!_running || session.IsClosed) return;
+        lock (_clientsGate)
+        {
+            if (_clients.Contains(session)) return;
+            _clients.Add(session);
+        }
         _capture.AddClient();
-        EmitLog("iPad 已连接：" + session.RemoteName);
+        EmitLog("设备已连接（" + session.ClientKind + "）：" + session.RemoteName);
         var handler = ClientsChanged;
         if (handler != null) handler();
     }
@@ -183,6 +260,35 @@ public sealed class WebServer : IDisposable
         Interlocked.Add(ref _totalBytes, bytes);
     }
 
+    internal string BuildInfoJson()
+    {
+        string transport = LinkMode == 1 ? "wired" : "wireless";
+        return "{\"app\":\"PadScreen\",\"version\":\"1.0.0\",\"protocol\":1,"
+            + "\"server\":{\"platform\":\"windows\",\"port\":" + Port + "},"
+            + "\"transport\":\"" + transport + "\","
+            + "\"transports\":[\"websocket\"],\"codec\":\"jpeg\",\"auth\":\"pin\","
+            + "\"clients\":[\"web\",\"ios\",\"android\",\"harmony\",\"desktop\"],"
+            + "\"features\":{\"touch\":true,\"scroll\":true,\"keyboard\":false,\"audio\":false,\"clipboard\":false},"
+            + "\"endpoints\":{\"web\":\"/\",\"health\":\"/health\",\"info\":\"/api/info\",\"websocket\":\"/ws\"}}";
+    }
+
+    internal static string SanitizeClientKind(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "unknown";
+        var sb = new StringBuilder();
+        foreach (char c in value.Trim().ToLowerInvariant())
+        {
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') sb.Append(c);
+            if (sb.Length >= 24) break;
+        }
+        return sb.Length == 0 ? "unknown" : sb.ToString();
+    }
+
+    private static string JsonEscape(string s)
+    {
+        return (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", "");
+    }
+
     private void StatsTick(object state)
     {
         try
@@ -194,11 +300,12 @@ public sealed class WebServer : IDisposable
             _lastBytes = now;
             _lastStatsAt = DateTime.UtcNow;
 
+            int clients = ClientCount;
             var stats = new ServerStats
             {
-                Fps = _capture.CurrentFps,
+                Fps = clients == 0 ? 0 : _capture.CurrentFps,
                 Mbps = Math.Round(mbps, 2),
-                Clients = ClientCount,
+                Clients = clients,
                 Quality = _capture.Quality,
                 Width = _capture.CurrentWidth,
                 Height = _capture.CurrentHeight,
@@ -246,6 +353,7 @@ internal sealed class ClientSession
     private bool _webSocket;
     private int _closed;
     private string _remote;
+    private string _clientKind = "unknown";
     private readonly object _writeGate = new object();
 
     private sealed class OutMessage
@@ -261,6 +369,16 @@ internal sealed class ClientSession
             if (string.IsNullOrEmpty(_remote)) return "未知设备";
             return _remote;
         }
+    }
+
+    public string ClientKind
+    {
+        get { return _clientKind; }
+    }
+
+    public bool IsClosed
+    {
+        get { return _closed != 0; }
     }
 
     public ClientSession(WebServer server, TcpClient client)
@@ -306,7 +424,8 @@ internal sealed class ClientSession
                     return;
                 }
                 if (!headers.ContainsKey("Sec-WebSocket-Key")) { WriteHttp(400, "text/plain", "Bad WebSocket request"); return; }
-                UpgradeWebSocket(headers["Sec-WebSocket-Key"]);
+                string clientKind = WebServer.SanitizeClientKind(GetQuery(query, "client"));
+                UpgradeWebSocket(headers["Sec-WebSocket-Key"], clientKind);
                 return;
             }
 
@@ -322,7 +441,13 @@ internal sealed class ClientSession
             }
             if (target == "/health")
             {
-                WriteHttp(200, "application/json; charset=utf-8", "{\"ok\":true,\"app\":\"PadScreen\",\"version\":\"1.0.0\"}");
+                WriteHttp(200, "application/json; charset=utf-8",
+                    "{\"ok\":true,\"app\":\"PadScreen\",\"version\":\"1.0.0\",\"protocol\":1}");
+                return;
+            }
+            if (target == "/api/info")
+            {
+                WriteHttp(200, "application/json; charset=utf-8", _server.BuildInfoJson());
                 return;
             }
             if (target == "/favicon.ico")
@@ -370,8 +495,9 @@ internal sealed class ClientSession
         return null;
     }
 
-    private void UpgradeWebSocket(string key)
+    private void UpgradeWebSocket(string key, string clientKind)
     {
+        _clientKind = clientKind;
         string accept;
         using (var sha = SHA1.Create())
         {
@@ -388,23 +514,29 @@ internal sealed class ClientSession
         _webSocket = true;
         _running = true;
 
+        if (_closed != 0 || !_running) return;
+        _server.SessionOpened(this);
         SendHello();
         StartSender();
-        _server.SessionOpened(this);
         ReadFrames();
     }
 
     private void SendHello()
     {
-        int w = _server.CurrentStreamWidth;
-        int h = _server.CurrentStreamHeight;
+        int w = _server.ExpectedStreamWidth;
+        int h = _server.ExpectedStreamHeight;
         var mon = _server.CurrentMonitor;
         string name = Environment.MachineName.Replace("\\", "").Replace("\"", "");
-        string text = "{\"t\":\"hello\",\"w\":" + w + ",\"h\":" + h
+        string transport = _server.LinkMode == 1 ? "wired" : "wireless";
+        string text = "{\"t\":\"hello\",\"proto\":1,\"codec\":\"jpeg\","
+            + "\"w\":" + w + ",\"h\":" + h
             + ",\"sw\":" + (mon != null ? mon.Bounds.Width : w)
             + ",\"sh\":" + (mon != null ? mon.Bounds.Height : h)
             + ",\"fps\":" + _server.CurrentFps
             + ",\"name\":\"" + name + "\""
+            + ",\"platform\":\"windows\",\"transport\":\"" + transport + "\""
+            + ",\"clientKind\":\"" + JsonEscape(_clientKind) + "\""
+            + ",\"features\":{\"touch\":true,\"scroll\":true,\"keyboard\":false,\"audio\":false}"
             + ",\"monitor\":\"" + JsonEscape(mon != null ? mon.DeviceName : "") + "\"}";
         EnqueueText(text);
     }
@@ -571,6 +703,14 @@ internal sealed class ClientSession
                         break;
                     case "release":
                         input.ReleaseAll();
+                        break;
+                    case "hello":
+                        // 客户端能力协商（可选）：保留给 Android / HarmonyOS 等新客户端。
+                        _clientKind = WebServer.SanitizeClientKind(GetString(root, "client", _clientKind));
+                        _server.EmitLog("客户端握手：" + _clientKind + " proto=" + GetDouble(root, "proto"));
+                        break;
+                    case "caps":
+                        // 保留字段：客户端可上报 caps/input 能力，旧服务端会忽略。
                         break;
                 }
             }

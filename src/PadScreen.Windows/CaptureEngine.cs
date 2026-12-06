@@ -228,6 +228,8 @@ public sealed class CaptureEngine : IDisposable
             int clients = Interlocked.CompareExchange(ref _clients, 0, 0);
             if (PauseWhenIdle && clients == 0)
             {
+                CurrentFps = 0;
+                CurrentEncodeMs = 0;
                 Thread.Sleep(120);
                 fpsFrames = 0;
                 fpsWatch.Restart();
@@ -311,7 +313,11 @@ public sealed class CaptureEngine : IDisposable
 
         EnsureBuffers(targetW, targetH);
         var copyWatch = Stopwatch.StartNew();
-        CaptureScreen(bounds, _frameBitmap, _frameGraphics);
+        if (!CaptureScreen(bounds, _frameBitmap, _frameGraphics))
+        {
+            copyWatch.Stop();
+            return null;
+        }
         copyWatch.Stop();
 
         var cursorWatch = Stopwatch.StartNew();
@@ -336,7 +342,7 @@ public sealed class CaptureEngine : IDisposable
         }
     }
 
-    private static void CaptureScreen(Rectangle src, Bitmap dest, Graphics destGraphics)
+    private static bool CaptureScreen(Rectangle src, Bitmap dest, Graphics destGraphics)
     {
         IntPtr destDc = destGraphics.GetHdc();
         IntPtr srcDc = Native.GetDC(IntPtr.Zero);
@@ -344,14 +350,11 @@ public sealed class CaptureEngine : IDisposable
         {
             if (dest.Width == src.Width && dest.Height == src.Height)
             {
-                Native.BitBlt(destDc, 0, 0, dest.Width, dest.Height, srcDc, src.Left, src.Top, Native.SRCCOPY);
+                return Native.BitBlt(destDc, 0, 0, dest.Width, dest.Height, srcDc, src.Left, src.Top, Native.SRCCOPY);
             }
-            else
-            {
-                Native.SetStretchBltMode(destDc, Native.COLORONCOLOR);
-                Native.SetBrushOrgEx(destDc, 0, 0, IntPtr.Zero);
-                Native.StretchBlt(destDc, 0, 0, dest.Width, dest.Height, srcDc, src.Left, src.Top, src.Width, src.Height, Native.SRCCOPY);
-            }
+            Native.SetStretchBltMode(destDc, Native.COLORONCOLOR);
+            Native.SetBrushOrgEx(destDc, 0, 0, IntPtr.Zero);
+            return Native.StretchBlt(destDc, 0, 0, dest.Width, dest.Height, srcDc, src.Left, src.Top, src.Width, src.Height, Native.SRCCOPY);
         }
         finally
         {

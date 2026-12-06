@@ -18,6 +18,7 @@ public sealed class MainForm : Form
     private string _url = "";
     private VirtualDisplayInfo _vdd;
     private bool _vddLoading;
+    private bool _vddBusy;
 
     private GradientPanel _header;
     private Pill _servicePill;
@@ -88,7 +89,7 @@ public sealed class MainForm : Form
             if (WindowState == FormWindowState.Minimized && _tray != null)
             {
                 Hide();
-                _tray.ShowBalloonTip(1200, "PadScreen 仍在运行", "服务没有停止，iPad 依然可以连接。双击托盘图标恢复窗口。", ToolTipIcon.Info);
+                _tray.ShowBalloonTip(1200, "PadScreen 仍在运行", "服务没有停止，平板/手机依然可以连接。双击托盘图标恢复窗口。", ToolTipIcon.Info);
             }
         };
     }
@@ -96,7 +97,7 @@ public sealed class MainForm : Form
     private void BuildUi()
     {
         SuspendLayout();
-        Text = "PadScreen · iPad 副屏";
+        Text = "PadScreen · 全平台副屏";
         BackColor = Palette.Bg;
         ForeColor = Palette.Text;
         Font = new Font("Microsoft YaHei UI", 9F);
@@ -149,7 +150,7 @@ public sealed class MainForm : Form
         _tray = new NotifyIcon
         {
             Icon = Icon ?? SystemIcons.Application,
-            Text = "PadScreen · iPad 副屏",
+            Text = "PadScreen · 全平台副屏",
             Visible = true,
             ContextMenuStrip = menu
         };
@@ -187,7 +188,7 @@ public sealed class MainForm : Form
         };
         _headerSub = new Label
         {
-            Text = "把 iPad 变成 Windows 的第二块屏",
+            Text = "把平板变成 Windows 的第二块屏",
             Font = new Font("Microsoft YaHei UI", 8.8F),
             ForeColor = Palette.Muted,
             AutoSize = true,
@@ -280,7 +281,7 @@ public sealed class MainForm : Form
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
         var left = new Panel { Dock = DockStyle.Fill, BackColor = Palette.Card };
-        var cap = MakeLabel("连接 iPad", 8.8F, Palette.Muted);
+        var cap = MakeLabel("连接平板 / 手机", 8.8F, Palette.Muted);
         cap.Location = new Point(0, 0);
         _addressLabel = new Label
         {
@@ -315,7 +316,7 @@ public sealed class MainForm : Form
         buttons.Controls.Add(open);
         buttons.Controls.Add(refresh);
 
-        var foot = MakeLabel("iPad 与电脑连同一个 Wi-Fi；首次连接请在 iPad 上允许“本地网络”。", 8F, Palette.Dim);
+        var foot = MakeLabel("平板/手机与电脑连同一个 Wi-Fi；首次连接请在设备上允许“本地网络”。", 8F, Palette.Dim);
         foot.Location = new Point(0, 140);
         foot.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
@@ -431,7 +432,7 @@ public sealed class MainForm : Form
         grid.Controls.Add(qualityPanel, 3, 2);
         grid.Controls.Add(MakeFieldLabel("远程控制"), 0, 3);
         var inputPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, BackColor = Palette.Card, WrapContents = false };
-        _inputCheck = new UiCheck { Text = "允许 iPad 触摸/鼠标（关闭后只读）", Checked = _settings.InputEnabled, Width = 300 };
+        _inputCheck = new UiCheck { Text = "允许平板/手机触摸/鼠标（关闭后只读）", Checked = _settings.InputEnabled, Width = 330 };
         _inputCheck.CheckedChanged += delegate
         {
             _settings.InputEnabled = _inputCheck.Checked;
@@ -556,6 +557,7 @@ public sealed class MainForm : Form
         if (_server.IsRunning) return;
         try
         {
+            _server.LinkMode = _settings.LinkMode;
             _server.Start(_settings.Port, _settings.Pin);
             _servicePill.TextValue = "服务运行中";
             _servicePill.DotColor = Palette.Green;
@@ -564,7 +566,7 @@ public sealed class MainForm : Form
             _serviceButton.Accent = false;
             _serviceButton.Danger = true;
             UpdateUrl();
-            _logLabel.Text = "服务已启动，等待 iPad 连接…";
+            _logLabel.Text = "服务已启动，等待设备连接…";
         }
         catch (SocketException ex)
         {
@@ -598,7 +600,7 @@ public sealed class MainForm : Form
             _serviceButton.Text = "启动服务";
             _serviceButton.Accent = true;
             _serviceButton.Danger = false;
-            _logLabel.Text = "服务已停止。iPad 无法连接。";
+            _logLabel.Text = "服务已停止。设备无法连接。";
         }
         else
         {
@@ -619,8 +621,8 @@ public sealed class MainForm : Form
         else if (_current != null)
             _headerSub.Text = "目标 " + Math.Min(_capture.MaxWidth, _current.Bounds.Width) + "px · " + _capture.TargetFps + " FPS";
         UpdateVddStatus();
-        _addVddButton.Enabled = true;
-        _removeVddButton.Enabled = _vdd != null && _vdd.Installed;
+        _addVddButton.Enabled = !_vddBusy;
+        _removeVddButton.Enabled = !_vddBusy && _vdd != null && _vdd.Installed;
     }
 
     private void TickUi()
@@ -752,7 +754,7 @@ public sealed class MainForm : Form
             _input.Monitor = virt;
             _settings.MonitorDevice = virt.DeviceName;
             SaveSettings();
-            _logLabel.Text = "扩展模式：iPad 显示虚拟屏 " + virt.DeviceName;
+            _logLabel.Text = "扩展模式：设备显示虚拟屏 " + virt.DeviceName;
         }
         else
         {
@@ -767,7 +769,7 @@ public sealed class MainForm : Form
                 _input.Monitor = primary;
                 _settings.MonitorDevice = primary.DeviceName;
                 SaveSettings();
-                _logLabel.Text = "镜像模式：iPad 显示主屏";
+                _logLabel.Text = "镜像模式：设备显示主屏";
             }
         }
         UpdateAll();
@@ -794,12 +796,13 @@ public sealed class MainForm : Form
     private void ApplyLinkMode()
     {
         _settings.LinkMode = _linkCombo.SelectedIndex == 1 ? 1 : 0;
+        _server.LinkMode = _settings.LinkMode;
         SaveSettings();
         UpdateUrl();
         UpdateAll();
         _logLabel.Text = _settings.LinkMode == 1
-            ? "已切换到有线模式：请让 iPad 通过 USB-C 以太网/共享接入同一网段。"
-            : "已切换到无线模式：iPad 与电脑连接同一 Wi-Fi。";
+            ? "已切换到有线模式：请让平板/手机通过 USB-C 以太网/共享接入同一网段。"
+            : "已切换到无线模式：平板/手机与电脑连接同一 Wi-Fi。";
     }
 
     private static int FpsIndex(int fps)
@@ -912,29 +915,47 @@ public sealed class MainForm : Form
 
     private async void AddVirtualDisplay()
     {
-        _addVddButton.Enabled = false;
+        if (_vddBusy) return;
+        _vddBusy = true;
+        UpdateAll();
         _logLabel.Text = "正在添加虚拟显示器…";
         string msg = "";
-        await Task.Run(delegate { VirtualDisplayService.TryAdd(out msg); });
-        _logLabel.Text = msg;
-        await Task.Delay(1800);
-        RefreshMonitors(true);
-        RefreshVddAsync();
-        _addVddButton.Enabled = true;
+        try
+        {
+            await Task.Run(delegate { VirtualDisplayService.TryAdd(out msg); });
+            _logLabel.Text = msg;
+            await Task.Delay(1800);
+            RefreshMonitors(true);
+            RefreshVddAsync();
+        }
+        finally
+        {
+            _vddBusy = false;
+            UpdateAll();
+        }
     }
 
     private async void RemoveVirtualDisplay()
     {
-        if (MessageBox.Show(this, "移除最后添加的虚拟显示器？\r\n如果 iPad 正在使用扩展屏，请先把窗口移回主屏。",
+        if (_vddBusy) return;
+        if (MessageBox.Show(this, "移除最后添加的虚拟显示器？\r\n如果设备正在使用扩展屏，请先把窗口移回主屏。",
             "PadScreen", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-        _removeVddButton.Enabled = false;
+        _vddBusy = true;
+        UpdateAll();
         string msg = "";
-        await Task.Run(delegate { VirtualDisplayService.TryRemove(out msg); });
-        _logLabel.Text = msg;
-        await Task.Delay(1200);
-        RefreshMonitors(true);
-        RefreshVddAsync();
-        _removeVddButton.Enabled = true;
+        try
+        {
+            await Task.Run(delegate { VirtualDisplayService.TryRemove(out msg); });
+            _logLabel.Text = msg;
+            await Task.Delay(1200);
+            RefreshMonitors(true);
+            RefreshVddAsync();
+        }
+        finally
+        {
+            _vddBusy = false;
+            UpdateAll();
+        }
     }
 
     private async void RefreshVddAsync()

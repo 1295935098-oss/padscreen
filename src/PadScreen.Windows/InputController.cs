@@ -148,8 +148,8 @@ public sealed class InputController
         {
             if (right) _rightDown = down;
             else _leftDown = down;
+            Send(MakeMouse(0, 0, 0, flag));
         }
-        Send(MakeMouse(0, 0, 0, flag));
     }
 
     private static bool IsRight(string button)

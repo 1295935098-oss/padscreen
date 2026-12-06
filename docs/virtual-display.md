@@ -4,7 +4,7 @@ PadScreen 的“镜像”模式不需要任何驱动；“扩展”模式需要 
 
 ## 为什么需要驱动
 
-Windows 的桌面只能铺在真实或虚拟的显示设备上。iPad 不是 Windows 的显示设备，所以要让 Windows 把 iPad 当成“第二块屏”，必须先创建一块虚拟显示器，再把这块虚拟屏的画面投给 iPad。
+Windows 的桌面只能铺在真实或虚拟的显示设备上。平板/手机不是 Windows 的显示设备，所以要让 Windows 把它当成“第二块屏”，必须先创建一块虚拟显示器，再把这块虚拟屏的画面投给平板/手机。
 
 PadScreen 使用开源的 [Parsec Virtual Display Driver](https://github.com/nomi-san/parsec-vdd)（MIT License），它提供微软 IddCx 虚拟显示驱动和已签名的安装包。
 
@@ -15,7 +15,7 @@ PadScreen 使用开源的 [Parsec Virtual Display Driver](https://github.com/nom
 3. 安装完成后回到 PadScreen → **刷新列表** → **添加虚拟屏**。
 4. Windows 设置 → 系统 → 显示：
    - 选择“**扩展这些显示器**”；
-   - 点“标识”，把虚拟屏拖到主屏的左边或右边（和 iPad 的物理位置一致最好）。
+   - 点“标识”，把虚拟屏拖到主屏的左边或右边（和平板/手机的物理位置一致最好）。
 5. PadScreen 的“显示器”下拉框选带“**虚拟**”标记的那块；
    “模式”选“**扩展 · 虚拟显示器**”。
 

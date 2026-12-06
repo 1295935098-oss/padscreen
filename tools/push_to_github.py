@@ -41,7 +41,7 @@ class GitHub:
     def __init__(self, token: str):
         self.token = token
 
-    def request(self, method: str, path: str, data=None, raw=False, timeout=300):
+    def request(self, method: str, path: str, data=None, raw=False, timeout=60):
         url = path if path.startswith("http") else API + path
         body = None
         headers = {
@@ -121,7 +121,7 @@ def ensure_repo(gh: GitHub, repo: str, public: bool):
         "auto_init": True,
         "has_issues": False,
         "has_wiki": False,
-        "description": "PadScreen - 把 iPad 变成 Windows 的第二块屏（无线 / USB-C 有线 / 扩展屏 / 触控回传）",
+        "description": "PadScreen - 把平板/手机变成 Windows 的第二块屏（无线 / USB-C 有线 / 扩展屏 / 触控回传）",
     }
     if owner == me["login"]:
         info = gh.request("POST", "/user/repos", body)
@@ -147,7 +147,7 @@ def main():
         fail("请先设置环境变量 GH_TOKEN（不要写进文件）。")
 
     root = Path(args.root).resolve()
-    if not (root / "ipad" / "project.yml").exists():
+    if not (root / "clients" / "ios" / "project.yml").exists():
         fail(f"项目根目录不对：{root}")
 
     gh = GitHub(token)
@@ -175,7 +175,7 @@ def main():
         })
         entries.append({"path": rel, "mode": "100644", "type": "blob", "sha": blob["sha"]})
         if index % 10 == 0 or index == len(files):
-            print(f"  {index}/{len(files)}")
+            print(f"  {index}/{len(files)}  {rel}", flush=True)
 
     tree = gh.request("POST", f"/repos/{args.repo}/git/trees", {
         "base_tree": base_tree,

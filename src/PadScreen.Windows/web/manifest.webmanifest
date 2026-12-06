@@ -1,7 +1,7 @@
 {
-  "name": "PadScreen · iPad 副屏",
+  "name": "PadScreen · 全平台副屏",
   "short_name": "PadScreen",
-  "description": "把 iPad 变成 Windows 的第二块屏",
+  "description": "把平板变成 Windows 的第二块屏",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

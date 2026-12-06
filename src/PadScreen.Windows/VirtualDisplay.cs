@@ -231,16 +231,17 @@ public static class VirtualDisplayService
             using (var p = Process.Start(psi))
             {
                 if (p == null) return result;
-                string stdout = p.StandardOutput.ReadToEnd();
-                string stderr = p.StandardError.ReadToEnd();
+                var stdoutTask = p.StandardOutput.ReadToEndAsync();
+                var stderrTask = p.StandardError.ReadToEndAsync();
                 if (!p.WaitForExit(timeoutMs))
                 {
-                    try { p.Kill(); } catch { }
+                    try { p.Kill(true); } catch { try { p.Kill(); } catch { } }
+                    try { p.WaitForExit(1000); } catch { }
                     result.Output = "命令超时";
                     return result;
                 }
                 result.ExitCode = p.ExitCode;
-                result.Output = (stdout + "\n" + stderr).Trim();
+                result.Output = (stdoutTask.GetAwaiter().GetResult() + "\n" + stderrTask.GetAwaiter().GetResult()).Trim();
             }
         }
         catch (Exception ex)
