@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
+    android:layout_height="match_parent"
     android:background="@drawable/bg_sheet"
     android:orientation="vertical">
 
@@ -60,7 +60,8 @@
     <!-- 可滚动设置区 -->
     <ScrollView
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="0dp"
+        android:layout_weight="1"
         android:fillViewport="false"
         android:scrollbars="none">
 
@@ -132,6 +133,22 @@
                     android:layout_height="42dp"
                     android:layout_weight="1"
                     android:text="60" />
+
+                <TextView
+                    android:id="@+id/btnFps90"
+                    style="@style/Style.PadScreen.SegButton"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:text="90" />
+
+                <TextView
+                    android:id="@+id/btnFps120"
+                    style="@style/Style.PadScreen.SegButton"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:text="120" />
             </LinearLayout>
 
             <!-- 分辨率 -->

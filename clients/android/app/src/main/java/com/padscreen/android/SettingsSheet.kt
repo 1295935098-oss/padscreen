@@ -42,7 +42,7 @@ class SettingsSheet(
     private val cancelButton: TextView
     private val closeButton: View
 
-    private val fpsButtons = ArrayList<Pair<TextView, Int>>(4)
+    private val fpsButtons = ArrayList<Pair<TextView, Int>>(6)
     private val maxwButtons = ArrayList<Pair<TextView, Int>>(4)
     private var btnModeMirror: TextView? = null
     private var btnModeExtend: TextView? = null
@@ -74,6 +74,8 @@ class SettingsSheet(
         fpsButtons.add(findViewById<TextView>(R.id.btnFps30) to 30)
         fpsButtons.add(findViewById<TextView>(R.id.btnFps45) to 45)
         fpsButtons.add(findViewById<TextView>(R.id.btnFps60) to 60)
+        fpsButtons.add(findViewById<TextView>(R.id.btnFps90) to 90)
+        fpsButtons.add(findViewById<TextView>(R.id.btnFps120) to 120)
 
         maxwButtons.add(findViewById<TextView>(R.id.btnMaxw1280) to 1280)
         maxwButtons.add(findViewById<TextView>(R.id.btnMaxw1600) to 1600)
@@ -98,7 +100,9 @@ class SettingsSheet(
         val metrics = activity.resources.displayMetrics
         val maxWidth = (560 * metrics.density).toInt()
         val width = min(metrics.widthPixels, maxWidth)
-        window?.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
+        // 设置项较多：窗口固定为屏幕可用高度的 88%，滚动区占中间，底部“应用”始终可见。
+        val height = min(metrics.heightPixels, (metrics.heightPixels * 0.88f).toInt())
+        window?.setLayout(width, height)
         window?.setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
     }
 
@@ -335,7 +339,7 @@ class SettingsSheet(
                 if (monitor != null) {
                     draft.display = monitor.name
                     draft.mode =
-                        if (monitor.isVirtual) CaptureMode.EXTEND else CaptureMode.MIRROR
+                        if (monitor.isPrimary) CaptureMode.MIRROR else CaptureMode.EXTEND
                     normalizeDisplay()
                     render()
                 }
@@ -360,7 +364,7 @@ class SettingsSheet(
 
     // ---------------------------------------------------------------- 工具
 
-    private fun hasVirtualMonitor(): Boolean = monitors.any { it.isVirtual }
+    private fun hasVirtualMonitor(): Boolean = monitors.any { !it.isPrimary }
 
     private fun normalizeDisplay() {
         if (monitors.isEmpty()) {
@@ -368,9 +372,12 @@ class SettingsSheet(
             return
         }
         if (draft.mode == CaptureMode.EXTEND) {
-            val virtual = monitors.firstOrNull { it.isVirtual }
-            if (virtual != null) {
-                draft.display = virtual.name
+            val selectedTarget = monitors.firstOrNull { it.name == draft.display && !it.isPrimary }
+            val target = selectedTarget
+                ?: monitors.firstOrNull { it.isVirtual }
+                ?: monitors.firstOrNull { !it.isPrimary }
+            if (target != null) {
+                draft.display = target.name
                 return
             }
         }

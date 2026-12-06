@@ -440,9 +440,11 @@ class StreamClient(private val appContext: Context) {
         when {
             normalized.mode == CaptureMode.EXTEND -> {
                 payload.put("mode", CaptureMode.EXTEND.wire)
-                val virtual = monitors.firstOrNull { it.isVirtual }
-                val displayName = virtual?.name ?: normalized.display
-                if (displayName.isNotEmpty()) payload.put("display", displayName)
+                val chosen = monitors.firstOrNull { it.name == normalized.display && !it.isPrimary }
+                    ?: monitors.firstOrNull { it.isVirtual }
+                    ?: monitors.firstOrNull { !it.isPrimary }
+                // 没有第二块屏时不要带 display，让服务端明确返回错误而不是静默镜像主屏。
+                if (chosen != null) payload.put("display", chosen.name)
             }
             selected != null && !selected.isPrimary && !selected.isVirtual -> {
                 payload.put("display", selected.name)
