@@ -1,10 +1,10 @@
 # PadScreen for iPad / iPhone
 
-PadScreen 的 iOS / iPadOS 原生客户端（iPad + iPhone）。Windows 端通过局域网持续推送 JPEG 帧，客户端负责全屏显示，并把触摸、滚动换算成鼠标事件回传。支持**无线 Wi-Fi** 与**有线（USB-C 以太网 / USB 网络共享）**两种接入；有线是让 iPad 接入电脑所在局域网，**不是用数据线把 iPad 直接连电脑**。本目录只包含 iOS 客户端；Windows 端位于 `../../src/PadScreen.Windows`。
+PadScreen 的 iOS / iPadOS 原生客户端（iPad + iPhone）。Windows 端持续推送 JPEG 帧，客户端负责全屏显示，并把触摸、滚动换算成鼠标事件回传。支持**无线 Wi-Fi** 与 **USB 数据线直连**：打开 App 后自动监听 8765，Windows 通过 `iproxy` 连接，插线即用；也支持 USB-C 以太网作为备选。投屏页齿轮可调 FPS/分辨率/画质/镜像扩展/显示器，与 Windows 端一致。本目录只包含 iOS 客户端；Windows 端位于 `../../src/PadScreen.Windows`。
 
 - 最低系统：iOS / iPadOS 15.0
 - 设备：iPad 与 iPhone（`TARGETED_DEVICE_FAMILY = 1,2`）
-- 依赖：无第三方库
+- 依赖：无第三方库（USB TCP 监听用系统 Network.framework）
 - 工程描述：[`project.yml`](project.yml)
 - CI 出包：[`../../.github/workflows/build-ios.yml`](../../.github/workflows/build-ios.yml)
 
@@ -40,7 +40,7 @@ clients/ios/
 - 地址支持粘贴 `192.168.1.8`、`192.168.1.8:8765`、`http://192.168.1.8:8765`、`ws://192.168.1.8:8765/ws?pin=1234`；自动提取 host，未写端口时默认 `8765`。
 - 4 位数字 PIN；连接中显示 loading；失败显示中文原因（地址无效、PIN 错误、超时、无法连接等）。
 - 最近使用的地址与 PIN 保存在 `UserDefaults`（`PadScreen.lastHost` / `PadScreen.lastPin`），下次启动自动填充，但**不会自动连接**。
-- 提示用户「在 Windows 上打开 PadScreen，地址和 PIN 会显示在窗口里」，并说明无线 Wi-Fi 与有线 USB-C 以太网/USB 网络共享两种接入方式。
+- 提示用户「在 Windows 上打开 PadScreen，地址和 PIN 会显示在窗口里」；连接页同时显示 USB 状态，打开 App 后会自动监听 USB，插线即可由 Windows 自动连接。
 
 ### 投屏页
 
@@ -94,7 +94,7 @@ clients/ios/
 
 ## 4. 自签安装
 
-> 注意：Sideloadly/AltStore 使用的数据线只用于签名安装；PadScreen 的「有线模式」指 USB-C 以太网/USB 网络共享，不是数据线直连。
+> 注意：Sideloadly/AltStore 的首装数据线只用于签名安装；安装完成后 PadScreen 自身也支持 USB 数据线直连，打开 App 插线即可，不需要 Wi-Fi。
 
 ### 方式 A：Sideloadly（Windows，最常用）
 
@@ -122,26 +122,31 @@ clients/ios/
 - 证书/描述文件过期不会影响 Windows 端和局域网协议，只是 iOS 拒绝启动。
 - 自签 App 无法使用推送、iCloud 等需要 entitlement 的能力；PadScreen 不需要这些。
 
-## 5. 无线 / 有线双模式与首次连接
+## 5. 无线 / USB 数据线 / 有线以太网
 
-PadScreen 的 iPad 端只通过 `IP:8765` 建立连接，不区分物理链路；无线和有线只是 iPad 接入局域网的方式不同。
+PadScreen 的 iPad 端支持三种接入：Wi-Fi、USB 数据线直连、USB-C 以太网（备选）。
 
-### 5.1 无线（Wi-Fi）
+### 5.1 USB 数据线直连（推荐，插线即用）
+
+1. Windows 安装 iTunes 或 Apple Devices（提供 Apple Mobile Device Service）。
+2. iPad 打开 PadScreen，停在连接页；App 会自动启动 USB 监听（页面会显示「USB 已就绪」）。
+3. 用支持数据传输的 USB-C 线连接 iPad 与 Windows。
+4. Windows 端 PadScreen 会自动通过 `iproxy` 连接 iPad，iPad 自动进入投屏页，底部显示 `USB：已连接`。
+5. 不需要输入 IP/PIN，也不需要 Wi-Fi。首次可能需要在 iPad 上允许「本地网络」。
+
+### 5.2 无线（Wi-Fi）
 
 1. iPad 与 Windows 连接同一个 Wi-Fi，并确认在同一网段（例如都是 `192.168.1.x`）。
 2. Windows 端 PadScreen 窗口选择「无线 · 同一 Wi-Fi」，记下窗口显示的地址和 4 位 PIN。
 3. 不要使用开启了「AP 隔离/客户端隔离」的公共 Wi-Fi 或访客网络；iPad 上的 VPN/代理也可能影响局域网访问。
 4. iPad 输入该地址和 PIN，点「连接 Windows」。
 
-### 5.2 有线（USB-C 以太网 / USB 网络共享）
+### 5.3 USB-C 以太网（备选）
 
-> 有线**不是**用数据线把 iPad 直接连到电脑。iPad 需要先通过以太网适配器或 USB 网络共享接入电脑所在局域网，获得一个局域网 IP。
-
-1. 准备 USB-C 转以太网适配器（或带以太网的 USB-C 扩展坞），把网线接到与 Windows 相同的路由器/交换机；或使用支持 USB 网络共享的接入方式。
+1. 准备 USB-C 转以太网适配器（或带以太网的 USB-C 扩展坞），把网线接到与 Windows 相同的路由器/交换机。
 2. iPad 设置 → 以太网 会出现新接口，确认已获得 IP（例如 `192.168.1.x`），并与 Windows 有线网卡在同一网段。
 3. Windows 端 PadScreen 窗口把连接方式切到「有线 · USB-C 以太网/共享」，记下窗口显示的**有线地址**和 PIN。
 4. iPad 输入 Windows 的**有线地址**（不是 iPad 自己的 IP），点「连接 Windows」。
-5. 如果 Windows 同时有 Wi-Fi 和有线，两块网卡的地址不同；请以 Windows 窗口当前显示的地址为准。有线通常比 Wi-Fi 更稳定，适合对延迟敏感的场景。
 
 ### 5.3 首次连接与权限
 
