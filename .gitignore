@@ -15,6 +15,7 @@ clients/ios/build.log
 .nuget/
 .dotnet-home/
 tools/gh_token.txt
+tools/vdd/ParsecVDisplay-setup.exe
 *.log
 crash.log
 geometry.log
