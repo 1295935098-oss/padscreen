@@ -10,8 +10,8 @@ PadScreen 使用开源的 [Parsec Virtual Display Driver](https://github.com/nom
 
 ## 安装步骤
 
-1. Windows 端 PadScreen → “扩展模式”卡片 → **安装虚拟显示器**。
-2. 脚本请求管理员权限，下载并静默安装官方 setup。
+1. Windows 端 PadScreen → “扩展模式”卡片 → **安装虚拟显示器**（驱动 setup 已内置在安装包的 `vdd/` 目录，不会联网下载）。
+2. 程序请求管理员权限，直接静默安装包内官方 setup。
 3. 安装完成后回到 PadScreen → **刷新列表** → **添加虚拟屏**。
 4. Windows 设置 → 系统 → 显示：
    - 选择“**扩展这些显示器**”；
@@ -25,7 +25,7 @@ PadScreen 使用开源的 [Parsec Virtual Display Driver](https://github.com/nom
 - **虚拟屏是黑的**：在 Windows 显示设置里确认虚拟屏处于“扩展”而不是“已断开”；把窗口拖到虚拟屏方向。
 - **重启后虚拟屏不见了**：重新打开 ParsecVDisplay 点 `Add display`；或在 PadScreen 点“添加虚拟屏”。
 - **想卸载**：Windows 设备管理器 → 显示适配器 → Parsec Virtual Display Adapter → 卸载设备；再用 ParsecVDisplay 卸载驱动。
-- **安装脚本安全吗**：脚本只从 `github.com/nomi-san/parsec-vdd` 官方 Release 下载，不修改安装包；源码可审阅 `scripts/install-virtual-display.ps1`。
+- **安装包安全吗**：`vdd/ParsecVDisplay-setup.exe` 为官方 Release 原包，未修改；`tools/vdd/README.txt` 记录来源与许可。
 
 ## 手动安装
 

@@ -10,6 +10,8 @@ public sealed class MainForm : Form
     private readonly CaptureEngine _capture;
     private readonly InputController _input;
     private readonly WebServer _server;
+    private UsbTransport _usb;
+    private Label _usbHint;
 
     private readonly List<MonitorInfo> _monitors = new List<MonitorInfo>();
     private MonitorInfo _current;
@@ -65,7 +67,14 @@ public sealed class MainForm : Form
         };
         _input = new InputController { Enabled = _settings.InputEnabled };
         _server = new WebServer(_capture, _input);
+        _usb = new UsbTransport(_server, _capture, _input);
+        _usb.StatusChanged += delegate (string s) { SafeLog("USB：" + s); SafeUpdate(); };
+        _usb.ConnectedChanged += delegate { SafeUpdate(); };
         _server.ClientsChanged += delegate { SafeUpdate(); };
+        _server.SettingsChanged += delegate (int fps, int maxw, int quality, string display, bool virtualDisplay)
+        {
+            SafeRemoteSettings(fps, maxw, quality, display, virtualDisplay);
+        };
         _server.StatsUpdated += delegate (ServerStats s) { _lastStats = s; SafeUpdate(); };
         _server.Log += delegate (string s) { SafeLog(s); };
 
@@ -80,6 +89,7 @@ public sealed class MainForm : Form
         Shown += delegate
         {
             StartServer();
+            _usb.Start();
             UpdateAll();
             RefreshVddAsync();
         };
@@ -316,15 +326,15 @@ public sealed class MainForm : Form
         buttons.Controls.Add(open);
         buttons.Controls.Add(refresh);
 
-        var foot = MakeLabel("平板/手机与电脑连同一个 Wi-Fi；首次连接请在设备上允许“本地网络”。", 8F, Palette.Dim);
-        foot.Location = new Point(0, 140);
-        foot.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        _usbHint = MakeLabel("USB 数据线：正在启动…", 8F, Palette.Cyan);
+        _usbHint.Location = new Point(0, 142);
+        _usbHint.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
         left.Controls.Add(cap);
         left.Controls.Add(_addressLabel);
         left.Controls.Add(_ipHint);
         left.Controls.Add(buttons);
-        left.Controls.Add(foot);
+        left.Controls.Add(_usbHint);
 
         var right = new Panel { Dock = DockStyle.Fill, BackColor = Palette.Card };
         var pinCap = MakeLabel("连接 PIN", 8.8F, Palette.Muted);
@@ -401,6 +411,7 @@ public sealed class MainForm : Form
         _qualitySlider = new UiSlider { Dock = DockStyle.Fill, Value = _settings.Quality };
         _qualitySlider.ValueChanged += delegate
         {
+            if (_syncing) return;
             _settings.Quality = _qualitySlider.Value;
             _capture.Quality = _qualitySlider.Value;
             _qualityValue.Text = _qualitySlider.Value.ToString();
@@ -620,6 +631,13 @@ public sealed class MainForm : Form
             _headerSub.Text = "推流 " + _lastStats.Width + "×" + _lastStats.Height + " · 画质 " + _lastStats.Quality + " · 编码 " + Fmt(_lastStats.EncodeMs, 1) + " ms";
         else if (_current != null)
             _headerSub.Text = "目标 " + Math.Min(_capture.MaxWidth, _current.Bounds.Width) + "px · " + _capture.TargetFps + " FPS";
+        if (_usbHint != null && _usb != null)
+        {
+            _usbHint.Text = _usb.IsConnected
+                ? "USB 数据线：已连接（iPad 端自动切换）"
+                : "USB 数据线：" + _usb.Status;
+            _usbHint.ForeColor = _usb.IsConnected ? Palette.Green : Palette.Cyan;
+        }
         UpdateVddStatus();
         _addVddButton.Enabled = !_vddBusy;
         _removeVddButton.Enabled = !_vddBusy && _vdd != null && _vdd.Installed;
@@ -777,6 +795,7 @@ public sealed class MainForm : Form
 
     private void ApplyFps()
     {
+        if (_syncing) return;
         int[] values = { 24, 30, 45, 60 };
         int idx = Math.Max(0, Math.Min(values.Length - 1, _fpsCombo.SelectedIndex));
         _settings.TargetFps = values[idx];
@@ -786,6 +805,7 @@ public sealed class MainForm : Form
 
     private void ApplyWidth()
     {
+        if (_syncing) return;
         int[] values = { 1280, 1600, 1920, 2560 };
         int idx = Math.Max(0, Math.Min(values.Length - 1, _widthCombo.SelectedIndex));
         _settings.MaxWidth = values[idx];
@@ -795,6 +815,7 @@ public sealed class MainForm : Form
 
     private void ApplyLinkMode()
     {
+        if (_syncing) return;
         _settings.LinkMode = _linkCombo.SelectedIndex == 1 ? 1 : 0;
         _server.LinkMode = _settings.LinkMode;
         SaveSettings();
@@ -884,8 +905,29 @@ public sealed class MainForm : Form
         }
     }
 
-    private void InstallVirtualDisplay()
+    private async void InstallVirtualDisplay()
     {
+        if (_vdd == null || !_vdd.Installed)
+        {
+            string bundled = VirtualDisplayService.FindBundledSetup();
+            if (bundled != null)
+            {
+                _logLabel.Text = "正在安装随包附带的虚拟显示器驱动（请在 UAC 中允许）…";
+                string bundledMsg = "";
+                await Task.Run(delegate { VirtualDisplayService.InstallBundled(out bundledMsg); });
+                _logLabel.Text = bundledMsg + " 正在刷新显示器…";
+                await Task.Delay(2500);
+                var detected = await Task.Run(delegate { return VirtualDisplayService.Detect(); });
+                _vdd = detected;
+                RefreshMonitors(true);
+                UpdateVddStatus();
+                if (_vdd.Installed)
+                {
+                    AddVirtualDisplay();
+                }
+                return;
+            }
+        }
         if (_vdd != null && _vdd.Installed)
         {
             if (!string.IsNullOrEmpty(_vdd.ControlPanelPath))
@@ -980,6 +1022,39 @@ public sealed class MainForm : Form
         _settings.Save();
     }
 
+    private void SafeRemoteSettings(int fps, int maxw, int quality, string display, bool virtualDisplay)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try
+        {
+            BeginInvoke(new Action(delegate
+            {
+                _syncing = true;
+                try
+                {
+                    _settings.TargetFps = fps;
+                    _settings.MaxWidth = maxw;
+                    _settings.Quality = quality;
+                    _settings.MonitorDevice = display;
+                    _fpsCombo.SelectedIndex = FpsIndex(fps);
+                    _widthCombo.SelectedIndex = WidthIndex(maxw);
+                    _qualitySlider.Value = quality;
+                    _qualityValue.Text = quality.ToString();
+                    _modeCombo.SelectedIndex = virtualDisplay ? 1 : 0;
+                    int idx = _monitors.FindIndex(m => m.DeviceName == display);
+                    if (idx >= 0) _displayCombo.SelectedIndex = idx;
+                    SaveSettings();
+                }
+                finally
+                {
+                    _syncing = false;
+                }
+                UpdateAll();
+            }));
+        }
+        catch { }
+    }
+
     private void SafeUpdate()
     {
         if (IsDisposed || !IsHandleCreated) return;
@@ -1014,6 +1089,7 @@ public sealed class MainForm : Form
         }
         _reallyExit = true;
         _uiTimer?.Stop();
+        try { _usb?.Dispose(); } catch { }
         try { _server.Dispose(); } catch { }
         try { _capture.Dispose(); } catch { }
         if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }

@@ -164,6 +164,53 @@ public static class VirtualDisplayService
         return r.ExitCode == 0;
     }
 
+    public static string FindBundledSetup()
+    {
+        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+        foreach (var p in new[]
+        {
+            Path.Combine(baseDir, "vdd", "ParsecVDisplay-setup.exe"),
+            Path.Combine(baseDir, "tools", "vdd", "ParsecVDisplay-setup.exe"),
+            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "..", "..", "tools", "vdd", "ParsecVDisplay-setup.exe"))
+        })
+        {
+            try { if (File.Exists(p)) return p; } catch { }
+        }
+        return null;
+    }
+
+    public static bool InstallBundled(out string message)
+    {
+        string setup = FindBundledSetup();
+        if (setup == null)
+        {
+            message = "安装包内没有找到 vdd/ParsecVDisplay-setup.exe。";
+            return false;
+        }
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = setup,
+                Arguments = "/S",
+                UseShellExecute = true,
+                Verb = "runas"
+            };
+            using (var p = Process.Start(psi))
+            {
+                if (p == null) { message = "无法启动虚拟显示器安装程序。"; return false; }
+                p.WaitForExit(120000);
+            }
+            message = "虚拟显示器驱动安装程序已结束。";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            message = "安装虚拟显示器失败：" + ex.Message;
+            return false;
+        }
+    }
+
     public static string FindInstallScript()
     {
         string baseDir = AppDomain.CurrentDomain.BaseDirectory;
@@ -171,7 +218,7 @@ public static class VirtualDisplayService
         {
             Path.Combine(baseDir, "install-virtual-display.ps1"),
             Path.Combine(baseDir, "scripts", "install-virtual-display.ps1"),
-            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "..", "scripts", "install-virtual-display.ps1"))
+            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "..", "..", "scripts", "install-virtual-display.ps1"))
         })
         {
             try { if (File.Exists(p)) return p; } catch { }

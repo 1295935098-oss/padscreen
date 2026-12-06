@@ -158,11 +158,66 @@
     background:rgba(148,163,184,.07);color:#cbd5e1}
   .accent{padding:10px 16px;border-radius:11px;font-size:12px;background:rgba(34,211,238,.14);
     border:1px solid rgba(34,211,238,.24);color:var(--cyan)}
-  #toast{position:absolute;left:50%;bottom:max(78px,calc(env(safe-area-inset-bottom) + 66px));z-index:7;
+  #toast{position:absolute;left:50%;bottom:max(78px,calc(env(safe-area-inset-bottom) + 66px));z-index:10;
     transform:translate(-50%,8px);opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;
     padding:10px 15px;border-radius:999px;background:rgba(15,23,42,.9);border:1px solid var(--line);
     font-size:11.5px;color:#e2e8f0;white-space:nowrap;max-width:88vw;overflow:hidden;text-overflow:ellipsis}
   #toast.show{opacity:1;transform:translate(-50%,0)}
+
+  /* ---------- settings sheet ---------- */
+  #settingsPanel{position:absolute;inset:0;z-index:8;display:none}
+  #settingsPanel.show{display:flex;align-items:flex-end;justify-content:center}
+  .settings-scrim{position:absolute;inset:0;background:rgba(2,6,23,.6);
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+  .settings-sheet{position:relative;width:min(520px,100%);max-height:92vh;max-height:92dvh;
+    display:flex;flex-direction:column;border-radius:22px 22px 0 0;
+    border:1px solid var(--line);border-bottom:0;
+    background:linear-gradient(170deg,rgba(19,29,52,.98),rgba(9,14,28,.98));
+    box-shadow:0 -18px 60px rgba(0,0,0,.6);
+    animation:sheetUp .28s cubic-bezier(.2,.8,.2,1) both}
+  @media (min-width:720px){
+    .settings-sheet{border-radius:22px;border-bottom:1px solid var(--line);
+      margin-bottom:max(24px,env(safe-area-inset-bottom))}
+  }
+  @keyframes sheetUp{from{opacity:0;transform:translateY(26px)}to{opacity:1;transform:none}}
+  .sheet-head{display:flex;align-items:center;justify-content:space-between;gap:12px;
+    padding:16px 18px 12px;border-bottom:1px solid rgba(148,163,184,.12);flex:none}
+  .sheet-head h3{margin:0;font-size:16px}
+  .sheet-head p{margin:4px 0 0;font-size:11px;color:var(--dim);line-height:1.5}
+  .sheet-body{overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;
+    padding:14px 18px 8px;display:grid;gap:16px;min-height:0;flex:1}
+  .st-row{display:grid;gap:8px}
+  .st-label{display:flex;align-items:center;justify-content:space-between;gap:10px;
+    font-size:12.5px;color:#cbd5e1}
+  .st-label b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--cyan);font-weight:600;font-size:13px}
+  .st-seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;padding:3px;border-radius:12px;
+    background:rgba(2,6,23,.5);border:1px solid rgba(148,163,184,.16)}
+  .st-seg button{padding:10px 6px;border-radius:9px;font-size:12px;color:var(--muted);text-align:center;
+    min-height:42px;display:flex;align-items:center;justify-content:center;touch-action:manipulation}
+  .st-seg button.on{background:rgba(34,211,238,.14);color:var(--cyan);box-shadow:inset 0 0 0 1px rgba(34,211,238,.24)}
+  .st-seg button.warn{color:#fbbf24}
+  .st-hint{margin:0;font-size:11px;line-height:1.55;color:var(--dim)}
+  .st-hint.warn{color:#fbbf24}
+  .st-range{width:100%;height:34px;margin:0;accent-color:var(--cyan);touch-action:none;background:transparent}
+  .st-scale{display:flex;justify-content:space-between;font-size:10px;color:#475569;margin-top:-4px}
+  .st-select{width:100%;height:46px;border-radius:12px;border:1px solid rgba(148,163,184,.22);
+    background-color:rgba(2,6,23,.62);color:#e2e8f0;font-size:13px;padding:0 34px 0 12px;outline:none;
+    appearance:none;-webkit-appearance:none;
+    background-image:linear-gradient(45deg,transparent 50%,#64748b 50%),linear-gradient(135deg,#64748b 50%,transparent 50%);
+    background-position:calc(100% - 20px) 20px,calc(100% - 15px) 20px;
+    background-size:5px 5px,5px 5px;background-repeat:no-repeat}
+  .st-select:focus{border-color:rgba(34,211,238,.55)}
+  .st-select option{background:#0b1224;color:#e2e8f0}
+  .st-note{display:none;padding:9px 11px;border-radius:10px;font-size:11.5px;line-height:1.5;
+    color:#fecdd3;background:rgba(251,113,133,.09);border:1px solid rgba(251,113,133,.24)}
+  .st-note.show{display:block}
+  .sheet-foot{display:flex;gap:9px;padding:12px 18px calc(14px + env(safe-area-inset-bottom));
+    border-top:1px solid rgba(148,163,184,.12);background:rgba(9,14,28,.6);flex:none}
+  .sheet-foot button{flex:1;height:46px;border-radius:12px;font-size:13.5px;touch-action:manipulation}
+  .sheet-foot .accent{font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
+  .sheet-foot button:disabled{opacity:.55;cursor:default}
+  .spin-mini{width:14px;height:14px;border:2px solid rgba(6,18,24,.3);border-top-color:#06121c;
+    border-radius:50%;animation:spin .7s linear infinite}
 
   @keyframes spin{to{transform:rotate(360deg)}}
   @keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
@@ -176,6 +231,11 @@
     .connect-wrap{width:100%}
     .foot{position:static;margin-top:18px;width:100%;text-align:center;align-self:stretch}
     .brand{margin-bottom:18px}
+  }
+  @media (max-width:430px){
+    .chrome.bottom{gap:8px;padding-left:10px;padding-right:10px}
+    #modeSeg button{padding:8px 9px;font-size:11px}
+    .st-seg button{font-size:11.5px}
   }
   @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -255,7 +315,69 @@
     <button class="icon-btn" id="fsBtn" aria-label="全屏">
       <svg viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" stroke-width="2" stroke-linecap="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
     </button>
+    <button class="icon-btn" id="settingsBtn" aria-label="画面设置" aria-haspopup="dialog" aria-controls="settingsPanel">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.03z"/></svg>
+    </button>
   </footer>
+
+  <div id="settingsPanel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="settings-scrim" id="settingsScrim"></div>
+    <div class="settings-sheet" role="document">
+      <div class="sheet-head">
+        <div>
+          <h3 id="settingsTitle">画面设置</h3>
+          <p id="settingsNow">当前：—</p>
+        </div>
+        <button class="icon-btn" id="settingsCloseBtn" type="button" aria-label="关闭设置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="sheet-body" id="settingsBody">
+        <section class="st-row">
+          <div class="st-label"><span>帧率</span><span class="st-hint">FPS</span></div>
+          <div class="st-seg" id="fpsSeg">
+            <button type="button" data-fps="24">24</button>
+            <button type="button" data-fps="30">30</button>
+            <button type="button" data-fps="45">45</button>
+            <button type="button" data-fps="60">60</button>
+          </div>
+        </section>
+        <section class="st-row">
+          <div class="st-label"><span>分辨率</span><span class="st-hint">画面最大宽度</span></div>
+          <div class="st-seg" id="resSeg">
+            <button type="button" data-maxw="1280">1280</button>
+            <button type="button" data-maxw="1600">1600</button>
+            <button type="button" data-maxw="1920">1920</button>
+            <button type="button" data-maxw="2560">2560</button>
+          </div>
+          <p class="st-hint">数值只是最大宽度，实际按显示器比例缩放；带宽紧张时选 1280。</p>
+        </section>
+        <section class="st-row">
+          <div class="st-label"><span>画质</span><b id="qualityVal">72</b></div>
+          <input class="st-range" id="qualityRange" type="range" min="35" max="90" step="1" value="72" aria-label="画质">
+          <div class="st-scale"><span>35 · 省流量</span><span>90 · 高清</span></div>
+        </section>
+        <section class="st-row">
+          <div class="st-label"><span>模式</span><span class="st-hint">镜像 / 扩展</span></div>
+          <div class="st-seg" id="modeSettingSeg">
+            <button type="button" data-smode="mirror">镜像</button>
+            <button type="button" data-smode="extend">扩展</button>
+          </div>
+          <p class="st-hint" id="modeHint">镜像：平板显示电脑主屏画面。</p>
+        </section>
+        <section class="st-row">
+          <div class="st-label"><span>显示器</span><span class="st-hint">Windows 端检测到的屏幕</span></div>
+          <select class="st-select" id="displaySelect" aria-label="显示器"></select>
+          <p class="st-hint" id="displayHint"></p>
+        </section>
+        <div class="st-note" id="settingsErr" role="alert"></div>
+      </div>
+      <div class="sheet-foot">
+        <button class="ghost" id="settingsCancel" type="button">关闭</button>
+        <button class="accent" id="settingsApply" type="button">应用</button>
+      </div>
+    </div>
+  </div>
 
   <div id="overlay">
     <div class="overlay-card">
@@ -282,6 +404,15 @@
   const touch = $('touch'), topbar = $('topbar'), bottombar = $('bottombar');
   const overlay = $('overlay'), toast = $('toast');
   const hostText = $('hostText');
+  const settingsPanel = $('settingsPanel'), settingsBody = $('settingsBody');
+  const settingsApply = $('settingsApply'), settingsErr = $('settingsErr');
+  const fpsSeg = $('fpsSeg'), resSeg = $('resSeg');
+  const qualityRange = $('qualityRange'), qualityVal = $('qualityVal');
+  const modeSettingSeg = $('modeSettingSeg'), displaySelect = $('displaySelect');
+  const settingsNow = $('settingsNow'), modeHint = $('modeHint'), displayHint = $('displayHint');
+
+  const FPS_SET = [24,30,45,60];
+  const RES_SET = [1280,1600,1920,2560];
 
   const state = {
     ws:null, pin:'', connected:false, manualClose:false,
@@ -294,7 +425,10 @@
     chromeTimer:null, longPressTimer:null,
     pointers:new Map(), activePointer:null, leftDown:false, longPressFired:false,
     downAt:0, downX:0, downY:0, moved:0, scrollMid:null, twoFingerMoved:0,
-    lastMoveSent:0, lastRmoveSent:0
+    lastMoveSent:0, lastRmoveSent:0,
+    stream:{fps:30,maxw:1920,quality:72,mode:'mirror',display:''},
+    monitors:[], settingsOpen:false, settingsBusy:false, settingsDraft:null,
+    sliderDragging:false, settingsAckTimer:null, canvasDpr:1
   };
 
   hostText.textContent = location.host || '127.0.0.1:8765';
@@ -341,6 +475,10 @@
         else showError('连接已关闭（' + (ev.reason || ev.code) + '）。');
         return;
       }
+      if (state.settingsOpen) {
+        setApplyBusy(false);
+        settingsError('连接已断开，设置暂不可用，正在尝试重连…');
+      }
       beginReconnect();
     };
   }
@@ -370,10 +508,28 @@
       connectScreen.classList.add('hidden'); streamScreen.classList.remove('hidden');
       overlay.classList.remove('show');
       try { pinInput.blur(); } catch(e){}
+      applyServerSettings(msg.settings, msg.monitors, msg.monitor);
+      if (state.settingsOpen) { clearSettingsError(); setApplyBusy(false); }
       resizeCanvas(); showChrome();
       setLoading(false);
       state.dirty = true;
       toastMsg(state.mode === 'trackpad' ? '触控板模式：拖动移动，轻点单击' : '直接触控：点哪里点哪里');
+    } else if (msg.t === 'settings') {
+      // 服务端广播的实际生效设置（可能来自其他客户端）
+      applyServerSettings(msg, null, msg.display || null);
+    } else if (msg.t === 'settings_ack') {
+      state.settingsBusy = false;
+      clearTimeout(state.settingsAckTimer);
+      state.settingsAckTimer = null;
+      setApplyBusy(false);
+      if (msg.ok) {
+        applyServerSettings(msg, null, null);
+        clearSettingsError();
+        toastMsg('设置已生效：' + state.stream.fps + ' FPS · ' + state.stream.maxw + 'px · 画质 '
+          + state.stream.quality + ' · ' + modeLabel(state.stream.mode));
+      } else {
+        settingsError(msg.error || '设置失败，请稍后重试。');
+      }
     } else if (msg.t === 'stats') {
       state.stats = msg;
       updateStats();
@@ -399,11 +555,14 @@
     const s = state.stats;
     $('fpsText').textContent = (s.fps || 0).toFixed(0);
     $('mbpsText').textContent = (s.mbps || 0).toFixed(1);
+    // 仅更新顶部实际串流尺寸；设置表单绝不由 stats 重置（避免打断 slider 拖动）
+    if (s.w > 0 && s.h > 0) $('resText').textContent = s.w + '×' + s.h;
   }
 
   form.addEventListener('submit', e=>{ e.preventDefault(); connect(false); });
   pinInput.addEventListener('input', ()=>{ pinInput.value = pinInput.value.replace(/\D/g,'').slice(0,4); clearError(); });
   $('backBtn').addEventListener('click', ()=>{
+    closeSettings();
     state.manualClose = true; closeSocket(); state.connected = false;
     overlay.classList.remove('show'); streamScreen.classList.add('hidden'); connectScreen.classList.remove('hidden');
     setLoading(false);
@@ -423,6 +582,237 @@
       } catch(e){}
     }
   }
+
+  /* ---------------- stream settings (fps / resolution / quality / mode / monitor) ---------------- */
+  function nearestOf(list, value, fallback){
+    let best = fallback, diff = Infinity;
+    for (let i=0;i<list.length;i++){ const d = Math.abs(list[i]-value); if (d < diff){ diff = d; best = list[i]; } }
+    return best;
+  }
+  function modeLabel(mode){ return mode === 'extend' ? '扩展' : '镜像'; }
+  function findMonitor(name){
+    if (!name) return null;
+    for (let i=0;i<state.monitors.length;i++){ const m = state.monitors[i]; if (m && m.name === name) return m; }
+    return null;
+  }
+  function impliedMonitor(mode){
+    if (mode === 'extend') return state.monitors.find(m=>m&&m.virtual) || null;
+    return state.monitors.find(m=>m&&m.primary) || state.monitors[0] || null;
+  }
+  function hasVirtual(){ return state.monitors.some(m=>m&&m.virtual); }
+
+  // hello / settings / settings_ack 都会走到这里：同步表单与“当前状态”
+  function applyServerSettings(settings, monitors, currentMonitor){
+    if (Array.isArray(monitors)) state.monitors = monitors;
+    if (settings && typeof settings === 'object'){
+      const fps = Number(settings.fps);
+      if (isFinite(fps) && fps > 0) state.stream.fps = nearestOf(FPS_SET, Math.round(fps), 30);
+      const maxw = Number(settings.maxw);
+      if (isFinite(maxw) && maxw > 0) state.stream.maxw = nearestOf(RES_SET, Math.round(maxw), 1920);
+      const quality = Number(settings.quality);
+      if (isFinite(quality) && quality > 0) state.stream.quality = Math.max(35, Math.min(90, Math.round(quality)));
+      if (settings.mode === 'extend' || settings.mode === 'mirror') state.stream.mode = settings.mode;
+      if (typeof settings.display === 'string' && settings.display) state.stream.display = settings.display;
+    }
+    if (currentMonitor) state.stream.display = currentMonitor;
+    if (!state.stream.display && state.monitors.length){
+      const first = impliedMonitor('mirror');
+      if (first) state.stream.display = first.name;
+    }
+    renderDisplayOptions();
+    renderSettingsForm();
+  }
+
+  function renderDisplayOptions(){
+    const current = state.stream.display || '';
+    displaySelect.innerHTML = '';
+    if (!state.monitors.length){
+      const opt = document.createElement('option');
+      opt.value = ''; opt.textContent = '未获取到显示器列表'; opt.disabled = true;
+      displaySelect.appendChild(opt);
+    } else {
+      state.monitors.forEach(m=>{
+        if (!m || !m.name) return;
+        const opt = document.createElement('option');
+        opt.value = m.name;
+        opt.textContent = m.label || m.name;
+        displaySelect.appendChild(opt);
+      });
+    }
+    if (current && !state.monitors.some(m=>m && m.name === current)){
+      const opt = document.createElement('option');
+      opt.value = current; opt.textContent = current + '（当前）';
+      displaySelect.appendChild(opt);
+    }
+    displaySelect.value = current;
+    if (displaySelect.selectedIndex < 0) displaySelect.selectedIndex = 0;
+  }
+
+  function renderSettingsForm(){
+    const s = state.stream;
+    fpsSeg.querySelectorAll('button').forEach(b=>b.classList.toggle('on', +b.dataset.fps === s.fps));
+    resSeg.querySelectorAll('button').forEach(b=>b.classList.toggle('on', +b.dataset.maxw === s.maxw));
+    if (!state.sliderDragging){
+      qualityRange.value = String(s.quality);
+      qualityVal.textContent = String(s.quality);
+    }
+    modeSettingSeg.querySelectorAll('button').forEach(b=>{
+      b.classList.toggle('on', b.dataset.smode === s.mode);
+      b.classList.toggle('warn', b.dataset.smode === 'extend' && !hasVirtual());
+    });
+    displaySelect.value = s.display;
+    settingsNow.textContent = '当前：' + s.fps + ' FPS · ' + s.maxw + 'px · 画质 ' + s.quality + ' · ' + modeLabel(s.mode)
+      + (s.display ? ' · ' + s.display : '');
+    updateHints();
+  }
+
+  function selectedMode(){
+    const on = modeSettingSeg.querySelector('button.on');
+    return on ? on.dataset.smode : state.stream.mode;
+  }
+  function updateHints(){
+    const mode = selectedMode();
+    const mon = findMonitor(displaySelect.value || state.stream.display);
+    if (mode === 'extend'){
+      modeHint.textContent = hasVirtual()
+        ? '扩展：Windows 已检测到虚拟显示器，平板作为独立第二屏。'
+        : '扩展：未检测到虚拟显示器，请先在 Windows 端安装/添加虚拟屏。';
+      modeHint.classList.toggle('warn', !hasVirtual());
+    } else {
+      modeHint.textContent = '镜像：平板显示电脑主屏画面。';
+      modeHint.classList.remove('warn');
+    }
+    if (mon && mon.virtual) displayHint.textContent = '当前输出虚拟显示器（扩展屏）。';
+    else if (mon && mon.primary) displayHint.textContent = '当前输出主显示器。';
+    else if (mon) displayHint.textContent = '当前输出指定物理显示器；点「镜像」可切回主屏。';
+    else if (state.monitors.length) displayHint.textContent = '';
+    else displayHint.textContent = '未获取到显示器列表，将保持 Windows 端当前输出。';
+  }
+
+  function setModeButtons(mode){
+    modeSettingSeg.querySelectorAll('button').forEach(b=>{
+      b.classList.toggle('on', b.dataset.smode === mode);
+      b.classList.toggle('warn', b.dataset.smode === 'extend' && !hasVirtual());
+    });
+  }
+
+  function setApplyBusy(on){
+    state.settingsBusy = on;
+    settingsApply.disabled = on;
+    settingsApply.innerHTML = on ? '<span class="spin-mini"></span>应用中…' : '应用';
+  }
+  function settingsError(msg){
+    settingsErr.textContent = msg || '设置失败，请稍后重试。';
+    settingsErr.classList.add('show');
+    toastMsg(msg || '设置失败，请稍后重试。');
+  }
+  function clearSettingsError(){
+    settingsErr.textContent = '';
+    settingsErr.classList.remove('show');
+  }
+
+  function openSettings(){
+    if (!state.connected){ toastMsg('尚未连接，无法调整画面设置'); return; }
+    state.settingsOpen = true;
+    clearSettingsError();
+    setApplyBusy(false);
+    renderDisplayOptions();
+    renderSettingsForm();
+    settingsPanel.classList.add('show');
+    settingsBody.scrollTop = 0;
+    clearTimeout(state.chromeTimer); state.chromeTimer = null;
+    topbar.classList.remove('hide'); bottombar.classList.remove('hide');
+  }
+  function closeSettings(){
+    if (!state.settingsOpen) return;
+    state.settingsOpen = false;
+    state.sliderDragging = false;
+    clearTimeout(state.settingsAckTimer); state.settingsAckTimer = null;
+    setApplyBusy(false);
+    settingsPanel.classList.remove('show');
+    clearSettingsError();
+    renderSettingsForm();
+    showChrome();
+  }
+
+  function collectDraft(){
+    const onFps = fpsSeg.querySelector('button.on');
+    const onRes = resSeg.querySelector('button.on');
+    const onMode = modeSettingSeg.querySelector('button.on');
+    return {
+      fps: onFps ? +onFps.dataset.fps : state.stream.fps,
+      maxw: onRes ? +onRes.dataset.maxw : state.stream.maxw,
+      quality: Math.max(35, Math.min(90, parseInt(qualityRange.value, 10) || state.stream.quality)),
+      mode: onMode ? onMode.dataset.smode : state.stream.mode,
+      display: displaySelect.value || ''
+    };
+  }
+
+  function applySettingsFromDraft(){
+    if (!state.connected || !state.ws || state.ws.readyState !== 1){
+      settingsError('连接已断开，无法应用设置。');
+      return;
+    }
+    if (state.settingsBusy) return;
+    const d = collectDraft();
+    const mon = findMonitor(d.display);
+    const msg = {t:'settings', fps:d.fps, maxw:d.maxw, quality:d.quality};
+    if (d.mode === 'extend'){
+      msg.mode = 'extend';
+      if (mon) msg.display = mon.name;   // 无虚拟屏时服务端会回 settings_ack.ok=false
+    } else if (mon && !mon.primary && !mon.virtual){
+      // 指定非主屏物理显示器：不传 mode，服务端才会按 display 选屏（传 mirror 会被强制回主屏）
+      msg.display = mon.name;
+    } else {
+      msg.mode = 'mirror';
+      if (mon) msg.display = mon.name;
+    }
+    clearSettingsError();
+    send(msg);
+    setApplyBusy(true);
+    clearTimeout(state.settingsAckTimer);
+    state.settingsAckTimer = setTimeout(()=>{
+      if (!state.settingsBusy) return;
+      setApplyBusy(false);
+      settingsError('设置未生效：服务器无响应，请检查连接后重试。');
+    }, 6000);
+  }
+
+  $('settingsBtn').addEventListener('click', e=>{ e.stopPropagation(); openSettings(); });
+  $('settingsCloseBtn').addEventListener('click', e=>{ e.stopPropagation(); closeSettings(); });
+  $('settingsCancel').addEventListener('click', e=>{ e.stopPropagation(); closeSettings(); });
+  $('settingsScrim').addEventListener('click', closeSettings);
+  settingsApply.addEventListener('click', e=>{ e.stopPropagation(); applySettingsFromDraft(); });
+  fpsSeg.addEventListener('click', e=>{
+    const b = e.target.closest('button[data-fps]'); if (!b) return;
+    e.stopPropagation();
+    fpsSeg.querySelectorAll('button').forEach(x=>x.classList.toggle('on', x === b));
+  });
+  resSeg.addEventListener('click', e=>{
+    const b = e.target.closest('button[data-maxw]'); if (!b) return;
+    e.stopPropagation();
+    resSeg.querySelectorAll('button').forEach(x=>x.classList.toggle('on', x === b));
+  });
+  modeSettingSeg.addEventListener('click', e=>{
+    const b = e.target.closest('button[data-smode]'); if (!b) return;
+    e.stopPropagation();
+    setModeButtons(b.dataset.smode);
+    const implied = impliedMonitor(b.dataset.smode);
+    if (implied) displaySelect.value = implied.name;
+    updateHints();
+  });
+  displaySelect.addEventListener('change', ()=>{
+    const mon = findMonitor(displaySelect.value);
+    if (mon) setModeButtons(mon.virtual ? 'extend' : 'mirror');
+    updateHints();
+  });
+  qualityRange.addEventListener('input', ()=>{ qualityVal.textContent = qualityRange.value; });
+  qualityRange.addEventListener('pointerdown', ()=>{ state.sliderDragging = true; });
+  qualityRange.addEventListener('pointerup', ()=>{ state.sliderDragging = false; });
+  qualityRange.addEventListener('pointercancel', ()=>{ state.sliderDragging = false; });
+  qualityRange.addEventListener('change', ()=>{ state.sliderDragging = false; qualityVal.textContent = qualityRange.value; });
+  qualityRange.addEventListener('blur', ()=>{ state.sliderDragging = false; });
+  document.addEventListener('keydown', e=>{ if (e.key === 'Escape' && state.settingsOpen) closeSettings(); });
 
   /* ---------------- render ---------------- */
   function resizeCanvas(){

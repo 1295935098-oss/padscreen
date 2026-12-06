@@ -1,0 +1,416 @@
+using System.Diagnostics;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+
+namespace PadScreen;
+
+/// <summary>
+/// USB 数据线直连：Windows 启动 iproxy（libimobiledevice），把本机 18765 转发到
+/// iPad 应用的 8765 TCP 端口。iPad 端是 TCP 服务端，Windows 主动连接后发送
+/// 带长度前缀的 JSON/JPEG 消息；iPad 通过同一连接回传输入 JSON。
+/// 这样不依赖“USB 网络共享”，也不需要同一 Wi-Fi。
+/// </summary>
+public sealed class UsbTransport : IDisposable
+{
+    private const int LocalPort = 18765;
+    private const int DevicePort = 8765;
+    private const byte TypeJson = 1;
+    private const byte TypeJpeg = 2;
+
+    private readonly WebServer _server;
+    private readonly CaptureEngine _capture;
+    private readonly InputController _input;
+    private readonly object _lifecycle = new object();
+    private readonly object _outbox = new object();
+    private readonly object _writeGate = new object();
+
+    private Thread _connectThread;
+    private Thread _senderThread;
+    private Thread _readerThread;
+    private volatile bool _running;
+    private volatile bool _connected;
+    private TcpClient _client;
+    private NetworkStream _stream;
+    private Process _iproxy;
+    private System.Threading.Timer _statsTimer;
+    private readonly Queue<OutMessage> _queue = new Queue<OutMessage>();
+    private readonly AutoResetEvent _queueSignal = new AutoResetEvent(false);
+    private string _status = "USB 未连接";
+
+    private sealed class OutMessage
+    {
+        public byte Type;
+        public byte[] Data;
+    }
+
+    public bool IsConnected { get { return _connected; } }
+    public string Status { get { return _status; } }
+
+    public event Action<string> StatusChanged;
+    public event Action<bool> ConnectedChanged;
+
+    public UsbTransport(WebServer server, CaptureEngine capture, InputController input)
+    {
+        _server = server;
+        _capture = capture;
+        _input = input;
+        _capture.FrameReady += OnFrame;
+    }
+
+    public void Start()
+    {
+        lock (_lifecycle)
+        {
+            if (_running) return;
+            string iproxy = FindIproxy();
+            if (iproxy == null)
+            {
+                SetStatus("USB 组件缺失：tools/usb/iproxy.exe");
+                return;
+            }
+
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = iproxy,
+                    Arguments = LocalPort + " " + DevicePort,
+                    WorkingDirectory = Path.GetDirectoryName(iproxy),
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                _iproxy = Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                SetStatus("USB 代理启动失败：" + ex.Message);
+                return;
+            }
+
+            _running = true;
+            _connectThread = new Thread(ConnectLoop) { IsBackground = true, Name = "PadScreen USB connect" };
+            _connectThread.Start();
+            _senderThread = new Thread(SenderLoop) { IsBackground = true, Name = "PadScreen USB send" };
+            _senderThread.Start();
+            _statsTimer = new System.Threading.Timer(delegate
+            {
+                if (!_connected) return;
+                string text = "{\"t\":\"stats\",\"fps\":" + _capture.CurrentFps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                    + ",\"mbps\":0,\"clients\":1,\"quality\":" + _capture.Quality
+                    + ",\"ms\":" + _capture.CurrentEncodeMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                    + ",\"w\":" + _capture.CurrentWidth + ",\"h\":" + _capture.CurrentHeight + "}";
+                EnqueueJson(text);
+            }, null, 1000, 1000);
+            SetStatus("USB 等待设备：请打开 iPad 端并插上数据线");
+        }
+    }
+
+    public void Stop()
+    {
+        lock (_lifecycle)
+        {
+            _running = false;
+            if (_statsTimer != null) { _statsTimer.Dispose(); _statsTimer = null; }
+            Disconnect();
+            try { _queueSignal.Set(); } catch { }
+            try { if (_iproxy != null && !_iproxy.HasExited) _iproxy.Kill(true); } catch { }
+            _iproxy = null;
+            try { _connectThread?.Join(1200); } catch { }
+            try { _senderThread?.Join(1200); } catch { }
+            try { _readerThread?.Join(800); } catch { }
+            SetStatus("USB 已停止");
+        }
+    }
+
+    private void ConnectLoop()
+    {
+        while (_running)
+        {
+            if (_connected)
+            {
+                Thread.Sleep(300);
+                continue;
+            }
+            if (_iproxy == null || _iproxy.HasExited)
+            {
+                _running = false;
+                SetStatus("USB 代理未运行：请确认已安装 Apple Mobile Device Service（iTunes/Apple Devices）");
+                break;
+            }
+            TcpClient client = new TcpClient();
+            try
+            {
+                var ar = client.BeginConnect("127.0.0.1", LocalPort, null, null);
+                if (!ar.AsyncWaitHandle.WaitOne(1500) || !client.Connected)
+                {
+                    try { client.Close(); } catch { }
+                    Thread.Sleep(1000);
+                    continue;
+                }
+                client.EndConnect(ar);
+                client.NoDelay = true;
+                _client = client;
+                _stream = client.GetStream();
+                if (!WaitForUsbReady())
+                {
+                    try { client.Close(); } catch { }
+                    _client = null;
+                    _stream = null;
+                    Thread.Sleep(800);
+                    continue;
+                }
+                _connected = true;
+                _capture.AddClient();
+                EnqueueJson(_server.BuildHelloJson("ios", "usb"));
+                SetStatus("USB 已连接");
+                var h = ConnectedChanged; if (h != null) h(true);
+                _readerThread = new Thread(ReadLoop) { IsBackground = true, Name = "PadScreen USB read" };
+                _readerThread.Start();
+            }
+            catch
+            {
+                try { client.Close(); } catch { }
+                Thread.Sleep(1000);
+            }
+        }
+    }
+
+    private bool WaitForUsbReady()
+    {
+        try
+        {
+            if (_stream == null) return false;
+            _stream.ReadTimeout = 2500;
+            byte[] head = ReadExact(5);
+            if (head == null) return false;
+            int len = (head[1] << 24) | (head[2] << 16) | (head[3] << 8) | head[4];
+            if (head[0] != TypeJson || len <= 0 || len > 64 * 1024) return false;
+            byte[] payload = ReadExact(len);
+            if (payload == null) return false;
+            string text = Encoding.UTF8.GetString(payload);
+            return text.IndexOf("usb_ready", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            try { if (_stream != null) _stream.ReadTimeout = 0; } catch { }
+        }
+    }
+
+    private void ReadLoop()
+    {
+        try
+        {
+            while (_running && _connected)
+            {
+                byte[] head = ReadExact(5);
+                if (head == null) break;
+                int len = (head[1] << 24) | (head[2] << 16) | (head[3] << 8) | head[4];
+                if (len < 0 || len > 4 * 1024 * 1024) break;
+                byte[] payload = len == 0 ? new byte[0] : ReadExact(len);
+                if (payload == null) break;
+                if (head[0] == TypeJson)
+                {
+                    HandleInput(Encoding.UTF8.GetString(payload));
+                }
+            }
+        }
+        catch { }
+        finally
+        {
+            Disconnect();
+        }
+    }
+
+    private void HandleInput(string text)
+    {
+        try
+        {
+            using (var doc = JsonDocument.Parse(text))
+            {
+                var root = doc.RootElement;
+                string t = root.TryGetProperty("t", out var tp) ? tp.GetString() : null;
+                if (t == null) return;
+                switch (t)
+                {
+                    case "move": _input.MoveAbsolute(GetDouble(root, "x"), GetDouble(root, "y")); break;
+                    case "down":
+                        if (HasXY(root)) _input.ButtonAt(GetDouble(root, "x"), GetDouble(root, "y"), GetString(root, "button", "left"), true);
+                        else _input.Button(GetString(root, "button", "left"), true);
+                        break;
+                    case "up":
+                        if (HasXY(root)) _input.ButtonAt(GetDouble(root, "x"), GetDouble(root, "y"), GetString(root, "button", "left"), false);
+                        else _input.Button(GetString(root, "button", "left"), false);
+                        break;
+                    case "click":
+                        if (HasXY(root)) _input.ClickAt(GetDouble(root, "x"), GetDouble(root, "y"), GetString(root, "button", "left"));
+                        else _input.ClickCurrent(GetString(root, "button", "left"));
+                        break;
+                    case "rmove": _input.RelativeMove(GetDouble(root, "dx"), GetDouble(root, "dy")); break;
+                    case "scroll": _input.Scroll(GetDouble(root, "dy")); break;
+                    case "release": _input.ReleaseAll(); break;
+                    case "settings": EnqueueJson(_server.ApplyClientSettings(root)); break;
+                }
+            }
+        }
+        catch { }
+    }
+
+    private void OnFrame(FramePacket packet)
+    {
+        if (!_connected) return;
+        EnqueueFrame(packet.Jpeg);
+    }
+
+    private void EnqueueFrame(byte[] jpeg)
+    {
+        lock (_outbox)
+        {
+            var kept = new List<OutMessage>();
+            foreach (var m in _queue) if (m.Type != TypeJpeg) kept.Add(m);
+            _queue.Clear();
+            foreach (var m in kept) _queue.Enqueue(m);
+            _queue.Enqueue(new OutMessage { Type = TypeJpeg, Data = jpeg });
+            while (_queue.Count > 4) _queue.Dequeue();
+            _queueSignal.Set();
+        }
+    }
+
+    private void EnqueueJson(string json)
+    {
+        lock (_outbox)
+        {
+            _queue.Enqueue(new OutMessage { Type = TypeJson, Data = Encoding.UTF8.GetBytes(json ?? "") });
+            while (_queue.Count > 16) _queue.Dequeue();
+            _queueSignal.Set();
+        }
+    }
+
+    private void SenderLoop()
+    {
+        while (_running)
+        {
+            _queueSignal.WaitOne(500);
+            while (_connected)
+            {
+                OutMessage msg = null;
+                lock (_outbox) { if (_queue.Count > 0) msg = _queue.Dequeue(); }
+                if (msg == null) break;
+                if (!WriteMessage(msg.Type, msg.Data)) break;
+            }
+        }
+    }
+
+    private bool WriteMessage(byte type, byte[] data)
+    {
+        NetworkStream stream;
+        lock (_writeGate)
+        {
+            stream = _stream;
+            if (stream == null || !_connected) return false;
+            try
+            {
+                int len = data.Length;
+                byte[] head = new byte[5];
+                head[0] = type;
+                head[1] = (byte)(len >> 24);
+                head[2] = (byte)(len >> 16);
+                head[3] = (byte)(len >> 8);
+                head[4] = (byte)len;
+                stream.Write(head, 0, head.Length);
+                if (len > 0) stream.Write(data, 0, len);
+                stream.Flush();
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+    private byte[] ReadExact(int count)
+    {
+        NetworkStream stream = _stream;
+        if (stream == null) return null;
+        byte[] buf = new byte[count];
+        int read = 0;
+        while (read < count)
+        {
+            int n;
+            try { n = stream.Read(buf, read, count - read); }
+            catch { return null; }
+            if (n <= 0) return null;
+            read += n;
+        }
+        return buf;
+    }
+
+    private void Disconnect()
+    {
+        bool was = _connected;
+        _connected = false;
+        try { lock (_outbox) _queue.Clear(); } catch { }
+        try { _client?.Close(); } catch { }
+        _client = null;
+        _stream = null;
+        if (was)
+        {
+            _capture.RemoveClient();
+            _input.ReleaseAll();
+            SetStatus("USB 已断开，等待重新插线");
+            var h = ConnectedChanged; if (h != null) h(false);
+        }
+    }
+
+    private void SetStatus(string status)
+    {
+        _status = status;
+        var h = StatusChanged; if (h != null) h(status);
+    }
+
+    private static string FindIproxy()
+    {
+        string baseDir = AppContext.BaseDirectory;
+        foreach (var p in new[]
+        {
+            Path.Combine(baseDir, "usb", "iproxy.exe"),
+            Path.Combine(baseDir, "tools", "usb", "iproxy.exe"),
+            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "..", "..", "tools", "usb", "iproxy.exe"))
+        })
+        {
+            try { if (File.Exists(p)) return p; } catch { }
+        }
+        return null;
+    }
+
+    private static bool HasXY(JsonElement e)
+    {
+        return e.TryGetProperty("x", out var x) && x.ValueKind == JsonValueKind.Number
+            && e.TryGetProperty("y", out var y) && y.ValueKind == JsonValueKind.Number;
+    }
+
+    private static double GetDouble(JsonElement e, string name)
+    {
+        if (e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.Number) return p.GetDouble();
+        return 0;
+    }
+
+    private static string GetString(JsonElement e, string name, string fallback)
+    {
+        if (e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String) return p.GetString();
+        return fallback;
+    }
+
+    public void Dispose()
+    {
+        Stop();
+        _capture.FrameReady -= OnFrame;
+        _queueSignal.Dispose();
+    }
+}

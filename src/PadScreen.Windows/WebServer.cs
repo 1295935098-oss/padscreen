@@ -52,6 +52,49 @@ public sealed class WebServer : IDisposable
     public InputController Input => _input;
     public MonitorInfo CurrentMonitor => _capture.Monitor;
     public int CurrentFps => Math.Max(5, Math.Min(60, _capture.TargetFps));
+    public int CurrentMaxWidth => Math.Max(640, Math.Min(2560, _capture.MaxWidth));
+    public int CurrentQuality => Math.Max(35, Math.Min(90, _capture.Quality));
+
+    internal string BuildHelloJson(string clientKind, string transport)
+    {
+        int w = ExpectedStreamWidth;
+        int h = ExpectedStreamHeight;
+        var mon = CurrentMonitor;
+        string name = JsonEscape(Environment.MachineName);
+        return "{\"t\":\"hello\",\"proto\":1,\"codec\":\"jpeg\","
+            + "\"w\":" + w + ",\"h\":" + h
+            + ",\"sw\":" + (mon != null ? mon.Bounds.Width : w)
+            + ",\"sh\":" + (mon != null ? mon.Bounds.Height : h)
+            + ",\"fps\":" + CurrentFps
+            + ",\"name\":\"" + name + "\""
+            + ",\"platform\":\"windows\",\"transport\":\"" + JsonEscape(transport) + "\""
+            + ",\"clientKind\":\"" + JsonEscape(clientKind) + "\""
+            + ",\"features\":{\"touch\":true,\"scroll\":true,\"keyboard\":false,\"audio\":false}"
+            + ",\"settings\":{\"fps\":" + CurrentFps
+            + ",\"maxw\":" + CurrentMaxWidth
+            + ",\"quality\":" + CurrentQuality
+            + ",\"mode\":\"" + (mon != null && mon.IsVirtual ? "extend" : "mirror") + "\"}"
+            + ",\"monitors\":" + MonitorsJson()
+            + ",\"monitor\":\"" + JsonEscape(mon != null ? mon.DeviceName : "") + "\"}";
+    }
+
+    public string MonitorsJson()
+    {
+        var list = MonitorService.GetMonitors();
+        var sb = new StringBuilder("[");
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (i > 0) sb.Append(',');
+            var m = list[i];
+            sb.Append("{\"name\":\"").Append(JsonEscape(m.DeviceName))
+              .Append("\",\"label\":\"").Append(JsonEscape(m.Label))
+              .Append("\",\"w\":").Append(m.Bounds.Width)
+              .Append(",\"h\":").Append(m.Bounds.Height)
+              .Append(",\"primary\":").Append(m.IsPrimary ? "true" : "false")
+              .Append(",\"virtual\":").Append(m.IsVirtual ? "true" : "false").Append('}');
+        }
+        return sb.Append(']').ToString();
+    }
 
     public int CurrentStreamWidth
     {
@@ -100,6 +143,7 @@ public sealed class WebServer : IDisposable
     public event Action ClientsChanged;
     public event Action<ServerStats> StatsUpdated;
     public event Action<string> Log;
+    public event Action<int, int, int, string, bool> SettingsChanged;
 
     public WebServer(CaptureEngine capture, InputController input)
     {
@@ -260,16 +304,84 @@ public sealed class WebServer : IDisposable
         Interlocked.Add(ref _totalBytes, bytes);
     }
 
+    internal string ApplyClientSettings(JsonElement root)
+    {
+        try
+        {
+            var monitors = MonitorService.GetMonitors();
+            string display = GetJsonString(root, "display");
+            string mode = GetJsonString(root, "mode");
+            int fps = GetJsonInt(root, "fps", _capture.TargetFps);
+            int maxw = GetJsonInt(root, "maxw", _capture.MaxWidth);
+            int quality = GetJsonInt(root, "quality", _capture.Quality);
+
+            MonitorInfo target = _capture.Monitor;
+            if (!string.IsNullOrEmpty(display))
+            {
+                target = MonitorService.Find(monitors, display);
+            }
+            else if (mode == "mirror")
+            {
+                target = monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors.FirstOrDefault() ?? target;
+            }
+            else if (mode == "extend")
+            {
+                target = monitors.FirstOrDefault(m => m.IsVirtual);
+                if (target == null) return "{\"t\":\"settings_ack\",\"ok\":false,\"error\":\"未检测到虚拟显示器，请先在 Windows 端安装并添加虚拟屏\"}";
+            }
+
+            if (target != null)
+            {
+                _capture.SetMonitor(target);
+                _input.Monitor = target;
+            }
+            _capture.TargetFps = Math.Max(5, Math.Min(60, fps));
+            _capture.MaxWidth = Math.Max(640, Math.Min(2560, maxw));
+            _capture.Quality = Math.Max(35, Math.Min(90, quality));
+
+            string text = "{\"t\":\"settings\",\"fps\":" + _capture.TargetFps
+                + ",\"maxw\":" + _capture.MaxWidth
+                + ",\"quality\":" + _capture.Quality
+                + ",\"mode\":\"" + (target != null && target.IsVirtual ? "extend" : "mirror") + "\""
+                + ",\"display\":\"" + JsonEscape(target != null ? target.DeviceName : "") + "\"}";
+            ClientSession[] snapshot;
+            lock (_clientsGate) snapshot = _clients.ToArray();
+            foreach (var c in snapshot) c.EnqueueText(text);
+            EmitLog("客户端已更新设置：" + _capture.TargetFps + " FPS · " + _capture.MaxWidth + "px · 画质 " + _capture.Quality);
+            var changed = SettingsChanged;
+            if (changed != null) changed(_capture.TargetFps, _capture.MaxWidth, _capture.Quality, target != null ? target.DeviceName : "", target != null && target.IsVirtual);
+            return "{\"t\":\"settings_ack\",\"ok\":true,\"fps\":" + _capture.TargetFps
+                + ",\"maxw\":" + _capture.MaxWidth + ",\"quality\":" + _capture.Quality + "}";
+        }
+        catch (Exception ex)
+        {
+            return "{\"t\":\"settings_ack\",\"ok\":false,\"error\":\"" + JsonEscape(ex.Message) + "\"}";
+        }
+    }
+
+    private static string GetJsonString(JsonElement root, string name)
+    {
+        if (root.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String) return p.GetString();
+        return "";
+    }
+
+    private static int GetJsonInt(JsonElement root, string name, int fallback)
+    {
+        if (root.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out var v)) return v;
+        return fallback;
+    }
+
     internal string BuildInfoJson()
     {
         string transport = LinkMode == 1 ? "wired" : "wireless";
         return "{\"app\":\"PadScreen\",\"version\":\"1.0.0\",\"protocol\":1,"
             + "\"server\":{\"platform\":\"windows\",\"port\":" + Port + "},"
             + "\"transport\":\"" + transport + "\","
-            + "\"transports\":[\"websocket\"],\"codec\":\"jpeg\",\"auth\":\"pin\","
+            + "\"transports\":[\"websocket\",\"usb\"],\"codec\":\"jpeg\",\"auth\":\"pin\","
             + "\"clients\":[\"web\",\"ios\",\"android\",\"harmony\",\"desktop\"],"
             + "\"features\":{\"touch\":true,\"scroll\":true,\"keyboard\":false,\"audio\":false,\"clipboard\":false},"
-            + "\"endpoints\":{\"web\":\"/\",\"health\":\"/health\",\"info\":\"/api/info\",\"websocket\":\"/ws\"}}";
+            + "\"endpoints\":{\"web\":\"/\",\"health\":\"/health\",\"info\":\"/api/info\",\"websocket\":\"/ws\"}"
+            + ",\"usb\":{\"ipadPort\":8765,\"hostPort\":18765,\"requires\":\"Apple Mobile Device Service\"}}";
     }
 
     internal static string SanitizeClientKind(string value)
@@ -523,22 +635,7 @@ internal sealed class ClientSession
 
     private void SendHello()
     {
-        int w = _server.ExpectedStreamWidth;
-        int h = _server.ExpectedStreamHeight;
-        var mon = _server.CurrentMonitor;
-        string name = Environment.MachineName.Replace("\\", "").Replace("\"", "");
-        string transport = _server.LinkMode == 1 ? "wired" : "wireless";
-        string text = "{\"t\":\"hello\",\"proto\":1,\"codec\":\"jpeg\","
-            + "\"w\":" + w + ",\"h\":" + h
-            + ",\"sw\":" + (mon != null ? mon.Bounds.Width : w)
-            + ",\"sh\":" + (mon != null ? mon.Bounds.Height : h)
-            + ",\"fps\":" + _server.CurrentFps
-            + ",\"name\":\"" + name + "\""
-            + ",\"platform\":\"windows\",\"transport\":\"" + transport + "\""
-            + ",\"clientKind\":\"" + JsonEscape(_clientKind) + "\""
-            + ",\"features\":{\"touch\":true,\"scroll\":true,\"keyboard\":false,\"audio\":false}"
-            + ",\"monitor\":\"" + JsonEscape(mon != null ? mon.DeviceName : "") + "\"}";
-        EnqueueText(text);
+        EnqueueText(_server.BuildHelloJson(_clientKind, _server.LinkMode == 1 ? "wired" : "wireless"));
     }
 
     private void StartSender()
@@ -703,6 +800,9 @@ internal sealed class ClientSession
                         break;
                     case "release":
                         input.ReleaseAll();
+                        break;
+                    case "settings":
+                        EnqueueText(_server.ApplyClientSettings(root));
                         break;
                     case "hello":
                         // 客户端能力协商（可选）：保留给 Android / HarmonyOS 等新客户端。
