@@ -137,7 +137,7 @@ def validate_yaml() -> None:
         check(any("Preflight" in name for name in names), "workflow has preflight step")
         text = WORKFLOW.read_text(encoding="utf-8")
         for needle in (
-            "runs-on: macos-14",
+            "runs-on: macos-15",
             "xcodegen generate",
             "CODE_SIGNING_ALLOWED=NO",
             "actions/upload-artifact@v4",

@@ -14,7 +14,7 @@
 
 ```text
 padscreen/
-├── .github/workflows/build-ios.yml   # macos-14 出未签名 IPA
+├── .github/workflows/build-ios.yml   # macos-15 出未签名 IPA
 ├── docs/
 │   ├── protocol.md                   # 已有协议
 │   └── ipad-build.md                 # 本文档

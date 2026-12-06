@@ -99,10 +99,10 @@ public sealed class WebServer : IDisposable
         try { _listener?.Stop(); } catch { }
         if (_statsTimer != null) { _statsTimer.Dispose(); _statsTimer = null; }
         List<ClientSession> copy;
-        lock (_clientsGate) { copy = new List<ClientSession>(_clients); _clients.Clear(); }
+        lock (_clientsGate) copy = new List<ClientSession>(_clients);
         foreach (var c in copy) c.Close();
+        lock (_clientsGate) _clients.Clear();
         _input.ReleaseAll();
-        _capture.RemoveClient();
         EmitLog("服务已停止");
     }
 
@@ -151,7 +151,6 @@ public sealed class WebServer : IDisposable
     {
         lock (_clientsGate) _clients.Add(session);
         _capture.AddClient();
-        _capture.SetMonitor(_capture.Monitor);
         EmitLog("iPad 已连接：" + session.RemoteName);
         var handler = ClientsChanged;
         if (handler != null) handler();
@@ -301,7 +300,11 @@ internal sealed class ClientSession
 
             if (target == "/ws" || target == "/ws/")
             {
-                if (!_server.CheckPin(GetQuery(query, "pin"), RemoteIp())) return;
+                if (!_server.CheckPin(GetQuery(query, "pin"), RemoteIp()))
+                {
+                    WriteHttp(401, "text/plain; charset=utf-8", "PIN incorrect");
+                    return;
+                }
                 if (!headers.ContainsKey("Sec-WebSocket-Key")) { WriteHttp(400, "text/plain", "Bad WebSocket request"); return; }
                 UpgradeWebSocket(headers["Sec-WebSocket-Key"]);
                 return;
@@ -837,6 +840,10 @@ public static class NetworkInfo
             {
                 if (ni.OperationalStatus != OperationalStatus.Up) continue;
                 if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                string ifName = (ni.Name ?? "").ToLowerInvariant();
+                if (ifName.Contains("vethernet") || ifName.Contains("hyper-v") || ifName.Contains("vmware")
+                    || ifName.Contains("virtualbox") || ifName.Contains("tailscale") || ifName.Contains("zerotier")
+                    || ifName.Contains("wsl") || ifName.Contains("loopback")) continue;
                 bool wireless = ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211;
                 bool wired = ni.NetworkInterfaceType == NetworkInterfaceType.Ethernet
                     || ni.NetworkInterfaceType == NetworkInterfaceType.GigabitEthernet

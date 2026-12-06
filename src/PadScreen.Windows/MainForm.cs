@@ -17,8 +17,6 @@ public sealed class MainForm : Form
     private ServerStats _lastStats;
     private string _url = "";
     private VirtualDisplayInfo _vdd;
-    private DateTime _lastVddCheck = DateTime.MinValue;
-    private string _monitorSignature = "";
     private bool _vddLoading;
 
     private GradientPanel _header;
@@ -83,7 +81,6 @@ public sealed class MainForm : Form
             StartServer();
             UpdateAll();
             RefreshVddAsync();
-            LogGeometry();
         };
         FormClosing += OnClosing;
         Resize += delegate
@@ -105,8 +102,8 @@ public sealed class MainForm : Form
         Font = new Font("Microsoft YaHei UI", 9F);
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
-        ClientSize = new Size(900, 780);
-        MinimumSize = new Size(820, 700);
+        ClientSize = new Size(900, 848);
+        MinimumSize = new Size(820, 760);
         StartPosition = FormStartPosition.CenterScreen;
         DoubleBuffered = true;
         Icon = LoadAppIcon();
@@ -118,7 +115,7 @@ public sealed class MainForm : Form
             Dock = DockStyle.Fill,
             BackColor = Palette.Bg,
             AutoScroll = true,
-            Padding = new Padding(26, 22, 26, 18)
+            Padding = new Padding(26, 20, 26, 14)
         };
         _flow = new FlowLayoutPanel
         {
@@ -269,7 +266,7 @@ public sealed class MainForm : Form
 
     private CardPanel BuildHero()
     {
-        var card = new CardPanel { Height = 214, BackColor = Palette.Card, Margin = new Padding(0, 0, 0, 16) };
+        var card = new CardPanel { Height = 204, BackColor = Palette.Card, Margin = new Padding(0, 0, 0, 16) };
         var grid = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -350,7 +347,7 @@ public sealed class MainForm : Form
 
     private CardPanel BuildSettings()
     {
-        var card = new CardPanel { Height = 366, BackColor = Palette.Card, Margin = new Padding(0, 0, 0, 16) };
+        var card = new CardPanel { Height = 294, BackColor = Palette.Card, Margin = new Padding(0, 0, 0, 16) };
         var header = MakeLabel("显示与推流", 10.5F, Palette.Text, FontStyle.Bold);
         header.Location = new Point(22, 17);
         _serviceButton = new UiButton { Text = "启动服务", Size = new Size(104, 34), Accent = true };
@@ -363,7 +360,7 @@ public sealed class MainForm : Form
         {
             Location = new Point(20, 58),
             Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-            Height = 286,
+            Height = 232,
             ColumnCount = 4,
             RowCount = 5,
             BackColor = Palette.Card,
@@ -475,7 +472,7 @@ public sealed class MainForm : Form
 
     private CardPanel BuildVirtualDisplayCard()
     {
-        var card = new CardPanel { Height = 188, BackColor = Palette.Card, Margin = new Padding(0, 0, 0, 16) };
+        var card = new CardPanel { Height = 160, BackColor = Palette.Card, Margin = new Padding(0, 0, 0, 16) };
         var title = MakeLabel("扩展模式 · 真正的第二块屏", 10.5F, Palette.Text, FontStyle.Bold);
         title.Location = new Point(22, 17);
         _vddStatusLabel = MakeLabel("正在检测…", 8.5F, Palette.Muted);
@@ -492,7 +489,7 @@ public sealed class MainForm : Form
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
             AutoSize = true,
-            Location = new Point(20, 112),
+            Location = new Point(20, 100),
             BackColor = Palette.Card
         };
         _installVddButton = new UiButton { Text = "安装虚拟显示器", Size = new Size(126, 38) };
@@ -661,7 +658,7 @@ public sealed class MainForm : Form
             string firstLine = string.IsNullOrWhiteSpace(_vdd.StatusText) ? "" : _vdd.StatusText.Split('\n')[0].Trim();
             _vddStatusLabel.Text = hasVirtual ? "已连接虚拟显示器 · " + firstLine : "驱动已安装 · 尚未添加虚拟屏";
             _vddStatusLabel.ForeColor = hasVirtual ? Palette.Green : Palette.Cyan;
-            _installVddButton.Text = "打开控制面板";
+            _installVddButton.Text = string.IsNullOrEmpty(_vdd.ControlPanelPath) ? "添加虚拟屏" : "打开控制面板";
         }
         else
         {
@@ -678,7 +675,6 @@ public sealed class MainForm : Form
         var list = MonitorService.GetMonitors();
         _monitors.Clear();
         _monitors.AddRange(list);
-        _monitorSignature = string.Join("|", list.Select(m => m.DeviceName + ":" + m.Bounds));
 
         _syncing = true;
         var labels = _monitors.Select((m, i) => (i + 1) + "  " + m.Label).ToList();
@@ -887,15 +883,20 @@ public sealed class MainForm : Form
 
     private void InstallVirtualDisplay()
     {
-        if (_vdd != null && _vdd.Installed && !string.IsNullOrEmpty(_vdd.ControlPanelPath))
+        if (_vdd != null && _vdd.Installed)
         {
-            try
+            if (!string.IsNullOrEmpty(_vdd.ControlPanelPath))
             {
-                Process.Start(new ProcessStartInfo(_vdd.ControlPanelPath) { UseShellExecute = true });
-                _logLabel.Text = "已打开 Parsec 控制面板，请点 Add display 添加虚拟屏。";
-                return;
+                try
+                {
+                    Process.Start(new ProcessStartInfo(_vdd.ControlPanelPath) { UseShellExecute = true });
+                    _logLabel.Text = "已打开 Parsec 控制面板，请点 Add display 添加虚拟屏。";
+                    return;
+                }
+                catch { }
             }
-            catch { }
+            AddVirtualDisplay();
+            return;
         }
         string msg;
         if (VirtualDisplayService.LaunchInstaller(out msg))
@@ -945,6 +946,7 @@ public sealed class MainForm : Form
             var detected = await Task.Run(delegate { return VirtualDisplayService.Detect(); });
             _vdd = detected;
         }
+        catch { }
         finally
         {
             _vddLoading = false;
@@ -983,28 +985,6 @@ public sealed class MainForm : Form
         Activate();
     }
 
-    private void LogGeometry()
-    {
-        try
-        {
-            var sb = new System.Text.StringBuilder();
-            sb.AppendLine("time=" + DateTime.Now.ToString("HH:mm:ss"));
-            sb.AppendLine("awareness=" + Native.GetAwarenessFromDpiAwarenessContext(Native.GetThreadDpiAwarenessContext()));
-            sb.AppendLine("dpiSystem=" + Native.GetDpiForSystem() + " dpiWindow=" + Native.GetDpiForWindow(Handle));
-            sb.AppendLine("metrics=" + Native.GetSystemMetrics(Native.SM_XVIRTUALSCREEN) + "," + Native.GetSystemMetrics(Native.SM_YVIRTUALSCREEN)
-                + " " + Native.GetSystemMetrics(Native.SM_CXVIRTUALSCREEN) + "x" + Native.GetSystemMetrics(Native.SM_CYVIRTUALSCREEN));
-            foreach (var s in Screen.AllScreens)
-                sb.AppendLine("screen " + s.DeviceName + " " + s.Bounds + " primary=" + s.Primary);
-            foreach (var m in _monitors)
-                sb.AppendLine("monitor " + m.DeviceName + " " + m.Bounds + " primary=" + m.IsPrimary);
-            Native.POINT p;
-            Native.GetCursorPos(out p);
-            sb.AppendLine("cursor=" + p.X + "," + p.Y);
-            File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "geometry.log"), sb.ToString() + "\r\n");
-        }
-        catch { }
-    }
-
     private void OnClosing(object sender, FormClosingEventArgs e)
     {
         if (!_reallyExit && e.CloseReason == CloseReason.UserClosing && _tray != null)
@@ -1034,40 +1014,24 @@ public sealed class MainForm : Form
                 return new Icon(disk);
             }
         }
-        catch (Exception ex) { LogIcon("disk failed: " + ex.Message); }
+        catch { }
 
         try
         {
             using (var s = typeof(MainForm).Assembly.GetManifestResourceStream("PadScreen.AppIcon"))
             {
-                if (s != null)
-                {
-                    var ico = new Icon(s);
-                    LogIcon("embedded ok " + ico.Width + "x" + ico.Height);
-                    return ico;
-                }
-                LogIcon("embedded resource missing");
+                if (s != null) return new Icon(s);
             }
         }
-        catch (Exception ex) { LogIcon("embedded failed: " + ex.Message); }
+        catch { }
 
         try
         {
             var ico = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-            if (ico != null) { LogIcon("exe icon"); return ico; }
-        }
-        catch (Exception ex) { LogIcon("exe failed: " + ex.Message); }
-        return SystemIcons.Application;
-    }
-
-    private static void LogIcon(string message)
-    {
-        try
-        {
-            File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "icon.log"),
-                DateTime.Now.ToString("HH:mm:ss") + " " + message + "\r\n");
+            if (ico != null) return ico;
         }
         catch { }
+        return SystemIcons.Application;
     }
 
     private static Image LoadLogoBitmap()

@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
     构建 PadScreen Windows 单文件版并打包 zip。
     需要 .NET 8 SDK；没有 Mac 也能构建 Windows 端。

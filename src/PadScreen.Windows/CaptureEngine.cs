@@ -255,20 +255,6 @@ public sealed class CaptureEngine : IDisposable
                     CurrentEncodeMs = packet.EncodeMs;
                     CurrentWidth = packet.Width;
                     CurrentHeight = packet.Height;
-                    if (packet.Sequence % 30 == 0)
-                    {
-                        try
-                        {
-                            File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "perf.log"),
-                                DateTime.Now.ToString("HH:mm:ss.fff") + " copy=" + packet.CopyMs.ToString("F1")
-                                + " scale=" + packet.ScaleMs.ToString("F1")
-                                + " cursor=" + packet.CursorMs.ToString("F1")
-                                + " jpeg=" + packet.EncodeMs.ToString("F1")
-                                + " size=" + packet.Width + "x" + packet.Height
-                                + " fps=" + CurrentFps.ToString("F1") + "\r\n");
-                        }
-                        catch { }
-                    }
                     var handler = FrameReady;
                     if (handler != null) handler(packet);
                     fpsFrames++;

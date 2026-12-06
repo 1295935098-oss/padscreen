@@ -83,7 +83,7 @@ ipad/
 
 流程：
 
-1. `macos-14` + 预装 Xcode。
+1. `macos-15` + 预装 Xcode。
 2. Preflight：检查必需文件、`plutil -lint` 校验 Info.plist、`python3` 解析所有 `Contents.json`、`sips` 校验图标必须为 1024×1024、打印 Xcode/SDK 版本、拒绝仓库里出现 `.xcodeproj`。
 3. `brew install xcodegen`，`xcodegen generate --spec project.yml`。
 4. `xcodebuild` 以 `CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""` 构建 Release arm64。
@@ -214,7 +214,7 @@ python ipad/tools/validate_project.py
 设置 → 通用 → VPN 与设备管理 → 开发者 App → 信任对应 Apple ID。
 
 **Q：构建 CI 失败？**
-先看 Actions 里 Preflight 哪一步失败；如果是 `xcodegen`/Xcode 版本问题，确认 runner 是 `macos-14` 且 `brew install xcodegen` 成功。构建日志会作为 `PadScreen-build-log` artifact 上传。
+先看 Actions 里 Preflight 哪一步失败；如果是 `xcodegen`/Xcode 版本问题，确认 runner 是 `macos-15` 且 `brew install xcodegen` 成功。构建日志会作为 `PadScreen-build-log` artifact 上传。
 
 **Q：可以上架 App Store 吗？**
 当前是自签/侧载用途，且使用明文局域网 WebSocket；上架需要额外的审核与 ATS 说明，不在本项目范围内。
