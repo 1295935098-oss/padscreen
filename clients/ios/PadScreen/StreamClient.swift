@@ -259,7 +259,7 @@ final class StreamClient: NSObject, ObservableObject {
                     self.usbLossWork = nil
                     self.handleUSBOpen()
                 } else if self.transport == "usb", self.state.isConnected {
-                    // 瞬时断线很常见（iproxy 重连、USB 电源抖动）。先等 1.5 秒，
+                    // 瞬时断线很常见（iproxy 重连、USB 电源抖动）。先等 3 秒，
                     // 期间恢复就不要弹“已断开”，避免画面闪一下又回来。
                     self.usbLossWork?.cancel()
                     let work = DispatchWorkItem { [weak self] in
@@ -267,7 +267,7 @@ final class StreamClient: NSObject, ObservableObject {
                         self.state = .failed("USB 已断开，请重新插上数据线")
                     }
                     self.usbLossWork = work
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: work)
                 }
             }
         }
