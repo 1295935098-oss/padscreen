@@ -262,6 +262,9 @@ final class StreamClient: NSObject, ObservableObject {
     private var resumeAfterForeground = false
     private var lastFrameAt = Date()
     private let frameTimeLock = NSLock()
+    private var gapRing: [Double] = []
+    private var gapP95: Double = 0
+    private var gapMax: Double = 0
 
     private let receiveQueue = DispatchQueue(label: "com.padscreen.ws.receive")
     private let sendQueue = DispatchQueue(label: "com.padscreen.ws.send")
@@ -761,7 +764,16 @@ final class StreamClient: NSObject, ObservableObject {
 
     private func markFrameReceived() {
         frameTimeLock.lock()
-        lastFrameAt = Date()
+        let now = Date()
+        let gap = now.timeIntervalSince(lastFrameAt) * 1000.0
+        if gap > 0, gap < 5000 {
+            gapRing.append(gap)
+            if gapRing.count > 90 { gapRing.removeFirst(gapRing.count - 90) }
+            let sorted = gapRing.sorted()
+            gapP95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+            gapMax = sorted.last ?? 0
+        }
+        lastFrameAt = now
         frameTimeLock.unlock()
     }
 
@@ -780,11 +792,18 @@ final class StreamClient: NSObject, ObservableObject {
 
             self.adaptiveTick()
             self.perfLock.lock()
-            self.diagStore.value = String(
-                format: "解码 %.0f ms · 掉帧 %d · 重连 %d",
-                self.decodeMsLast, self.droppedFrames, self.usbReconnects
-            )
+            let decode = self.decodeMsLast
+            let dropped = self.droppedFrames
+            let reconn = self.usbReconnects
             self.perfLock.unlock()
+            self.frameTimeLock.lock()
+            let p95 = self.gapP95
+            let gmax = self.gapMax
+            self.frameTimeLock.unlock()
+            self.diagStore.value = String(
+                format: "接收间隔 p95 %.0fms / max %.0fms · 解码 %.0fms · 掉帧 %d · 重连 %d",
+                p95, gmax, decode, dropped, reconn
+            )
 
             if self.transport == "usb" {
                 let age = self.frameAge()
