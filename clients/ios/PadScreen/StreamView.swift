@@ -1,0 +1,356 @@
+import Combine
+import Foundation
+import SwiftUI
+import UIKit
+
+// MARK: - JPEG 帧视图（直接更新 UIImageView，避免整棵 SwiftUI 视图树按帧刷新）
+
+struct FrameImageView: UIViewRepresentable {
+    let store: FrameStore
+
+    func makeUIView(context: Context) -> UIImageView {
+        let imageView = UIImageView(frame: .zero)
+        imageView.contentMode = .scaleAspectFit
+        imageView.backgroundColor = .black
+        imageView.clipsToBounds = true
+        imageView.isUserInteractionEnabled = false
+        context.coordinator.bind(to: imageView, store: store)
+        return imageView
+    }
+
+    func updateUIView(_ uiView: UIImageView, context: Context) {}
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    final class Coordinator {
+        private var cancellable: AnyCancellable?
+
+        func bind(to imageView: UIImageView, store: FrameStore) {
+            cancellable = store.images
+                .receive(on: DispatchQueue.main)
+                .sink { [weak imageView] image in
+                    imageView?.image = image
+                }
+        }
+    }
+}
+
+// MARK: - 投屏页
+
+struct StreamView: View {
+    @ObservedObject var client: StreamClient
+    let onExit: () -> Void
+
+    @StateObject private var chrome = ChromeVisibility()
+    @State private var mode: TouchMode = .direct
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            FrameImageView(store: client.frames)
+                .ignoresSafeArea()
+
+            TouchSurface(client: client, videoSize: client.videoSize, mode: $mode)
+                .ignoresSafeArea()
+
+            chromeLayer
+            edgeRevealLayer
+
+            if client.state.isBusy {
+                reconnectOverlay
+            }
+        }
+        .background(Color.black)
+        .statusBar(hidden: true)
+        .hideSystemOverlaysIfAvailable()
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
+            chrome.poke()
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+        .onChange(of: client.state) { newState in
+            if newState.isConnected {
+                chrome.poke()
+            } else if newState.isBusy {
+                chrome.hideImmediately()
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            switch phase {
+            case .background:
+                client.suspendForBackground()
+            case .active:
+                UIApplication.shared.isIdleTimerDisabled = true
+                client.resumeAfterBackground()
+            default:
+                break
+            }
+        }
+    }
+
+    // MARK: 工具栏
+
+    private var chromeLayer: some View {
+        VStack(spacing: 0) {
+            topBar
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+
+            Spacer(minLength: 0)
+
+            bottomBar
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+        }
+        .opacity(chrome.visible ? 1 : 0)
+        .allowsHitTesting(chrome.visible)
+        .animation(.easeInOut(duration: 0.25), value: chrome.visible)
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 12) {
+            Button(action: exitStream) {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 13, weight: .bold))
+                    Text("断开")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Capsule().fill(Color.white.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(client.serverName.isEmpty ? "Windows" : client.serverName)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Text(subtitle)
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(String(format: "%.0f FPS", client.stats.fps))
+                    .foregroundStyle(Color.white.opacity(0.9))
+                Text(String(format: "%.1f Mbps", client.stats.mbps))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+            .lineLimit(1)
+
+            StatusDot(color: statusColor)
+                .accessibilityLabel(client.state.shortLabel)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.black.opacity(0.62))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.white.opacity(0.10), lineWidth: 1)
+        )
+    }
+
+    private var bottomBar: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 4) {
+                ForEach(TouchMode.allCases) { item in
+                    Button {
+                        mode = item
+                        chrome.poke()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: item.iconName)
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(item.title)
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        .foregroundStyle(mode == item ? Color.black.opacity(0.88) : Color.white.opacity(0.85))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(
+                            Capsule().fill(mode == item ? Theme.accent : Color.clear)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(4)
+            .background(Capsule().fill(Color.black.opacity(0.62)))
+            .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 1))
+
+            Text(mode.hint)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.62))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.black.opacity(0.45)))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+    }
+
+    // MARK: 边缘唤出
+
+    private var edgeRevealLayer: some View {
+        Group {
+            if !chrome.visible {
+                ZStack {
+                    VStack(spacing: 0) {
+                        revealZone(height: 30)
+                        Spacer(minLength: 0)
+                        revealZone(height: 24)
+                    }
+
+                    HStack(spacing: 0) {
+                        revealZone(width: 28)
+                        Spacer(minLength: 0)
+                        revealZone(width: 28)
+                    }
+                }
+            }
+        }
+    }
+
+    private func revealZone(width: CGFloat? = nil, height: CGFloat? = nil) -> some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.001))
+            .frame(width: width, height: height)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                chrome.poke()
+            }
+    }
+
+    // MARK: 断线重连遮罩
+
+    private var reconnectOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.68)
+                .ignoresSafeArea()
+
+            VStack(spacing: 16) {
+                ProgressView()
+                    .progressViewStyle(.circular)
+                    .tint(Theme.accent)
+                    .scaleEffect(1.3)
+
+                Text(overlayTitle)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Color.white)
+
+                Text(overlayDetail)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button(action: exitStream) {
+                    Text("返回连接页")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 26)
+                        .padding(.vertical, 11)
+                        .background(Capsule().fill(Color.white.opacity(0.12)))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
+            }
+            .padding(.horizontal, 30)
+            .padding(.vertical, 28)
+            .frame(maxWidth: 380)
+            .background(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .fill(Theme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .stroke(Color.white.opacity(0.10), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.5), radius: 30, x: 0, y: 16)
+        }
+        .transition(.opacity)
+    }
+
+    private var overlayTitle: String {
+        switch client.state {
+        case .reconnecting(let attempt, _):
+            return "正在重连…（第 \(attempt) 次）"
+        case .connecting:
+            return "正在连接…"
+        default:
+            return "连接中断"
+        }
+    }
+
+    private var overlayDetail: String {
+        switch client.state {
+        case .reconnecting(_, let delay):
+            if delay > 0 {
+                var text = "\(Int(delay)) 秒后自动重试"
+                if !client.reconnectReason.isEmpty {
+                    text += "\n\(client.reconnectReason)"
+                }
+                return text
+            }
+            return "正在重新建立连接…"
+        case .connecting:
+            return "正在连接 Windows，请稍候。"
+        default:
+            return ""
+        }
+    }
+
+    // MARK: 辅助
+
+    private var subtitle: String {
+        var parts: [String] = []
+
+        if !client.monitorName.isEmpty {
+            parts.append(client.monitorName)
+        }
+        if client.videoSize.width > 0, client.videoSize.height > 0 {
+            parts.append("\(Int(client.videoSize.width))×\(Int(client.videoSize.height))")
+        }
+        if let address = client.address, parts.count < 2 {
+            parts.append(address.display)
+        }
+
+        return parts.isEmpty ? "局域网直连" : parts.joined(separator: " · ")
+    }
+
+    private var statusColor: Color {
+        switch client.state {
+        case .connected:
+            return Theme.success
+        case .connecting, .reconnecting(_, _):
+            return Theme.warning
+        case .failed:
+            return Theme.danger
+        case .idle:
+            return Theme.textTertiary
+        }
+    }
+
+    private func exitStream() {
+        client.disconnect()
+        onExit()
+    }
+}
