@@ -128,27 +128,31 @@ rect  = 居中、尺寸为 videoSize * scale
 
 ## 4. 无线 / 有线双模式
 
-iPad 端的连接协议只认 `ws://<Windows IP>:8765`，不区分物理链路。无线和有线只是 iPad 接入电脑所在局域网的方式不同。
+iPad 端支持 Wi-Fi、USB 数据线直连、USB-C 以太网三种接入。
 
-### 4.1 无线（Wi-Fi）
+### 4.1 USB 数据线直连（推荐）
+
+1. Windows 安装 iTunes 或 Apple Devices（提供 Apple Mobile Device Service）。
+2. iPad 打开 PadScreen，连接页会自动启动 USB 监听，显示「USB 已就绪」。
+3. 用支持数据传输的 USB-C 线连接 iPad 与 Windows。
+4. Windows 端自动通过 `iproxy` 连接，iPad 自动进入投屏页；不需要 IP/PIN/Wi-Fi。
+5. 首次可能需要在 iPad 上允许「本地网络」。
+
+### 4.2 无线（Wi-Fi）
 
 1. iPad 与 Windows 连接同一个 Wi-Fi，确认在同一网段（例如 `192.168.1.x`）。
 2. Windows 端 PadScreen 窗口的连接方式选择「无线 · 同一 Wi-Fi」，窗口会显示对应地址和 PIN。
 3. iPad 输入该地址和 PIN 连接。
 4. 注意：公共 Wi-Fi/访客网络常开启 AP 隔离；iPad 上的 VPN/代理也可能让局域网访问走错路由。
 
-### 4.2 有线（USB-C 以太网 / USB 网络共享）
-
-> 有线不是用数据线把 iPad 直接连电脑。需要 USB-C 以太网适配器/扩展坞，或通过 USB 网络共享，让 iPad 先获得局域网 IP。
+### 4.3 USB-C 以太网（备选）
 
 1. 把 USB-C 转以太网适配器（或带以太网的扩展坞）接到 iPad，网线接到与 Windows 相同的路由器/交换机。
 2. iPad 设置 → 以太网 出现新接口，确认已获得 IP，且与 Windows 有线网卡在同一网段。
 3. Windows 端 PadScreen 窗口把连接方式切到「有线 · USB-C 以太网/共享」，窗口显示有线地址和 PIN。
 4. iPad 输入 Windows 的**有线地址**（不是 iPad 自己的 IP）。
-5. 如果 Windows 同时有 Wi-Fi 和有线，两个地址不同；以窗口当前显示的地址为准。
-6. 若 iPad 同时开着 Wi-Fi 导致路由走错接口，可临时关闭 Wi-Fi 再连。
 
-有线链路的延迟和稳定性通常优于 Wi-Fi，适合对拖拽、滚轮响应敏感的场景；协议、PIN、本地网络权限与无线模式完全一致。
+USB 数据线通常延迟最低；Wi-Fi 和以太网协议、PIN、本地网络权限完全一致。
 
 ## 5. GitHub Actions 出包（无 Mac）
 
