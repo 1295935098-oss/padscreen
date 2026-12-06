@@ -73,7 +73,7 @@ public sealed class WebServer : IDisposable
             + ",\"settings\":{\"fps\":" + CurrentFps
             + ",\"maxw\":" + CurrentMaxWidth
             + ",\"quality\":" + CurrentQuality
-            + ",\"mode\":\"" + (mon != null && mon.IsVirtual ? "extend" : "mirror") + "\"}"
+            + ",\"mode\":\"" + (mon != null && !mon.IsPrimary ? "extend" : "mirror") + "\"}"
             + ",\"monitors\":" + MonitorsJson()
             + ",\"monitor\":\"" + JsonEscape(mon != null ? mon.DeviceName : "") + "\"}";
     }
@@ -342,16 +342,18 @@ public sealed class WebServer : IDisposable
             string text = "{\"t\":\"settings\",\"fps\":" + _capture.TargetFps
                 + ",\"maxw\":" + _capture.MaxWidth
                 + ",\"quality\":" + _capture.Quality
-                + ",\"mode\":\"" + (target != null && target.IsVirtual ? "extend" : "mirror") + "\""
+                + ",\"mode\":\"" + (target != null && !target.IsPrimary ? "extend" : "mirror") + "\""
                 + ",\"display\":\"" + JsonEscape(target != null ? target.DeviceName : "") + "\"}";
             ClientSession[] snapshot;
             lock (_clientsGate) snapshot = _clients.ToArray();
             foreach (var c in snapshot) c.EnqueueText(text);
             EmitLog("客户端已更新设置：" + _capture.TargetFps + " FPS · " + _capture.MaxWidth + "px · 画质 " + _capture.Quality);
             var changed = SettingsChanged;
-            if (changed != null) changed(_capture.TargetFps, _capture.MaxWidth, _capture.Quality, target != null ? target.DeviceName : "", target != null && target.IsVirtual);
+            if (changed != null) changed(_capture.TargetFps, _capture.MaxWidth, _capture.Quality, target != null ? target.DeviceName : "", target != null && !target.IsPrimary);
             return "{\"t\":\"settings_ack\",\"ok\":true,\"fps\":" + _capture.TargetFps
-                + ",\"maxw\":" + _capture.MaxWidth + ",\"quality\":" + _capture.Quality + "}";
+                + ",\"maxw\":" + _capture.MaxWidth + ",\"quality\":" + _capture.Quality
+                + ",\"mode\":\"" + (target != null && !target.IsPrimary ? "extend" : "mirror") + "\""
+                + ",\"display\":\"" + JsonEscape(target != null ? target.DeviceName : "") + "\"}";
         }
         catch (Exception ex)
         {

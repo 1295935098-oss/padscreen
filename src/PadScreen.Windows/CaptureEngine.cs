@@ -31,6 +31,7 @@ public sealed class MonitorInfo
 {
     public string DeviceName;
     public string AdapterName;
+    public string DeviceId;
     public Rectangle Bounds;
     public bool IsPrimary;
 
@@ -38,8 +39,9 @@ public sealed class MonitorInfo
     {
         get
         {
-            string s = ((AdapterName ?? "") + " " + (DeviceName ?? "")).ToLowerInvariant();
-            return s.Contains("parsec") || s.Contains("virtual") || s.Contains("vdd") || s.Contains("idd");
+            string s = ((AdapterName ?? "") + " " + (DeviceName ?? "") + " " + (DeviceId ?? "")).ToLowerInvariant();
+            return s.Contains("parsec") || s.Contains("psccdd") || s.Contains("virtual")
+                || s.Contains("vdd") || s.Contains("idd") || s.Contains("root\\");
         }
     }
 
@@ -70,6 +72,7 @@ public static class MonitorService
             {
                 string device = info.szDevice ?? "";
                 string adapter = "";
+                string deviceId = "";
                 try
                 {
                     var dd = new Native.DISPLAY_DEVICE();
@@ -77,6 +80,7 @@ public static class MonitorService
                     if (Native.EnumDisplayDevices(device, 0, ref dd, 0))
                     {
                         adapter = dd.DeviceString;
+                        deviceId = dd.DeviceID;
                     }
                 }
                 catch { }
@@ -84,6 +88,7 @@ public static class MonitorService
                 {
                     DeviceName = device,
                     AdapterName = adapter,
+                    DeviceId = deviceId,
                     Bounds = new Rectangle(info.rcMonitor.Left, info.rcMonitor.Top,
                         info.rcMonitor.Right - info.rcMonitor.Left,
                         info.rcMonitor.Bottom - info.rcMonitor.Top),

@@ -714,19 +714,11 @@ public sealed class MainForm : Form
             SaveSettings();
         }
 
-        bool hasVirtual = _monitors.Any(m => m.IsVirtual);
-        if (hasVirtual && _modeCombo.SelectedIndex != 1)
-        {
-            _syncing = true;
-            _modeCombo.SelectedIndex = 1;
-            _syncing = false;
-        }
-        if (!hasVirtual && _modeCombo.SelectedIndex == 1)
-        {
-            _syncing = true;
-            _modeCombo.SelectedIndex = 0;
-            _syncing = false;
-        }
+        // 模式只是当前选中显示器的映射：主屏=镜像，任何非主屏=扩展。
+        // 不再用 IsVirtual 反推模式，否则驱动名称识别不到时会出现“实际已扩展但显示镜像”。
+        _syncing = true;
+        _modeCombo.SelectedIndex = _current != null && !_current.IsPrimary ? 1 : 0;
+        _syncing = false;
         UpdateUrl();
         UpdateAll();
     }
@@ -742,7 +734,7 @@ public sealed class MainForm : Form
         _settings.MonitorDevice = _current.DeviceName;
         SaveSettings();
         _syncing = true;
-        _modeCombo.SelectedIndex = _current.IsVirtual ? 1 : (_current.IsPrimary ? 0 : _modeCombo.SelectedIndex);
+        _modeCombo.SelectedIndex = _current.IsPrimary ? 0 : 1;
         _syncing = false;
         _logLabel.Text = "已切换到 " + _current.Label;
         UpdateAll();
@@ -753,10 +745,11 @@ public sealed class MainForm : Form
         if (_syncing) return;
         if (_modeCombo.SelectedIndex == 1)
         {
-            var virt = _monitors.FirstOrDefault(m => m.IsVirtual);
+            var virt = _monitors.FirstOrDefault(m => m.IsVirtual)
+                       ?? _monitors.FirstOrDefault(m => !m.IsPrimary);
             if (virt == null)
             {
-                _logLabel.Text = "还没有虚拟显示器。请先点“安装虚拟显示器”，再点“添加虚拟屏”。";
+                _logLabel.Text = "还没有第二块显示器。请先点“安装虚拟显示器”，再点“添加虚拟屏”。";
                 _syncing = true;
                 _modeCombo.SelectedIndex = 0;
                 _syncing = false;

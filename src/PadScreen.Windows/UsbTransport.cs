@@ -33,6 +33,7 @@ public sealed class UsbTransport : IDisposable
     private TcpClient _client;
     private NetworkStream _stream;
     private Process _iproxy;
+    private int _generation;
     private System.Threading.Timer _statsTimer;
     private readonly Queue<OutMessage> _queue = new Queue<OutMessage>();
     private readonly AutoResetEvent _queueSignal = new AutoResetEvent(false);
@@ -63,29 +64,16 @@ public sealed class UsbTransport : IDisposable
         lock (_lifecycle)
         {
             if (_running) return;
-            string iproxy = FindIproxy();
-            if (iproxy == null)
+            if (FindIproxy() == null)
             {
                 SetStatus("USB 组件缺失：tools/usb/iproxy.exe");
                 return;
             }
 
-            try
+            _iproxy = StartIproxy();
+            if (_iproxy == null)
             {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = iproxy,
-                    Arguments = LocalPort + " " + DevicePort,
-                    WorkingDirectory = Path.GetDirectoryName(iproxy),
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    WindowStyle = ProcessWindowStyle.Hidden
-                };
-                _iproxy = Process.Start(psi);
-            }
-            catch (Exception ex)
-            {
-                SetStatus("USB 代理启动失败：" + ex.Message);
+                SetStatus("USB 代理启动失败，请检查 usb/iproxy.exe 与 Apple Mobile Device Service");
                 return;
             }
 
@@ -135,9 +123,16 @@ public sealed class UsbTransport : IDisposable
             }
             if (_iproxy == null || _iproxy.HasExited)
             {
-                _running = false;
-                SetStatus("USB 代理未运行：请确认已安装 Apple Mobile Device Service（iTunes/Apple Devices）");
-                break;
+                SetStatus("USB 代理已退出，正在重启…");
+                _iproxy = StartIproxy();
+                if (_iproxy == null)
+                {
+                    _running = false;
+                    SetStatus("USB 代理未运行：请确认已安装 Apple Mobile Device Service（iTunes/Apple Devices）");
+                    break;
+                }
+                Thread.Sleep(1500);
+                continue;
             }
             TcpClient client = new TcpClient();
             try
@@ -151,13 +146,17 @@ public sealed class UsbTransport : IDisposable
                 }
                 client.EndConnect(ar);
                 client.NoDelay = true;
+                int generation = Interlocked.Increment(ref _generation);
                 _client = client;
                 _stream = client.GetStream();
                 if (!WaitForUsbReady())
                 {
                     try { client.Close(); } catch { }
-                    _client = null;
-                    _stream = null;
+                    if (generation == _generation)
+                    {
+                        _client = null;
+                        _stream = null;
+                    }
                     Thread.Sleep(800);
                     continue;
                 }
@@ -166,7 +165,8 @@ public sealed class UsbTransport : IDisposable
                 EnqueueJson(_server.BuildHelloJson("ios", "usb"));
                 SetStatus("USB 已连接");
                 var h = ConnectedChanged; if (h != null) h(true);
-                _readerThread = new Thread(ReadLoop) { IsBackground = true, Name = "PadScreen USB read" };
+                var stream = _stream;
+                _readerThread = new Thread(() => ReadLoop(stream, generation)) { IsBackground = true, Name = "PadScreen USB read" };
                 _readerThread.Start();
             }
             catch
@@ -183,11 +183,11 @@ public sealed class UsbTransport : IDisposable
         {
             if (_stream == null) return false;
             _stream.ReadTimeout = 2500;
-            byte[] head = ReadExact(5);
+            byte[] head = ReadExact(_stream, 5);
             if (head == null) return false;
             int len = (head[1] << 24) | (head[2] << 16) | (head[3] << 8) | head[4];
             if (head[0] != TypeJson || len <= 0 || len > 64 * 1024) return false;
-            byte[] payload = ReadExact(len);
+            byte[] payload = ReadExact(_stream, len);
             if (payload == null) return false;
             string text = Encoding.UTF8.GetString(payload);
             return text.IndexOf("usb_ready", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -202,17 +202,17 @@ public sealed class UsbTransport : IDisposable
         }
     }
 
-    private void ReadLoop()
+    private void ReadLoop(NetworkStream stream, int generation)
     {
         try
         {
-            while (_running && _connected)
+            while (_running && _connected && generation == _generation)
             {
-                byte[] head = ReadExact(5);
+                byte[] head = ReadExact(stream, 5);
                 if (head == null) break;
                 int len = (head[1] << 24) | (head[2] << 16) | (head[3] << 8) | head[4];
                 if (len < 0 || len > 4 * 1024 * 1024) break;
-                byte[] payload = len == 0 ? new byte[0] : ReadExact(len);
+                byte[] payload = len == 0 ? new byte[0] : ReadExact(stream, len);
                 if (payload == null) break;
                 if (head[0] == TypeJson)
                 {
@@ -223,7 +223,7 @@ public sealed class UsbTransport : IDisposable
         catch { }
         finally
         {
-            Disconnect();
+            Disconnect(generation);
         }
     }
 
@@ -334,9 +334,8 @@ public sealed class UsbTransport : IDisposable
         }
     }
 
-    private byte[] ReadExact(int count)
+    private static byte[] ReadExact(NetworkStream stream, int count)
     {
-        NetworkStream stream = _stream;
         if (stream == null) return null;
         byte[] buf = new byte[count];
         int read = 0;
@@ -351,8 +350,10 @@ public sealed class UsbTransport : IDisposable
         return buf;
     }
 
-    private void Disconnect()
+    private void Disconnect(int generation = -1)
     {
+        if (generation >= 0 && generation != _generation) return;
+        Interlocked.Increment(ref _generation);
         bool was = _connected;
         _connected = false;
         try { lock (_outbox) _queue.Clear(); } catch { }
@@ -372,6 +373,28 @@ public sealed class UsbTransport : IDisposable
     {
         _status = status;
         var h = StatusChanged; if (h != null) h(status);
+    }
+
+    private static Process StartIproxy()
+    {
+        string iproxy = FindIproxy();
+        if (iproxy == null) return null;
+        try
+        {
+            return Process.Start(new ProcessStartInfo
+            {
+                FileName = iproxy,
+                Arguments = LocalPort + " " + DevicePort,
+                WorkingDirectory = Path.GetDirectoryName(iproxy),
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            });
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static string FindIproxy()
