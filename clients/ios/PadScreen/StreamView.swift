@@ -42,8 +42,8 @@ struct FrameImageView: UIViewRepresentable {
         func bind(to imageView: UIImageView, store: FrameStore) {
             // 切换页面时第一帧可能早于 bind 到达，先补上当前最新画面，避免闪黑。
             imageView.image = store.current
+            // FrameStore 已经在主线程发送，不要再 .receive(on:) 多绕一次主队列。
             cancellable = store.images
-                .receive(on: DispatchQueue.main)
                 .sink { [weak imageView] image in
                     imageView?.image = image
                 }

@@ -41,6 +41,7 @@ struct SettingsView: View {
                         modeCard
                         displayCard
                         statusCard
+                        diagCard
                     }
                     .padding(.horizontal, 22)
                     .padding(.top, 18)
@@ -316,6 +317,24 @@ struct SettingsView: View {
                 EmptyView()
             } else {
                 banner("应用后 Windows 端会立即按新参数推流，可随时修改。", color: Theme.textSecondary, icon: "info.circle")
+            }
+        }
+    }
+
+    private var diagCard: some View {
+        card(title: "诊断（USB 卡顿定位）", subtitle: "解码耗时 / 掉帧 / 重连次数，实时统计") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(client.diagStore.value)
+                    .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Theme.accent)
+
+                Toggle(isOn: $client.autoAdaptive) {
+                    Text("解码慢时自动降分辨率（最低 1280，空闲自动回升）")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color.white.opacity(0.85))
+                }
+                .toggleStyle(.switch)
+                .tint(Theme.accent)
             }
         }
     }

@@ -30,6 +30,10 @@ final class StatsStore: ObservableObject {
     @Published var value = StreamStats()
 }
 
+final class DiagStore: ObservableObject {
+    @Published var value = "解码 — ms · 掉帧 0 · 重连 0"
+}
+
 // MARK: - 推流设置模型（与 Windows 端 settings 协议一一对应）
 
 enum CaptureMode: String, CaseIterable, Identifiable {
@@ -218,6 +222,8 @@ final class StreamClient: NSObject, ObservableObject {
     @Published private(set) var settingsApplyState: SettingsApplyState = .idle
     @Published private(set) var usbStatus: String = "USB 未启动"
     @Published private(set) var linkLabel: String = ""
+    @Published var autoAdaptive = true
+    let diagStore = DiagStore()
 
     let frames = FrameStore()
 
@@ -229,6 +235,14 @@ final class StreamClient: NSObject, ObservableObject {
     private var usbLossWork: DispatchWorkItem?
     private var settingsAckWork: DispatchWorkItem?
     private var lastUsbRecovery = Date.distantPast
+    private let perfLock = NSLock()
+    private var decodeMsLast: Double = 0
+    private var droppedFrames = 0
+    private var usbReconnects = 0
+    private var autoMax = 0
+    private var decodeSlowStreak = 0
+    private var decodeFastStreak = 0
+    private var lastAdaptAt = Date.distantPast
 
     // MARK: 私有状态（全部在主线程读写）
 
@@ -550,6 +564,7 @@ final class StreamClient: NSObject, ObservableObject {
         usbLossWork = nil
         guard !state.isConnected || transport != "usb" else {
             usbConnected = true
+            usbReconnects += 1
             return
         }
 
@@ -763,6 +778,14 @@ final class StreamClient: NSObject, ObservableObject {
         monitorTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self, self.state.isConnected else { return }
 
+            self.adaptiveTick()
+            self.perfLock.lock()
+            self.diagStore.value = String(
+                format: "解码 %.0f ms · 掉帧 %d · 重连 %d",
+                self.decodeMsLast, self.droppedFrames, self.usbReconnects
+            )
+            self.perfLock.unlock()
+
             if self.transport == "usb" {
                 let age = self.frameAge()
                 if age > 3, self.usbConnected {
@@ -782,6 +805,52 @@ final class StreamClient: NSObject, ObservableObject {
             if self.frameAge() > 30 {
                 self.handleLoss("超过 30 秒没有收到画面，连接可能已断开。")
             }
+        }
+    }
+
+    /// 解码时间持续超标时自动降一档分辨率（最低 1280），空闲时再升回来。
+    /// 这是针对 USB 上“每隔几秒顿一下”的解码侧自适应：Windows 侧已实测 30 FPS 稳定。
+    private func adaptiveTick() {
+        guard autoAdaptive, transport == "usb", state.isConnected else { return }
+        if case .applying = settingsApplyState { return }
+
+        perfLock.lock()
+        let decode = decodeMsLast
+        perfLock.unlock()
+
+        if decode > 30 {
+            decodeSlowStreak += 1
+            decodeFastStreak = 0
+            if decodeSlowStreak >= 3, Date().timeIntervalSince(lastAdaptAt) > 5,
+               captureSettings.maxw > 1280 {
+                if autoMax == 0 { autoMax = captureSettings.maxw }
+                let lower = CaptureSettings.maxwOptions
+                    .filter { $0 < captureSettings.maxw }.last ?? 1280
+                captureSettings.maxw = lower
+                decodeSlowStreak = 0
+                lastAdaptAt = Date()
+                applySettings(fps: captureSettings.fps, maxw: lower,
+                              quality: captureSettings.quality,
+                              mode: captureSettings.mode, display: captureSettings.display)
+            }
+        } else if decode < 12 {
+            decodeSlowStreak = 0
+            decodeFastStreak += 1
+            if decodeFastStreak >= 20, autoMax > 0,
+               captureSettings.maxw < autoMax,
+               Date().timeIntervalSince(lastAdaptAt) > 10 {
+                let higher = CaptureSettings.maxwOptions
+                    .filter { $0 > captureSettings.maxw && $0 <= autoMax }.first ?? captureSettings.maxw
+                captureSettings.maxw = higher
+                decodeFastStreak = 0
+                lastAdaptAt = Date()
+                applySettings(fps: captureSettings.fps, maxw: higher,
+                              quality: captureSettings.quality,
+                              mode: captureSettings.mode, display: captureSettings.display)
+            }
+        } else {
+            decodeSlowStreak = 0
+            decodeFastStreak = 0
         }
     }
 
@@ -1074,6 +1143,7 @@ final class StreamClient: NSObject, ObservableObject {
 
     private func enqueueFrame(_ data: Data) {
         frameLock.lock()
+        if pendingFrame != nil { droppedFrames += 1 }
         pendingFrame = data
         let shouldStart = !isDecoding
         if shouldStart {
@@ -1102,6 +1172,7 @@ final class StreamClient: NSObject, ObservableObject {
             // 每个 autoreleasepool 及时释放 UIImage/CGImage，避免 USB 高帧率下
             // 解码对象堆积触发内存压力，表现为突然卡顿、闪屏或 App 被系统回收。
             autoreleasepool {
+                let decodeStart = CFAbsoluteTimeGetCurrent()
                 guard let image = UIImage(data: data) else { return }
 
                 // 在后台队列完成解码，主线程只负责替换 UIImageView.image。
@@ -1118,6 +1189,10 @@ final class StreamClient: NSObject, ObservableObject {
                         if changed { self.videoSize = decodedSize }
                     }
                 }
+                perfLock.lock()
+                decodeMsLast = (CFAbsoluteTimeGetCurrent() - decodeStart) * 1000.0
+                perfLock.unlock()
+
                 // FrameStore 自己在主线程只保留最新一张，不随解码帧数堆积。
                 self.frames.push(displayImage)
             }
