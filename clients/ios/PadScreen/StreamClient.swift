@@ -225,6 +225,7 @@ final class StreamClient: NSObject, ObservableObject {
     // 默认关闭：自动改分辨率会触发服务端重配，反而可能造成“每隔几秒顿一下”。
     // 需要时在设置-诊断里手动打开。
     @Published var autoAdaptive = false
+    @Published var autoHideToolbar = false
     let diagStore = DiagStore()
 
     let frames = FrameStore()

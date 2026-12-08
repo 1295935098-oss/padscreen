@@ -121,6 +121,11 @@ struct StreamView: View {
         .hideSystemOverlaysIfAvailable()
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
+            chrome.autoHide = client.autoHideToolbar
+            chrome.poke()
+        }
+        .onChange(of: client.autoHideToolbar) { enabled in
+            chrome.autoHide = enabled
             chrome.poke()
         }
         .onDisappear {

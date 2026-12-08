@@ -139,16 +139,16 @@ extension View {
 
 final class ChromeVisibility: ObservableObject {
     @Published private(set) var visible = true
+    /// 默认关闭自动隐藏：3 秒一次的显隐是投屏页唯一的 3 秒周期性重绘，
+    /// 排查 USB 周期性卡顿时先把它关掉；设置页可重新打开。
+    var autoHide = false
     private var hideWork: DispatchWorkItem?
 
-    /// 显示工具栏，3 秒无操作后自动收起。
-    /// 注意：收起/显示只改 visible，不做 withAnimation——
-    /// 之前 3 秒一次的动画重绘正是 USB 画面上周期性顿挫的来源。
     func poke() {
         hideWork?.cancel()
-        if !visible {
-            visible = true
-        }
+        hideWork = nil
+        if !visible { visible = true }
+        guard autoHide else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
             self.visible = false

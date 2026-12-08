@@ -1242,6 +1242,12 @@ public sealed class MainForm : Form
                     _settings.MaxWidth = maxw;
                     _settings.Quality = quality;
                     _settings.MonitorDevice = display;
+                    // 关键：这里以前只改了 _settings 和下拉框，但 _syncing=true 会让
+                    // OnWidthChanged/OnFpsChanged/质量滑块回调直接 return，导致捕获引擎
+                    // 仍然用旧分辨率/帧率/画质。iPad 改设置后实际码率不降，就是这里。
+                    _capture.TargetFps = fps;
+                    _capture.MaxWidth = maxw;
+                    _capture.Quality = quality;
                     _fpsCombo.SelectedIndex = FpsIndex(fps);
                     _widthCombo.SelectedIndex = WidthIndex(maxw);
                     _qualitySlider.Value = quality;

@@ -335,6 +335,14 @@ struct SettingsView: View {
                 }
                 .toggleStyle(.switch)
                 .tint(Theme.accent)
+
+                Toggle(isOn: $client.autoHideToolbar) {
+                    Text("工具栏 3 秒自动收起（关闭可排查周期性卡顿）")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color.white.opacity(0.85))
+                }
+                .toggleStyle(.switch)
+                .tint(Theme.accent)
             }
         }
     }
