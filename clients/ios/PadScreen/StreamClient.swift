@@ -67,9 +67,9 @@ struct CaptureSettings: Equatable {
     static let maxwOptions = [1280, 1600, 1920, 2560]
     static let qualityRange = 35...90
 
-    var fps: Int = 30
-    var maxw: Int = 1920
-    var quality: Int = 72
+    var fps: Int = 60
+    var maxw: Int = 1280
+    var quality: Int = 60
     var mode: CaptureMode = .mirror
     var display: String = ""
 
@@ -222,7 +222,9 @@ final class StreamClient: NSObject, ObservableObject {
     @Published private(set) var settingsApplyState: SettingsApplyState = .idle
     @Published private(set) var usbStatus: String = "USB 未启动"
     @Published private(set) var linkLabel: String = ""
-    @Published var autoAdaptive = true
+    // 默认关闭：自动改分辨率会触发服务端重配，反而可能造成“每隔几秒顿一下”。
+    // 需要时在设置-诊断里手动打开。
+    @Published var autoAdaptive = false
     let diagStore = DiagStore()
 
     let frames = FrameStore()
@@ -769,9 +771,6 @@ final class StreamClient: NSObject, ObservableObject {
         if gap > 0, gap < 5000 {
             gapRing.append(gap)
             if gapRing.count > 90 { gapRing.removeFirst(gapRing.count - 90) }
-            let sorted = gapRing.sorted()
-            gapP95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
-            gapMax = sorted.last ?? 0
         }
         lastFrameAt = now
         frameTimeLock.unlock()
@@ -797,8 +796,10 @@ final class StreamClient: NSObject, ObservableObject {
             let reconn = self.usbReconnects
             self.perfLock.unlock()
             self.frameTimeLock.lock()
-            let p95 = self.gapP95
-            let gmax = self.gapMax
+            // 1Hz 才排序一次；不能在每帧 markFrameReceived 里排序。
+            let sortedGaps = self.gapRing.sorted()
+            let p95 = sortedGaps.isEmpty ? 0 : sortedGaps[min(sortedGaps.count - 1, Int(Double(sortedGaps.count) * 0.95))]
+            let gmax = sortedGaps.last ?? 0
             self.frameTimeLock.unlock()
             self.diagStore.value = String(
                 format: "接收间隔 p95 %.0fms / max %.0fms · 解码 %.0fms · 掉帧 %d · 重连 %d",
