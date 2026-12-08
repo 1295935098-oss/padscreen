@@ -156,7 +156,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -print -quit)
+          pwd
+          ls -la app/build/outputs 2>/dev/null || true
+          APK=$(find "$GITHUB_WORKSPACE/clients/android/app/build/outputs" -name '*.apk' -print -quit)
           if [[ -z "$APK" || ! -f "$APK" ]]; then
             echo "::error::assembleDebug did not produce an APK"
             find app/build/outputs -maxdepth 4 -type f || true
