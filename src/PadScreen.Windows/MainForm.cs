@@ -93,7 +93,7 @@ public sealed class MainForm : Form
         RefreshMonitors(true);
         _capture.Start();
 
-        _uiTimer = new System.Windows.Forms.Timer { Interval = 800 };
+        _uiTimer = new System.Windows.Forms.Timer { Interval = 2000 };
         _uiTimer.Tick += delegate { TickUi(); };
         _uiTimer.Start();
 
@@ -146,20 +146,25 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             BackColor = Palette.Bg,
-            AutoScroll = true,
+            // 不用 WinForms 原生 AutoScroll：深色 UI 上滚轮一滚，右侧原生白色滚动条
+            // 会重新出现。改为自己处理滚轮 + 移动 _flow，彻底不存在滚动条。
+            AutoScroll = false,
             Padding = new Padding(26, 20, 26, 14)
         };
         _content = content;
         _flow = new FlowLayoutPanel
         {
-            Dock = DockStyle.Top,
+            Dock = DockStyle.None,
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
             AutoSize = false,
             BackColor = Palette.Bg,
             Margin = Padding.Empty,
-            Padding = Padding.Empty
+            Padding = Padding.Empty,
+            Location = new Point(26, 20)
         };
+        _wheelFilter = new WheelFilter(this);
+        Application.AddMessageFilter(_wheelFilter);
         _heroCard = BuildHero();
         _settingsCard = BuildSettings();
         _vddCard = BuildVirtualDisplayCard();
@@ -587,24 +592,49 @@ public sealed class MainForm : Form
         int available = _flow.Parent != null
             ? _flow.Parent.ClientSize.Width - _flow.Parent.Padding.Horizontal
             : _flow.ClientSize.Width;
-        int width = available - 4;
-        if (_flow.VerticalScroll.Visible) width -= SystemInformation.VerticalScrollBarWidth;
-        width = Math.Max(640, width);
+        int width = Math.Max(640, available - 4);
         foreach (Control c in _flow.Controls) c.Width = width;
         _flow.Width = width;
         if (_vddNoteLabel != null) _vddNoteLabel.Width = Math.Max(300, width - 44);
         _flow.Height = _flow.Controls.Count > 0
             ? _flow.Controls.Cast<Control>().Sum(c => c.Height + c.Margin.Vertical) + 4
             : _flow.Height;
-        // WinForms 原生滚动条在深色 UI 上会露出一条白边；隐藏它，滚轮/触控板仍可滚动。
-        if (_content != null && _content.IsHandleCreated)
+
+        int viewport = Math.Max(0, _content.ClientSize.Height - _content.Padding.Vertical);
+        int maxOffset = Math.Max(0, _flow.Height - viewport);
+        _scrollOffset = Math.Max(0, Math.Min(_scrollOffset, maxOffset));
+        _flow.Left = _content.Padding.Left;
+        _flow.Top = _content.Padding.Top - _scrollOffset;
+    }
+
+    private int _scrollOffset;
+    private WheelFilter _wheelFilter;
+
+    private void ScrollContent(int delta)
+    {
+        if (_content == null || _flow == null) return;
+        int viewport = Math.Max(0, _content.ClientSize.Height - _content.Padding.Vertical);
+        int maxOffset = Math.Max(0, _flow.Height - viewport);
+        _scrollOffset = Math.Max(0, Math.Min(_scrollOffset - delta, maxOffset));
+        _flow.Top = _content.Padding.Top - _scrollOffset;
+    }
+
+    /// <summary>把滚轮事件路由到内容区，不再依赖 AutoScroll 的原生滚动条。</summary>
+    private sealed class WheelFilter : IMessageFilter
+    {
+        private const int WM_MOUSEWHEEL = 0x020A;
+        private readonly MainForm _form;
+
+        public WheelFilter(MainForm form) { _form = form; }
+
+        public bool PreFilterMessage(ref Message m)
         {
-            try
-            {
-                Native.ShowScrollBar(_content.Handle, Native.SB_VERT, false);
-                Native.ShowScrollBar(_content.Handle, Native.SB_HORZ, false);
-            }
-            catch { }
+            if (m.Msg != WM_MOUSEWHEEL || _form._content == null) return false;
+            if (!_form._content.RectangleToScreen(_form._content.ClientRectangle).Contains(Cursor.Position))
+                return false;
+            int delta = (short)((long)m.WParam >> 16);
+            _form.ScrollContent(delta);
+            return true;
         }
     }
 
@@ -613,6 +643,7 @@ public sealed class MainForm : Form
         if (_server.IsRunning) return;
         try
         {
+            EnsureFirewallRule(_settings.Port);
             _server.LinkMode = _settings.LinkMode;
             _server.Start(_settings.Port, _settings.Pin);
             _servicePill.TextValue = "服务运行中";
@@ -719,7 +750,12 @@ public sealed class MainForm : Form
             RefreshMonitors(true);
             RefreshVddAsync();
         }
-        if (_vdd == null) RefreshVddAsync();
+        // 虚拟显示器检测涉及注册表/进程查询，别每 800ms 跑一次，减少后台 CPU。
+        if (_vdd == null && Environment.TickCount64 - _lastVddCheck > 10000)
+        {
+            _lastVddCheck = Environment.TickCount64;
+            RefreshVddAsync();
+        }
         UpdateVddStatus();
     }
 
@@ -938,6 +974,7 @@ public sealed class MainForm : Form
         }
     }
 
+    private long _lastVddCheck;
     private bool _hotspotOn;
 
     /// <summary>
@@ -964,6 +1001,22 @@ public sealed class MainForm : Form
         {
             _logLabel.Text = "这张网卡不支持 hostednetwork。请改用 Windows 设置 → 网络和 Internet → 移动热点，开启后让 iPad 连接该热点，再回到 PadScreen 用新地址连接。";
         }
+    }
+
+    /// <summary>管理员模式下自动放行防火墙，Wi-Fi 下 iPad 才连得上；规则存在则重建。</summary>
+    private static void EnsureFirewallRule(int port)
+    {
+        try
+        {
+            string exe = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName ?? "";
+            string rule = "PadScreen Streaming";
+            RunTool("netsh", "advfirewall firewall delete rule name=\"" + rule + "\"");
+            RunTool("netsh", "advfirewall firewall add rule name=\"" + rule + "\" dir=in action=allow protocol=TCP localport=" + port
+                + " program=\"" + exe + "\" enable=yes profile=any");
+            RunTool("netsh", "advfirewall firewall add rule name=\"" + rule + " Out\" dir=out action=allow protocol=TCP remoteport=" + port
+                + " program=\"" + exe + "\" enable=yes profile=any");
+        }
+        catch { }
     }
 
     private static void RunTool(string file, string args)
@@ -1246,6 +1299,7 @@ public sealed class MainForm : Form
             return;
         }
         _reallyExit = true;
+        if (_wheelFilter != null) Application.RemoveMessageFilter(_wheelFilter);
         _uiTimer?.Stop();
         try { _usb?.Dispose(); } catch { }
         try { _server.Dispose(); } catch { }

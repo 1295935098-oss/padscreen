@@ -79,7 +79,8 @@ public sealed class WebServer : IDisposable
             + ",\"quality\":" + CurrentQuality
             + ",\"mode\":\"" + (mon != null && !mon.IsPrimary ? "extend" : "mirror") + "\"}"
             + ",\"monitors\":" + MonitorsJson()
-            + ",\"monitor\":\"" + JsonEscape(mon != null ? mon.DeviceName : "") + "\"}";
+            + ",\"monitor\":\"" + JsonEscape(mon != null ? mon.DeviceName : "") + "\""
+            + ",\"capture\":\"" + JsonEscape(_capture.Backend) + "\"}";
     }
 
     public string MonitorsJson()
@@ -454,7 +455,8 @@ public sealed class WebServer : IDisposable
                 + ",\"clients\":" + stats.Clients
                 + ",\"quality\":" + stats.Quality
                 + ",\"ms\":" + stats.EncodeMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                + ",\"w\":" + stats.Width + ",\"h\":" + stats.Height + "}";
+                + ",\"w\":" + stats.Width + ",\"h\":" + stats.Height
+                + ",\"capture\":\"" + JsonEscape(_capture.Backend) + "\"}";
 
             ClientSession[] snapshot;
             lock (_clientsGate) snapshot = _clients.ToArray();

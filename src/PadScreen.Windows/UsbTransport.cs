@@ -108,7 +108,8 @@ public sealed class UsbTransport : IDisposable
                     + ",\"mbps\":" + mbps.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
                     + ",\"clients\":1,\"quality\":" + _capture.Quality
                     + ",\"ms\":" + _capture.CurrentEncodeMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                    + ",\"w\":" + _capture.CurrentWidth + ",\"h\":" + _capture.CurrentHeight + "}";
+                    + ",\"w\":" + _capture.CurrentWidth + ",\"h\":" + _capture.CurrentHeight
+                    + ",\"capture\":\"" + _capture.Backend + "\"}";
                 EnqueueJson(text);
             }, null, 1000, 1000);
             SetStatus("USB 等待设备：请打开 iPad 端并插上数据线");

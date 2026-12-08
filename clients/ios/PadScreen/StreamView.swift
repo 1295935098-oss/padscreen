@@ -171,7 +171,6 @@ struct StreamView: View {
         }
         .opacity(chrome.visible ? 1 : 0)
         .allowsHitTesting(chrome.visible)
-        .animation(.easeInOut(duration: 0.25), value: chrome.visible)
     }
 
     private var topBar: some View {

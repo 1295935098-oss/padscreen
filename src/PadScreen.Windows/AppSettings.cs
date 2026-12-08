@@ -6,8 +6,9 @@ public sealed class AppSettings
 {
     public int Port { get; set; } = 8765;
     public string Pin { get; set; } = "";
-    public int TargetFps { get; set; } = 30;
-    public int MaxWidth { get; set; } = 1600;
+    public int SettingsVersion { get; set; } = 0;
+    public int TargetFps { get; set; } = 60;
+    public int MaxWidth { get; set; } = 1280;
     public int Quality { get; set; } = 60;
     public bool DrawCursor { get; set; } = true;
     public bool AdaptiveQuality { get; set; } = true;
@@ -63,6 +64,15 @@ public sealed class AppSettings
                     if (s.MaxWidth < 640 || s.MaxWidth > 4096) s.MaxWidth = 1920;
                     if (s.Quality < 30 || s.Quality > 95) s.Quality = 72;
                     if (s.LinkMode < 0 || s.LinkMode > 1) s.LinkMode = 0;
+                    // v2 推荐档：实测 1280/60 在 USB 上最稳、延迟最低。
+                    // 只迁移一次（旧配置文件没有 SettingsVersion），之后尊重用户自定义。
+                    if (s.SettingsVersion < 2)
+                    {
+                        s.SettingsVersion = 2;
+                        s.TargetFps = 60;
+                        s.MaxWidth = 1280;
+                        if (s.Quality > 60) s.Quality = 60;
+                    }
                     // 首次运行/旧配置没有 PIN 时立刻落盘，避免崩溃后 PIN 悄悄变化。
                     s.Save();
                     return s;
@@ -73,6 +83,7 @@ public sealed class AppSettings
 
         var fresh = new AppSettings();
         fresh.Pin = NewPin();
+        fresh.SettingsVersion = 2;
         fresh.Save();
         return fresh;
     }

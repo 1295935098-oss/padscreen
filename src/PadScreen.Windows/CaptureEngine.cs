@@ -235,14 +235,25 @@ public sealed class CaptureEngine : IDisposable
         }
     }
 
+    [System.Runtime.InteropServices.DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
+    private static extern uint TimeBeginPeriod(uint ms);
+    [System.Runtime.InteropServices.DllImport("winmm.dll", EntryPoint = "timeEndPeriod")]
+    private static extern uint TimeEndPeriod(uint ms);
+
     private void Loop()
     {
+        // 抓屏线程自己也申请 1ms 精度，避免其它进程把系统定时器改回 15.6ms，
+        // 导致 60 FPS 实际只有 35–40 FPS、并且每隔几秒抖一下。
+        try { TimeBeginPeriod(1); } catch { }
         var fpsWatch = Stopwatch.StartNew();
         long fpsFrames = 0;
         var lastFrame = Stopwatch.StartNew();
         int slowStreak = 0;
         int fastStreak = 0;
         long startedAt = Environment.TickCount64;
+        long nextTick = Stopwatch.GetTimestamp();
+        long intervalTicks = 0;
+        int lastInterval = 0;
 
         while (_running)
         {
@@ -266,6 +277,13 @@ public sealed class CaptureEngine : IDisposable
 
             int targetFps = Math.Max(5, Math.Min(120, TargetFps));
             int interval = 1000 / targetFps;
+            if (interval != lastInterval)
+            {
+                lastInterval = interval;
+                // 用 Stopwatch 频率/targetFps 得到 16.666ms，而不是 1000/60=16ms 的整数截断。
+                intervalTicks = Math.Max(1, Stopwatch.Frequency / targetFps);
+                nextTick = Stopwatch.GetTimestamp();
+            }
             long started = lastFrame.ElapsedMilliseconds;
 
             try
@@ -279,8 +297,11 @@ public sealed class CaptureEngine : IDisposable
                     CurrentEncodeMs = packet.EncodeMs;
                     CurrentWidth = packet.Width;
                     CurrentHeight = packet.Height;
+                    long handlerStart = Stopwatch.GetTimestamp();
                     var handler = FrameReady;
                     if (handler != null) handler(packet);
+                    long handlerMs = (Stopwatch.GetTimestamp() - handlerStart) * 1000 / Stopwatch.Frequency;
+                    LogFrameIfRequested(packet, handlerMs);
                     fpsFrames++;
                 }
                 else if (_lastPacket != null && Environment.TickCount64 - _lastSentTicks > 2000)
@@ -325,11 +346,41 @@ public sealed class CaptureEngine : IDisposable
                 fastStreak = 0;
             }
 
-            int elapsed = (int)(lastFrame.ElapsedMilliseconds - started);
-            int sleep = interval - elapsed;
-            if (sleep > 0) Thread.Sleep(sleep);
-            else if (sleep < -interval) Thread.Sleep(1);
+            // 精确节拍：Windows 的 Thread.Sleep 在定时器精度被其它进程改回 15.6ms 时，
+            // 会把 60 FPS 拖成 35–40 FPS，并产生“每隔几秒顿一下”。这里用
+            // Stopwatch 绝对节拍 + 最后 2ms 自旋，不依赖系统 Sleep 粒度。
+            long nowTick = Stopwatch.GetTimestamp();
+            long remainTicks = nextTick - nowTick;
+            if (remainTicks > 0)
+            {
+                double remainMs = remainTicks * 1000.0 / Stopwatch.Frequency;
+                if (remainMs > 1.2) Thread.Sleep(Math.Max(1, (int)(remainMs - 1.0)));
+                while (Stopwatch.GetTimestamp() < nextTick)
+                    Thread.SpinWait(200);
+            }
+            nextTick += intervalTicks;
+            if (nextTick < Stopwatch.GetTimestamp())
+                nextTick = Stopwatch.GetTimestamp() + intervalTicks;
         }
+        try { TimeEndPeriod(1); } catch { }
+    }
+
+    private static readonly bool FrameLogEnabled =
+        Environment.GetEnvironmentVariable("PADSCREEN_FRAME_LOG") == "1";
+    private static long _lastFrameLogTick;
+
+    private static void LogFrameIfRequested(FramePacket packet, long handlerMs)
+    {
+        if (!FrameLogEnabled) return;
+        long now = Stopwatch.GetTimestamp();
+        double gap = _lastFrameLogTick == 0 ? 0 : (now - _lastFrameLogTick) * 1000.0 / Stopwatch.Frequency;
+        _lastFrameLogTick = now;
+        try
+        {
+            File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "frames.log"),
+                $"{DateTime.Now:HH:mm:ss.fff} gap={gap:0.0} copy={packet.CopyMs:0.0} scale={packet.ScaleMs:0.0} cursor={packet.CursorMs:0.0} jpeg={packet.EncodeMs:0.0} handler={handlerMs} size={packet.Width}x{packet.Height}\r\n");
+        }
+        catch { }
     }
 
     private FramePacket CaptureFast(MonitorInfo monitor, long startedAt)

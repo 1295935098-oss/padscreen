@@ -23,7 +23,9 @@ public sealed class DxgiCapture : IDisposable
     private Device _device;
     private DeviceContext _context;
     private OutputDuplication _duplication;
-    private Texture2D _stagingBase;
+    // 干净底图必须是 Default usage：staging→staging 的 CopyResource 在部分 D3D 驱动上会失败，
+    // 一旦失败会退回 GDI（18 FPS），这是“帧率突然下降”的一个隐蔽原因。
+    private Texture2D _clean;
     private Texture2D _stagingFrame;
     private Texture2D _scaled;
     private UnorderedAccessView _scaledUav;
@@ -73,6 +75,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 
         Resource resource = null;
         Texture2D texture = null;
+        bool acquired = false;
         try
         {
             var result = _duplication.TryAcquireNextFrame(4, out var frameInfo, out resource);
@@ -84,6 +87,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                 return false;
             }
 
+            acquired = true;
             texture = resource.QueryInterface<Texture2D>();
             var desc = texture.Description;
             var sw = Stopwatch.StartNew();
@@ -91,7 +95,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 
             if (desc.Width == outW && desc.Height == outH)
             {
-                _context.CopyResource(texture, _stagingBase);
+                _context.CopyResource(texture, _clean);
             }
             else
             {
@@ -106,16 +110,17 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                     _context.ComputeShader.SetUnorderedAccessView(0, null);
                     _context.ComputeShader.SetShaderResource(0, null);
                 }
-                _context.CopyResource(_scaled, _stagingBase);
+                _context.CopyResource(_scaled, _clean);
             }
 
             texture.Dispose();
             texture = null;
             resource.Dispose();
             resource = null;
-            _duplication.ReleaseFrame();
+            // 只释放一次：见 finally 的 acquired 分支。重复 ReleaseFrame 会让
+            // Desktop Duplication 状态异常，长时间跑会掉帧/周期性卡顿。
 
-            _context.CopyResource(_stagingBase, _stagingFrame);
+            _context.CopyResource(_clean, _stagingFrame);
             _context.Flush();
             var box = _context.MapSubresource(_stagingFrame, 0, MapMode.Read, MapFlags.None);
             copyMs = sw.Elapsed.TotalMilliseconds;
@@ -145,7 +150,12 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         {
             try { texture?.Dispose(); } catch { }
             try { resource?.Dispose(); } catch { }
-            try { _duplication?.ReleaseFrame(); } catch { }
+            // 只有真正 Acquire 成功过才 ReleaseFrame；WaitTimeout/失败时释放会
+            // 返回错误并可能破坏 duplication 状态。
+            if (acquired)
+            {
+                try { _duplication?.ReleaseFrame(); } catch { }
+            }
         }
     }
 
@@ -154,11 +164,11 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     {
         frame = null;
         release = null;
-        if (_stagingBase == null || _frameW <= 0 || _frameH <= 0) return false;
+        if (_clean == null || _frameW <= 0 || _frameH <= 0) return false;
         try
         {
             EnsureStaging(_frameW, _frameH);
-            _context.CopyResource(_stagingBase, _stagingFrame);
+            _context.CopyResource(_clean, _stagingFrame);
             _context.Flush();
             var box = _context.MapSubresource(_stagingFrame, 0, MapMode.Read, MapFlags.None);
             frame = new Bitmap(_frameW, _frameH, box.RowPitch, PixelFormat.Format32bppRgb, box.DataPointer);
@@ -242,10 +252,23 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 
     private void EnsureStaging(int width, int height)
     {
-        if (_stagingBase != null && _stagingBase.Description.Width == width && _stagingBase.Description.Height == height) return;
-        try { _stagingBase?.Dispose(); } catch { }
+        if (_clean != null && _clean.Description.Width == width && _clean.Description.Height == height) return;
+        try { _clean?.Dispose(); } catch { }
         try { _stagingFrame?.Dispose(); } catch { }
-        var desc = new Texture2DDescription
+        _clean = new Texture2D(_device, new Texture2DDescription
+        {
+            Width = width,
+            Height = height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.None,
+            CpuAccessFlags = CpuAccessFlags.None,
+            OptionFlags = ResourceOptionFlags.None
+        });
+        _stagingFrame = new Texture2D(_device, new Texture2DDescription
         {
             Width = width,
             Height = height,
@@ -257,9 +280,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             BindFlags = BindFlags.None,
             CpuAccessFlags = CpuAccessFlags.Read,
             OptionFlags = ResourceOptionFlags.None
-        };
-        _stagingBase = new Texture2D(_device, desc);
-        _stagingFrame = new Texture2D(_device, desc);
+        });
         _frameW = width;
         _frameH = height;
     }
@@ -289,8 +310,8 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 
     public void Reset()
     {
-        try { _stagingBase?.Dispose(); } catch { }
-        _stagingBase = null;
+        try { _clean?.Dispose(); } catch { }
+        _clean = null;
         try { _stagingFrame?.Dispose(); } catch { }
         _stagingFrame = null;
         try { _scaledUav?.Dispose(); } catch { }
