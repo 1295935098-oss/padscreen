@@ -71,7 +71,7 @@ public sealed class MainForm : Form
         _usb = new UsbTransport(_server, _capture, _input);
         _server.UsbConnectedProvider = delegate { return _usb != null && _usb.IsConnected; };
         _usb.StatusChanged += delegate (string s) { SafeLog("USB：" + s); SafeUpdate(); };
-        _usb.ConnectedChanged += delegate { SafeUpdate(); ApplyUsbBandwidthGuard(); };
+        _usb.ConnectedChanged += delegate { SafeUpdate(); };
         _server.ClientsChanged += delegate { SafeUpdate(); };
         _server.SettingsChanged += delegate (int fps, int maxw, int quality, string display, bool virtualDisplay)
         {
@@ -1228,9 +1228,6 @@ public sealed class MainForm : Form
     private void SafeRemoteSettings(int fps, int maxw, int quality, string display, bool virtualDisplay)
     {
         if (IsDisposed || !IsHandleCreated) return;
-        // USB 带宽保护：实测 2240 宽 / 60 FPS 会冲到 200Mbps+，USB 直接顶满，
-        // 表现就是每隔几秒卡一下、并且越用越慢。USB 下强制不超过 1600。
-        if (_usb != null && _usb.IsConnected && maxw > 1600) maxw = 1600;
         try
         {
             BeginInvoke(new Action(delegate

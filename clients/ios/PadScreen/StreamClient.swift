@@ -809,10 +809,10 @@ final class StreamClient: NSObject, ObservableObject {
 
             if self.transport == "usb" {
                 let age = self.frameAge()
-                if age > 3, self.usbConnected {
-                    // TCP 还连着但 iPad 长时间没收到帧：主动断开让 Windows 重连，
-                    // 这比用户手动插拔快，也不会立刻弹全屏错误。
-                    if self.lastUsbRecovery.timeIntervalSinceNow < -3 {
+                if age > 8, self.usbConnected {
+                    // 只在真正停滞 8 秒后才恢复；3 秒太激进，USB 抖动时会自己
+                    // 反复断开/重连，反而形成周期性卡顿。
+                    if self.lastUsbRecovery.timeIntervalSinceNow < -10 {
                         self.lastUsbRecovery = Date()
                         self.usbStatus = "USB 正在恢复…"
                         self.usbServer.reconnect()
@@ -832,6 +832,10 @@ final class StreamClient: NSObject, ObservableObject {
     /// 解码时间持续超标时自动降一档分辨率（最低 1280），空闲时再升回来。
     /// 这是针对 USB 上“每隔几秒顿一下”的解码侧自适应：Windows 侧已实测 30 FPS 稳定。
     private func adaptiveTick() {
+        // 已停用：此前自动降分辨率本身会在 USB 上造成新的重配/卡顿，
+        // 也让用户看到分辨率“自己变低”。保留空实现避免误触发。
+        return
+        /*
         guard autoAdaptive, transport == "usb", state.isConnected else { return }
         if case .applying = settingsApplyState { return }
 
@@ -873,6 +877,7 @@ final class StreamClient: NSObject, ObservableObject {
             decodeSlowStreak = 0
             decodeFastStreak = 0
         }
+        */
     }
 
     private func stopTimers() {

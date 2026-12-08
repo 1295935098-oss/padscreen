@@ -328,14 +328,6 @@ struct SettingsView: View {
                     .font(.system(size: 12.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(Theme.accent)
 
-                Toggle(isOn: $client.autoAdaptive) {
-                    Text("解码慢时自动降分辨率（最低 1280，空闲自动回升）")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Color.white.opacity(0.85))
-                }
-                .toggleStyle(.switch)
-                .tint(Theme.accent)
-
                 Toggle(isOn: $client.autoHideToolbar) {
                     Text("工具栏 3 秒自动收起（关闭可排查周期性卡顿）")
                         .font(.system(size: 12.5))
