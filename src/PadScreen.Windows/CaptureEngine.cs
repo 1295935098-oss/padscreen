@@ -165,6 +165,8 @@ public sealed class CaptureEngine : IDisposable
     private int _cursorHostY;
     private int _dxgiFailures;
     private bool _forceGdi;
+    private string _lastCursorSig = "";
+    private bool _staticFrame;
     public string Backend { get; private set; } = "GDI";
 
     public event Action<FramePacket> FrameReady;
@@ -304,13 +306,18 @@ public sealed class CaptureEngine : IDisposable
                     LogFrameIfRequested(packet, handlerMs);
                     fpsFrames++;
                 }
-                else if (_lastPacket != null && Environment.TickCount64 - _lastSentTicks > 2000)
+                else if (_lastPacket != null)
                 {
-                    // 静态桌面时保留画面，避免 iPad 30 秒无帧误判断线。
-                    var handler = FrameReady;
-                    if (handler != null) handler(_lastPacket);
-                    _lastSentTicks = Environment.TickCount64;
-                    fpsFrames++;
+                    // 静态桌面不再 60 FPS 重复编码/发送；5 FPS 保活足够，且避免 USB 上
+                    // “静止时不卡、一动就恢复”之外的周期性编码尖峰。
+                    long staticInterval = _staticFrame ? 200 : 2000;
+                    if (Environment.TickCount64 - _lastSentTicks > staticInterval)
+                    {
+                        var handler = FrameReady;
+                        if (handler != null) handler(_lastPacket);
+                        _lastSentTicks = Environment.TickCount64;
+                        fpsFrames++;
+                    }
                 }
             }
             catch (Exception ex)
@@ -400,6 +407,8 @@ public sealed class CaptureEngine : IDisposable
                 {
                     Backend = "DXGI";
                     _dxgiFailures = 0;
+                    _lastCursorSig = CursorSignature();
+                    _staticFrame = false;
                     return EncodeBitmap(frame, monitor, copyMs, 0);
                 }
                 finally
@@ -413,7 +422,18 @@ public sealed class CaptureEngine : IDisposable
                 {
                     Backend = "DXGI";
                     _dxgiFailures = 0;
-                    return EncodeBitmap(frame, monitor, 0, 0);
+                    // 静态桌面：如果鼠标指针也完全没动，不要每帧重复 GPU 拷贝 + JPEG 编码。
+                    // 直接用 _lastPacket 以 5 FPS 保活；手指/鼠标一动，签名变化会立刻重新编码。
+                    string sig = CursorSignature();
+                    if (_lastPacket != null && sig == _lastCursorSig)
+                    {
+                        _staticFrame = true;
+                        return null;
+                    }
+                    _staticFrame = false;
+                    var packet = EncodeBitmap(frame, monitor, 0, 0);
+                    _lastCursorSig = sig;
+                    return packet;
                 }
                 finally
                 {
@@ -537,6 +557,16 @@ public sealed class CaptureEngine : IDisposable
     {
         if (_frameGraphics != null) { _frameGraphics.Dispose(); _frameGraphics = null; }
         if (_frameBitmap != null) { _frameBitmap.Dispose(); _frameBitmap = null; }
+    }
+
+    private string CursorSignature()
+    {
+        if (!DrawCursor) return "";
+        var ci = new Native.CURSORINFO();
+        ci.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.CURSORINFO));
+        if (!Native.GetCursorInfo(ref ci) || (ci.flags & Native.CURSOR_SHOWING) == 0)
+            return "hidden";
+        return ci.flags + "|" + ci.ptScreenPos.X + "|" + ci.ptScreenPos.Y + "|" + ci.hCursor.ToInt64();
     }
 
     private void DrawCursorOn(Graphics g, Rectangle bounds, int outW, int outH)

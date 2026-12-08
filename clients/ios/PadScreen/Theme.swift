@@ -141,23 +141,26 @@ final class ChromeVisibility: ObservableObject {
     @Published private(set) var visible = true
     private var hideWork: DispatchWorkItem?
 
-    /// 显示工具栏。为排查“每隔 3 秒卡一下”，不再 3 秒自动淡出：
-    /// 淡出/淡入的 withAnimation 每 3 秒会重绘工具栏覆盖层，在 60 FPS
-    /// USB 画面上正是可见的周期性顿挫。
+    /// 显示工具栏，3 秒无操作后自动收起。
+    /// 注意：收起/显示只改 visible，不做 withAnimation——
+    /// 之前 3 秒一次的动画重绘正是 USB 画面上周期性顿挫的来源。
     func poke() {
         hideWork?.cancel()
-        hideWork = nil
         if !visible {
             visible = true
         }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.visible = false
+        }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: work)
     }
 
     func hideImmediately() {
         hideWork?.cancel()
         hideWork = nil
-        withAnimation(.easeIn(duration: 0.2)) {
-            visible = false
-        }
+        visible = false
     }
 
     deinit {
