@@ -7,7 +7,7 @@ name: Build unsigned iOS IPA
       - "v*"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -158,8 +158,21 @@ jobs:
           head -n 25 /tmp/ipa-list.txt
           shasum -a 256 PadScreen-unsigned.ipa
 
+      - name: Publish IPA to Release
+        working-directory: clients/ios
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view padscreen-latest >/dev/null 2>&1 || \
+            gh release create padscreen-latest --title "PadScreen latest" \
+              --notes "Latest unsigned iPadOS IPA built by GitHub Actions."
+          gh release upload padscreen-latest PadScreen-unsigned.ipa --clobber
+
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: PadScreen-unsigned-ipa
           path: clients/ios/PadScreen-unsigned.ipa
