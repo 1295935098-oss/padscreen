@@ -11,7 +11,7 @@ on:
       - ".github/workflows/build-android.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -170,8 +170,21 @@ jobs:
           sha256sum PadScreen-android-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging PadScreen-android-debug.apk | head -n 8 || true
 
+      - name: Publish APK to Release
+        working-directory: clients/android
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view padscreen-latest >/dev/null 2>&1 || \
+            gh release create padscreen-latest --title "PadScreen latest" \
+              --notes "Latest builds (Android APK / iPadOS IPA) from GitHub Actions."
+          gh release upload padscreen-latest PadScreen-android-debug.apk --clobber
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: PadScreen-android-debug-apk
           path: clients/android/PadScreen-android-debug.apk
