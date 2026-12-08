@@ -727,6 +727,7 @@ public sealed class MainForm : Form
             string usbText = _usb.Status ?? "";
             if (usbText.StartsWith("USB ", StringComparison.Ordinal)) usbText = usbText.Substring(4);
             _usbHint.Text = _usb.IsConnected ? "USB：已连接（当前主通道）" : "USB：" + usbText;
+            if (!string.IsNullOrEmpty(_adbStatus)) _usbHint.Text += " · " + _adbStatus;
             _usbHint.ForeColor = _usb.IsConnected ? Palette.Green : Palette.Cyan;
         }
         UpdateVddStatus();
@@ -757,6 +758,27 @@ public sealed class MainForm : Form
             RefreshVddAsync();
         }
         UpdateVddStatus();
+
+        // 安卓 USB：每 5 秒确保一次 adb reverse，插上开 USB 调试的手机即可用 127.0.0.1 连接。
+        if (Environment.TickCount64 - _lastAdbCheck > 5000 && !_adbBusy)
+        {
+            _lastAdbCheck = Environment.TickCount64;
+            _adbBusy = true;
+            Task.Run(delegate
+            {
+                string status = AdbService.EnsureReverse(_settings.Port);
+                try
+                {
+                    BeginInvoke(new Action(delegate
+                    {
+                        _adbStatus = status;
+                        _adbBusy = false;
+                        UpdateAll();
+                    }));
+                }
+                catch { _adbBusy = false; }
+            });
+        }
     }
 
     private void UpdateVddStatus()
@@ -976,6 +998,9 @@ public sealed class MainForm : Form
 
     private long _lastVddCheck;
     private bool _hotspotOn;
+    private long _lastAdbCheck;
+    private bool _adbBusy;
+    private string _adbStatus = "";
 
     /// <summary>
     /// 不经过路由器：尝试用 Windows 自带的 hostednetwork / 移动热点在电脑上开一个 Wi-Fi。

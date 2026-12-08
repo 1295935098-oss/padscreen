@@ -1,7 +1,10 @@
 package com.padscreen.android
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbManager
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputFilter
@@ -15,6 +18,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 
 /**
  * 连接页：填写 Windows 主机地址 + 端口 + 4 位 PIN。
@@ -37,6 +41,9 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
 
     private var autoConnectDone = false
     private var navigating = false
+    private var usbTriedOnce = false
+    private var autoRetryLeft = 0
+    private var usbReceiver: BroadcastReceiver? = null
 
     private val streamLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -69,12 +76,44 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
 
         connectButton.setOnClickListener { attemptConnect() }
 
+        registerUsbReceiver()
+
         if (savedInstanceState == null && !autoConnectDone) {
             autoConnectDone = true
             maybeAutoConnect()
+            maybeUsbAutoConnect()
         } else {
             restoreUi()
         }
+    }
+
+    private fun registerUsbReceiver() {
+        if (usbReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+                    maybeUsbAutoConnect()
+                }
+            }
+        }
+        usbReceiver = receiver
+        val filter = IntentFilter(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+        ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    /// 插 USB 后自动尝试 127.0.0.1:8765。
+    /// 需要 Windows 端已执行 `adb reverse tcp:8765 tcp:8765`（PadScreen 会自动做，
+    /// 手机开启“USB 调试”即可），或手机开启 USB 网络共享。
+    private fun maybeUsbAutoConnect() {
+        if (usbTriedOnce) return
+        if (client.state !is ConnectionState.Idle && client.state !is ConnectionState.Failed) return
+        val usb = getSystemService(Context.USB_SERVICE) as? UsbManager ?: return
+        if (usb.deviceList.isEmpty()) return
+        usbTriedOnce = true
+        autoRetryLeft = 2
+        hostInput.setText("127.0.0.1")
+        portInput.setText("8765")
+        hostInput.postDelayed({ attemptConnect() }, 900)
     }
 
     override fun onStart() {
@@ -94,6 +133,8 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
         if (client.listener === this) {
             client.listener = null
         }
+        usbReceiver?.let { runCatching { unregisterReceiver(it) } }
+        usbReceiver = null
         if (isFinishing) {
             client.disconnect()
         }
@@ -279,7 +320,13 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
             is ConnectionState.Connecting -> showConnecting(true)
             is ConnectionState.Failed -> {
                 showConnecting(false)
-                showError(state.reason)
+                if (autoRetryLeft > 0) {
+                    autoRetryLeft -= 1
+                    showError("连接失败，1.5 秒后自动重试…（${state.reason}）")
+                    connectButton.postDelayed({ if (!client.isConnected) attemptConnect() }, 1500)
+                } else {
+                    showError(state.reason)
+                }
             }
             is ConnectionState.Reconnecting -> showConnecting(false)
             else -> showConnecting(false)
