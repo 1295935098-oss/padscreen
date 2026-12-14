@@ -36,17 +36,36 @@ struct FrameImageView: UIViewRepresentable {
         Coordinator()
     }
 
-    final class Coordinator {
+    final class Coordinator: NSObject {
         private var cancellable: AnyCancellable?
+        private var link: CADisplayLink?
+        private weak var imageView: UIImageView?
+        private var pending: UIImage?
 
         func bind(to imageView: UIImageView, store: FrameStore) {
+            self.imageView = imageView
             // 切换页面时第一帧可能早于 bind 到达，先补上当前最新画面，避免闪黑。
             imageView.image = store.current
+            // 新渲染逻辑：网络/解码帧先放进 pending，由 CADisplayLink 跟随屏幕刷新
+            // 统一提交。这样即使帧到达有微小抖动，也不会一帧内多次换图或乱序呈现。
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.add(to: .main, forMode: .common)
+            self.link = link
             // FrameStore 已经在主线程发送，不要再 .receive(on:) 多绕一次主队列。
             cancellable = store.images
-                .sink { [weak imageView] image in
-                    imageView?.image = image
+                .sink { [weak self] image in
+                    self?.pending = image
                 }
+        }
+
+        @objc private func tick() {
+            guard let image = pending else { return }
+            pending = nil
+            imageView?.image = image
+        }
+
+        deinit {
+            link?.invalidate()
         }
     }
 }

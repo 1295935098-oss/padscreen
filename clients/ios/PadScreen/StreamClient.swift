@@ -174,6 +174,9 @@ final class FrameStore {
     private let lock = NSLock()
     private var latest: UIImage?
     private var scheduled = false
+    private var scheduledAt = 0.0
+    /// 解码完成到主线程真正执行的排队延迟（ms）；用于定位主线程卡顿。
+    private(set) var lastPresentDelayMs = 0.0
 
     var current: UIImage? {
         lock.lock(); defer { lock.unlock() }
@@ -188,6 +191,7 @@ final class FrameStore {
             return
         }
         scheduled = true
+        scheduledAt = CFAbsoluteTimeGetCurrent()
         lock.unlock()
 
         DispatchQueue.main.async { [weak self] in
@@ -195,7 +199,9 @@ final class FrameStore {
             self.lock.lock()
             let image = self.latest
             self.scheduled = false
+            let delay = (CFAbsoluteTimeGetCurrent() - self.scheduledAt) * 1000.0
             self.lock.unlock()
+            self.lastPresentDelayMs = delay
             if let image { self.images.send(image) }
         }
     }
@@ -246,6 +252,7 @@ final class StreamClient: NSObject, ObservableObject {
     private var decodeSlowStreak = 0
     private var decodeFastStreak = 0
     private var lastAdaptAt = Date.distantPast
+    private var lastDiagSent = Date.distantPast
 
     // MARK: 私有状态（全部在主线程读写）
 
@@ -806,6 +813,21 @@ final class StreamClient: NSObject, ObservableObject {
                 format: "接收间隔 p95 %.0fms / max %.0fms · 解码 %.0fms · 掉帧 %d · 重连 %d",
                 p95, gmax, decode, dropped, reconn
             )
+
+            // 每 2 秒把接收/解码/主线程延迟上报 Windows，写入 diag.log，
+            // 这样卡顿发生时可以直接判断是 USB 传输、解码还是主线程。
+            if self.lastDiagSent.timeIntervalSinceNow < -2 {
+                self.lastDiagSent = Date()
+                self.send([
+                    "t": "diag",
+                    "gapP95": p95,
+                    "gapMax": gmax,
+                    "decode": decode,
+                    "present": self.frames.lastPresentDelayMs,
+                    "dropped": dropped,
+                    "reconnects": reconn
+                ])
+            }
 
             if self.transport == "usb" {
                 let age = self.frameAge()
