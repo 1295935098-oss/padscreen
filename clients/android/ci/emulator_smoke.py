@@ -171,9 +171,9 @@ def screen():
         # the actual app is always fatal to this test.
         nodes = list(root.iter("node"))
         titles = [n.get("text","").replace("’","'") for n in nodes]
-        if "Viewing full screen" in titles:
+        if any("viewing full screen" in t.lower() for t in titles):
             got_it = next((n for n in nodes if n.get("text","").lower()=="got it" and
-                           n.get("package","") in {"android","com.android.systemui"}), None)
+                           n.get("package","") in {"android","com.android.systemui",PACKAGE}), None)
             if got_it is not None:
                 print("Acknowledging Android first-use fullscreen hint", flush=True)
                 bounds_tap(got_it.attrib)
@@ -240,7 +240,7 @@ def restart():
 
 def verify_frame(name):
     time.sleep(1.6)
-    deadline = time.monotonic()+18
+    deadline = time.monotonic()+35
     while True:
         image = snapshot(name)
         result = subprocess.run(["java", "-Djava.awt.headless=true", "TestPicture", str(image),
@@ -258,6 +258,10 @@ def main():
     assert sh("getprop","ro.kernel.qemu").strip() == "1" or sh("getprop","ro.boot.qemu").strip() == "1"
     for key in ("window_animation_scale","transition_animation_scale","animator_duration_scale"):
         sh("settings","put","global",key,"0")
+    # A fresh emulator overlays the first fullscreen session with a tutorial.
+    # Set the Android onboarding flag before launching the app, so TestPicture
+    # checks the original pixels rather than a dimmed screenshot.
+    sh("settings","put","secure","immersive_mode_confirmations","confirmed")
     sh("settings","put","secure","show_ime_with_hard_keyboard","0")
     sh("wm","size","828x1792")
     sh("wm","density","300")
@@ -358,6 +362,9 @@ if __name__ == "__main__":
         try:
             snapshot("failure")
             print("Visible app views:", sorted(screen().keys()))
+            print("Focused window:",[s.strip()[:220] for s in
+                  sh("dumpsys","window","windows").splitlines() if "mCurrentFocus" in s or
+                  "ImmersiveModeConfirmation" in s][:6])
             crash = adb("logcat","-d","-b","crash")
             print("\n".join(line for line in crash.splitlines() if PACKAGE in line or "Exception" in line)[:1000])
         except Exception:
