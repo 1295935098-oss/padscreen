@@ -7,6 +7,10 @@ name: Build Android APK
         description: 'Leave blank to build, or pass the signed draft APK SHA-256 for emulator verification'
         required: false
         type: string
+      signed_source:
+        description: 'Optional app commit when only the emulator harness changed'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -221,10 +225,11 @@ jobs:
       ANDROID_SERIAL: emulator-5554
       DRAFT_TAG: padscreen-android-v11-ci-20261215
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+          fetch-depth: 16
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -233,12 +238,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ inputs.signed_sha256 }}
+          APP: ${{ inputs.signed_source }}
         run: |
           set -euo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{64}$ ]]
+          APP="${APP:-$GITHUB_SHA}"
+          [[ "$APP" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$APP" HEAD
+          git diff --exit-code "$APP" HEAD -- clients/android/app clients/android/*.gradle clients/android/gradle.properties
+          echo "Source verified: $APP"
           test "$(gh repo view "$GITHUB_REPOSITORY" --json isPrivate --jq .isPrivate)" = true
           test "$(gh release view "$DRAFT_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
-          file="PadScreen-v11-${GITHUB_SHA:0:10}-signed.apk"
+          file="PadScreen-v11-${APP:0:10}-signed.apk"
           gh release download "$DRAFT_TAG" --repo "$GITHUB_REPOSITORY" -p "$file" -O signed.apk
           echo "$SHA  signed.apk" | sha256sum -c -
           tools="$ANDROID_HOME/build-tools/35.0.0"
@@ -258,9 +269,14 @@ jobs:
           test -c /dev/kvm
           if [ ! -w /dev/kvm ]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm || sudo chown "$(id -un)" /dev/kvm; fi
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
           img="system-images;android-35;google_apis;x86_64"
           yes | "$tools/sdkmanager" --licenses > /dev/null 2>&1 || true
           "$tools/sdkmanager" --install "platform-tools" "emulator" "$img" > sdk-install.log
+          adb version
+          test -x "$ANDROID_HOME/emulator/emulator"
           echo no | "$tools/avdmanager" create avd -n PadQA -k "$img" --device pixel_6
           adb start-server
           "$ANDROID_HOME/emulator/emulator" -avd PadQA -port 5554 -no-audio -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 2 -camera-back none -camera-front none > emulator.log 2>&1 &
