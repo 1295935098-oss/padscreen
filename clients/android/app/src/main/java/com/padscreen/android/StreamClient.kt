@@ -545,10 +545,10 @@ class StreamClient(private val appContext: Context) {
     private var decodeExecutor: ExecutorService? = null
     private val pendingFrame = AtomicReference<ByteArray?>(null)
     private val decoding = AtomicBoolean(false)
-    private val frameDeliveryPending = AtomicBoolean(false)
+    private val newestImage = AtomicReference<Bitmap?>(null)
 
     private fun ensureDecodeExecutor() {
-        frameDeliveryPending.set(false)
+        newestImage.getAndSet(null)?.recycle()
         if (decodeExecutor != null) return
         synchronized(this) {
             if (decodeExecutor == null) {
@@ -564,7 +564,7 @@ class StreamClient(private val appContext: Context) {
         decodeExecutor = null
         pendingFrame.set(null)
         decoding.set(false)
-        frameDeliveryPending.set(false)
+        newestImage.getAndSet(null)?.recycle()
         try {
             executor?.shutdownNow()
         } catch (ignored: Exception) {
@@ -616,14 +616,15 @@ class StreamClient(private val appContext: Context) {
         }
     }
 
-    private fun deliverFrame(bitmap: Bitmap) {
-        // 主线程若被阻塞，最多只排一张待绘制帧，避免解码结果在 UI 队列里堆积占内存。
-        if (!frameDeliveryPending.compareAndSet(false, true)) {
-            bitmap.recycle()
+    private fun deliverFrame(decoded: Bitmap) {
+        // A non-null slot means the main thread already has a delivery scheduled.
+        val previous = newestImage.getAndSet(decoded)
+        if (previous != null) {
+            previous.recycle()
             return
         }
         mainHandler.post {
-            frameDeliveryPending.set(false)
+            val bitmap = newestImage.getAndSet(null) ?: return@post
             if (bitmap.width > 0 && bitmap.height > 0) {
                 updateVideoSize(bitmap.width, bitmap.height)
             }

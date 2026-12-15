@@ -1,9 +1,6 @@
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.Diagnostics;
 using SharpDX;
 using SharpDX.D3DCompiler;
-using SharpDX.Direct3D;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
 using Device = SharpDX.Direct3D11.Device;
@@ -14,8 +11,8 @@ namespace PadScreen;
 
 /// <summary>
 /// GPU 桌面复制 + GPU 计算着色器缩放。
-/// 输出先进入 stagingBase（干净底图），再 GPU 拷贝到 stagingFrame 供画光标/JPEG；
-/// 静态桌面时只做一次 GPU CopyResource，避免每帧 CPU 读回/保存整张底图。
+/// 每帧只做一次 GPU 到 staging 的复制。光标在独立 DIB 上绘制，staging 始终保留干净像素。
+/// 静态桌面无需读回；仅光标变化时可直接重新映射干净底图。
 /// 显卡/远程桌面/虚拟屏不支持时 CaptureEngine 自动回退 GDI。
 /// </summary>
 public sealed class DxgiCapture : IDisposable
@@ -23,9 +20,6 @@ public sealed class DxgiCapture : IDisposable
     private Device _device;
     private DeviceContext _context;
     private OutputDuplication _duplication;
-    // 干净底图必须是 Default usage：staging→staging 的 CopyResource 在部分 D3D 驱动上会失败，
-    // 一旦失败会退回 GDI（18 FPS），这是“帧率突然下降”的一个隐蔽原因。
-    private Texture2D _clean;
     private Texture2D _stagingFrame;
     private Texture2D _scaled;
     private UnorderedAccessView _scaledUav;
@@ -54,19 +48,19 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 }
 ";
 
+    public int Accumulated { get; private set; }
     public bool IsAvailable => _duplication != null;
     public bool InitFailed => _initFailed;
     public string Error { get; private set; }
 
-    /// <summary>返回 false = 静态桌面暂无新帧，调用方可用 TryRenderLastFrame 复用底图。</summary>
-    public bool TryGrabFrame(MonitorInfo monitor, int outW, int outH,
-                             out Bitmap frame, out Action release, out double copyMs)
+    /// <summary>无新画面或采集失败时返回 false。仅在 HasBase 为真时重用上一次底图。</summary>
+    internal bool TryGrabFrame(MonitorInfo monitor, int outW, int outH, DibSurface target, int waitMs, out double copyMs)
     {
-        frame = null;
-        release = null;
         copyMs = 0;
+        Accumulated = 0;
         if (monitor == null || outW <= 0 || outH <= 0) return false;
 
+        if (_monitorKey != monitor.DeviceName) _initFailed = false;
         if (_duplication == null || !string.Equals(_monitorKey, monitor.DeviceName, StringComparison.OrdinalIgnoreCase))
         {
             Reset();
@@ -78,7 +72,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         bool acquired = false;
         try
         {
-            var result = _duplication.TryAcquireNextFrame(4, out var frameInfo, out resource);
+            var result = _duplication.TryAcquireNextFrame(waitMs, out var frameInfo, out resource);
             if (!result.Success)
             {
                 if (result.Code == SharpDX.DXGI.ResultCode.WaitTimeout.Code) return false;
@@ -88,6 +82,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             }
 
             acquired = true;
+            Accumulated = frameInfo.AccumulatedFrames;
             texture = resource.QueryInterface<Texture2D>();
             var desc = texture.Description;
             var sw = Stopwatch.StartNew();
@@ -95,7 +90,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 
             if (desc.Width == outW && desc.Height == outH)
             {
-                _context.CopyResource(texture, _clean);
+                _context.CopyResource(texture, _stagingFrame);
             }
             else
             {
@@ -110,7 +105,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                     _context.ComputeShader.SetUnorderedAccessView(0, null);
                     _context.ComputeShader.SetShaderResource(0, null);
                 }
-                _context.CopyResource(_scaled, _clean);
+                _context.CopyResource(_scaled, _stagingFrame);
             }
 
             texture.Dispose();
@@ -120,30 +115,16 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             // 只释放一次：见 finally 的 acquired 分支。重复 ReleaseFrame 会让
             // Desktop Duplication 状态异常，长时间跑会掉帧/周期性卡顿。
 
-            _context.CopyResource(_clean, _stagingFrame);
-            _context.Flush();
             var box = _context.MapSubresource(_stagingFrame, 0, MapMode.Read, MapFlags.None);
+            try { target.CopyFrom(box.DataPointer, box.RowPitch); }
+            finally { _context.UnmapSubresource(_stagingFrame, 0); }
             copyMs = sw.Elapsed.TotalMilliseconds;
-            frame = new Bitmap(outW, outH, box.RowPitch, PixelFormat.Format32bppRgb, box.DataPointer);
-            _frameW = outW;
-            _frameH = outH;
-
-            var f = frame;
-            release = delegate
-            {
-                try { f.Dispose(); } catch { }
-                try { _context.UnmapSubresource(_stagingFrame, 0); } catch { }
-            };
             return true;
         }
         catch (Exception ex)
         {
             Error = ex.Message;
-            try { frame?.Dispose(); } catch { }
-            try { if (_stagingFrame != null) _context?.UnmapSubresource(_stagingFrame, 0); } catch { }
             Reset();
-            frame = null;
-            release = null;
             return false;
         }
         finally
@@ -159,35 +140,20 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         }
     }
 
-    /// <summary>静态桌面：GPU 把干净底图拷到 frame staging，再返回映射 Bitmap（不含旧光标）。</summary>
-    public bool TryRenderLastFrame(out Bitmap frame, out Action release)
+    internal bool HasBase(int width, int height) =>
+        _stagingFrame != null && _frameW == width && _frameH == height;
+
+    internal bool TryRenderLastFrame(DibSurface target)
     {
-        frame = null;
-        release = null;
-        if (_clean == null || _frameW <= 0 || _frameH <= 0) return false;
+        if (!HasBase(target.Image.Width, target.Image.Height)) return false;
         try
         {
-            EnsureStaging(_frameW, _frameH);
-            _context.CopyResource(_clean, _stagingFrame);
-            _context.Flush();
             var box = _context.MapSubresource(_stagingFrame, 0, MapMode.Read, MapFlags.None);
-            frame = new Bitmap(_frameW, _frameH, box.RowPitch, PixelFormat.Format32bppRgb, box.DataPointer);
-            var f = frame;
-            release = delegate
-            {
-                try { f.Dispose(); } catch { }
-                try { _context.UnmapSubresource(_stagingFrame, 0); } catch { }
-            };
+            try { target.CopyFrom(box.DataPointer, box.RowPitch); }
+            finally { _context.UnmapSubresource(_stagingFrame, 0); }
             return true;
         }
-        catch
-        {
-            try { frame?.Dispose(); } catch { }
-            try { _context?.UnmapSubresource(_stagingFrame, 0); } catch { }
-            frame = null;
-            release = null;
-            return false;
-        }
+        catch { Reset(); return false; }
     }
 
     private bool TryInit(MonitorInfo monitor)
@@ -195,47 +161,29 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         if (_initFailed) return false;
         try
         {
-            _device = new Device(DriverType.Hardware, DeviceCreationFlags.BgraSupport);
-            _context = _device.ImmediateContext;
-            using (var dxgiDevice = _device.QueryInterface<SharpDX.DXGI.Device>())
-            using (var adapter = dxgiDevice.Adapter)
+            // Locate the requested output on its actual adapter. Never mirror the
+            // first physical display as a substitute for a virtual display.
+            using (var factory = new Factory1())
             {
-                Output output = null;
-                int count = adapter.GetOutputCount();
-                for (int i = 0; i < count; i++)
+                for (int i = 0; i < factory.GetAdapterCount1() && _duplication == null; i++)
                 {
-                    var candidate = adapter.GetOutput(i);
-                    if (string.Equals(candidate.Description.DeviceName, monitor.DeviceName, StringComparison.OrdinalIgnoreCase))
+                    using var adapter = factory.GetAdapter1(i);
+                    for (int j = 0; j < adapter.GetOutputCount(); j++)
                     {
-                        if (output != null) output.Dispose();
-                        output = candidate;
+                        using var output = adapter.GetOutput(j);
+                        var desc = output.Description;
+                        if (!string.Equals(desc.DeviceName, monitor.DeviceName, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (desc.Rotation != DisplayModeRotation.Identity && desc.Rotation != DisplayModeRotation.Unspecified)
+                            throw new NotSupportedException("旋转屏使用 GDI 保持方向正确");
+                        _device = new Device(adapter, DeviceCreationFlags.BgraSupport);
+                        _context = _device.ImmediateContext;
+                        using var output1 = output.QueryInterface<Output1>();
+                        _duplication = output1.DuplicateOutput(_device);
                         break;
                     }
-                    if (output == null) output = candidate;
-                    else candidate.Dispose();
                 }
-                if (output == null) throw new InvalidOperationException("没有可用的显示输出");
-
-                using (var output1 = output.QueryInterface<Output1>())
-                {
-                    _duplication = output1.DuplicateOutput(_device);
-                }
-                output.Dispose();
             }
-
-            var compile = ShaderBytecode.Compile(ScaleShaderSource, "CSMain", "cs_5_0",
-                ShaderFlags.OptimizationLevel3, EffectFlags.None);
-            if (compile.Bytecode == null) throw new InvalidOperationException("缩放着色器编译失败");
-            _scaleShader = new ComputeShader(_device, compile.Bytecode);
-            _sampler = new SamplerState(_device, new SamplerStateDescription
-            {
-                Filter = Filter.MinMagMipLinear,
-                AddressU = TextureAddressMode.Clamp,
-                AddressV = TextureAddressMode.Clamp,
-                AddressW = TextureAddressMode.Clamp,
-                MinimumLod = 0,
-                MaximumLod = float.MaxValue
-            });
+            if (_duplication == null) throw new InvalidOperationException("目标显示器不支持 DXGI 采集");
 
             _monitorKey = monitor.DeviceName;
             Error = null;
@@ -252,22 +200,9 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 
     private void EnsureStaging(int width, int height)
     {
-        if (_clean != null && _clean.Description.Width == width && _clean.Description.Height == height) return;
-        try { _clean?.Dispose(); } catch { }
-        try { _stagingFrame?.Dispose(); } catch { }
-        _clean = new Texture2D(_device, new Texture2DDescription
-        {
-            Width = width,
-            Height = height,
-            MipLevels = 1,
-            ArraySize = 1,
-            Format = Format.B8G8R8A8_UNorm,
-            SampleDescription = new SampleDescription(1, 0),
-            Usage = ResourceUsage.Default,
-            BindFlags = BindFlags.None,
-            CpuAccessFlags = CpuAccessFlags.None,
-            OptionFlags = ResourceOptionFlags.None
-        });
+        if (HasBase(width, height)) return;
+        _stagingFrame?.Dispose();
+        _stagingFrame = null;
         _stagingFrame = new Texture2D(_device, new Texture2DDescription
         {
             Width = width,
@@ -292,6 +227,23 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         try { _scaled?.Dispose(); } catch { }
         _scaledW = width;
         _scaledH = height;
+        if (_scaleShader == null)
+        {
+            using var compile = ShaderBytecode.Compile(ScaleShaderSource, "CSMain", "cs_5_0",
+                ShaderFlags.OptimizationLevel3, EffectFlags.None);
+            if (compile.Bytecode == null) throw new InvalidOperationException("缩放着色器编译失败");
+            _scaleShader = new ComputeShader(_device, compile.Bytecode);
+            _sampler = new SamplerState(_device, new SamplerStateDescription
+            {
+                Filter = Filter.MinMagMipLinear,
+                AddressU = TextureAddressMode.Clamp,
+                AddressV = TextureAddressMode.Clamp,
+                AddressW = TextureAddressMode.Clamp,
+                MinimumLod = 0,
+                MaximumLod = float.MaxValue
+            });
+
+        }
         _scaled = new Texture2D(_device, new Texture2DDescription
         {
             Width = width,
@@ -310,8 +262,6 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 
     public void Reset()
     {
-        try { _clean?.Dispose(); } catch { }
-        _clean = null;
         try { _stagingFrame?.Dispose(); } catch { }
         _stagingFrame = null;
         try { _scaledUav?.Dispose(); } catch { }

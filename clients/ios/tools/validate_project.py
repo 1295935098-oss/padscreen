@@ -140,10 +140,10 @@ def validate_yaml() -> None:
             "runs-on: macos-15",
             "xcodegen generate",
             "CODE_SIGNING_ALLOWED=NO",
-            "actions/upload-artifact@v4",
-            "PadScreen-unsigned-ipa",
+            "gh release upload",
+            "PadScreen-v9-unsigned.ipa",
             "workflow_dispatch",
-            "v*",
+            "isDraft",
         ):
             check(needle in text, f"workflow contains {needle!r}")
 

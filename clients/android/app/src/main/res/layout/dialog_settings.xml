@@ -211,6 +211,13 @@
                     android:layout_height="42dp"
                     android:layout_weight="1"
                     android:text="2560" />
+                <TextView
+                    android:id="@+id/btnMaxw4096"
+                    style="@style/Style.PadScreen.SegButton"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:text="原图" />
             </LinearLayout>
 
             <!-- 画质 -->

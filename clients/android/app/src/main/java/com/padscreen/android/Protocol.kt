@@ -64,15 +64,15 @@ enum class CaptureMode(val wire: String) {
  * 因为 Windows 端只接受协议里的固定档位。
  */
 data class StreamSettings(
-    var fps: Int = 30,
-    var maxw: Int = 1920,
-    var quality: Int = 72,
+    var fps: Int = 60,
+    var maxw: Int = 1280,
+    var quality: Int = 60,
     var mode: CaptureMode = CaptureMode.MIRROR,
     var display: String = ""
 ) {
     companion object {
         val FPS_OPTIONS = intArrayOf(24, 30, 45, 60, 90, 120)
-        val MAXW_OPTIONS = intArrayOf(1280, 1600, 1920, 2560)
+        val MAXW_OPTIONS = intArrayOf(1280, 1600, 1920, 2560, 4096)
         const val QUALITY_MIN = 35
         const val QUALITY_MAX = 90
 
@@ -122,7 +122,7 @@ data class SettingsPatch(
 ) {
     fun applyTo(target: StreamSettings) {
         fps?.let { target.fps = it.coerceIn(5, 60) }
-        maxw?.let { target.maxw = it.coerceIn(640, 2560) }
+        maxw?.let { target.maxw = it.coerceIn(640, 4096) }
         quality?.let { target.quality = StreamSettings.clampQuality(it) }
         mode?.let { target.mode = it }
         display?.let { if (it.isNotEmpty()) target.display = it }

@@ -55,7 +55,7 @@ public sealed class WebServer : IDisposable
     public InputController Input => _input;
     public MonitorInfo CurrentMonitor => _capture.Monitor;
     public int CurrentFps => Math.Max(5, Math.Min(120, _capture.TargetFps));
-    public int CurrentMaxWidth => Math.Max(640, Math.Min(2560, _capture.MaxWidth));
+    public int CurrentMaxWidth => Math.Max(640, Math.Min(4096, _capture.MaxWidth));
     public int CurrentQuality => Math.Max(35, Math.Min(90, _capture.Quality));
 
     internal string BuildHelloJson(string clientKind, string transport)
@@ -195,6 +195,7 @@ public sealed class WebServer : IDisposable
             {
                 client = _listener.AcceptTcpClient();
                 client.NoDelay = true;
+                client.SendBufferSize = 128 * 1024;
                 client.ReceiveTimeout = 10000;
                 client.SendTimeout = 10000;
                 var session = new ClientSession(this, client);
@@ -380,7 +381,7 @@ public sealed class WebServer : IDisposable
                 _input.Monitor = target;
             }
             _capture.TargetFps = Math.Max(5, Math.Min(120, fps));
-            _capture.MaxWidth = Math.Max(640, Math.Min(2560, maxw));
+            _capture.MaxWidth = Math.Max(640, Math.Min(4096, maxw));
             _capture.Quality = Math.Max(35, Math.Min(90, quality));
 
             string text = "{\"t\":\"settings\",\"fps\":" + _capture.TargetFps
@@ -700,6 +701,7 @@ internal sealed class ClientSession
         _sender.Start();
     }
 
+    private readonly FrameWindow _flow = new();
     private void SenderLoop()
     {
         while (_running)
@@ -709,13 +711,22 @@ internal sealed class ClientSession
             {
                 while (_running && _outbox.Count == 0) Monitor.Wait(_outbox, 500);
                 if (!_running) break;
+                if (_outbox.Count > 0 && _outbox.Peek().Binary && _flow.Full)
+                {
+                    Monitor.Wait(_outbox, 20);
+                    continue;
+                }
                 if (_outbox.Count > 0) msg = _outbox.Dequeue();
             }
             if (msg == null) continue;
             try
             {
                 WriteWsMessage(msg.Binary ? (byte)2 : (byte)1, msg.Data, msg.Length);
-                if (msg.Binary) _server.AddBytes(msg.Length);
+                if (msg.Binary)
+                {
+                    _server.AddBytes(msg.Length);
+                    if (_flow.Active) WriteWsMessage(9, BitConverter.GetBytes(_flow.Sent()));
+                }
             }
             catch
             {
@@ -764,7 +775,11 @@ internal sealed class ClientSession
         lock (_outbox)
         {
             _outbox.Enqueue(new OutMessage { Data = bytes, Length = bytes.Length, Binary = false });
-            while (_outbox.Count > 16) _outbox.Dequeue();
+            while (_outbox.Count > 16)
+            {
+                var discarded = _outbox.Dequeue();
+                if (discarded.Pooled) ArrayPool<byte>.Shared.Return(discarded.Data);
+            }
             Monitor.Pulse(_outbox);
         }
     }
@@ -808,7 +823,15 @@ internal sealed class ClientSession
 
             if (opcode == 8) { TrySendClose(); break; }
             if (opcode == 9) { try { WriteWsMessage(10, payload); } catch { break; } continue; }
-            if (opcode == 10) continue;
+            if (opcode == 10)
+            {
+                if (payload.Length == 8)
+                {
+                    _flow.Ack(BitConverter.ToInt64(payload));
+                    lock (_outbox) Monitor.Pulse(_outbox);
+                }
+                continue;
+            }
 
             if (opcode == 1 || opcode == 2)
             {

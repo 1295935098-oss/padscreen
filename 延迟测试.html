@@ -1,0 +1,7 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PadScreen · 镜像延迟测试</title><style>
+body{margin:0;background:#101927;color:#eef6ff;font:clamp(15px,2.1vw,30px)/1.6 "Microsoft YaHei",sans-serif}main{max-width:88vw;margin:9vh auto}header{color:#69e9ce;font-weight:600}output{font:700 17vw/1.4 Consolas,monospace;display:block}div{background:#31425b;height:4vh;position:relative}i{position:absolute;width:2%;height:100%;background:#66e5c8}p{max-width:38em;color:#bed0e4}small{color:#9eb6d4}
+</style><main><header>PadScreen　/　镜像延迟测试　·　毫秒</header><output>000000</output><div><i></i></div>
+<p>在电脑上打开本页，选择镜像同一屏幕。用另一台设备拍下两块屏幕，电脑读数减去副屏读数就是大致延迟。若跨过 000000，请给结果加 1000000。</p>
+<small>建议拍 10 次取中位数。读数受两块屏幕刷新和相机快门影响。此页无需联网。</small></main>
+<script>const clock=document.querySelector('output'),bar=document.querySelector('i');function tick(t){clock.textContent=String(Math.floor(t)%1000000).padStart(6,'0');bar.style.left=(49-49*Math.cos(t*Math.PI/900))+'%';requestAnimationFrame(tick)}requestAnimationFrame(tick)</script></html>

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <StartupObject>Test</StartupObject>
+    <Scenario Condition="'$(Scenario)' == ''">Protocol</Scenario>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SharpDX" Version="4.2.0" />
+    <PackageReference Include="SharpDX.Direct3D11" Version="4.2.0" />
+    <PackageReference Include="SharpDX.D3DCompiler" Version="4.2.0" />
+    <PackageReference Include="SharpDX.DXGI" Version="4.2.0" />
+    <None Include="../runtime/turbojpeg.dll" Link="turbojpeg.dll" CopyToOutputDirectory="Always"/>
+    <Compile Include="../src/PadScreen.Windows/*.cs" Exclude="../src/PadScreen.Windows/DxgiCapture.cs;../src/PadScreen.Windows/CaptureEngine.cs"/>
+    <Compile Include="../src/PadScreen.Windows/DxgiCapture.cs;../src/PadScreen.Windows/CaptureEngine.cs" Condition="'$(Scenario)' != 'Traffic'"/>
+    <Compile Include="ProtocolTests.cs" Condition="'$(Scenario)' == 'Protocol'"/>
+    <Compile Include="HardwareTests.cs" Condition="'$(Scenario)' == 'Hardware'"/>
+    <Compile Include="TrafficTest.cs;obj/fixtures/CaptureEngine.cs;obj/fixtures/DxgiCapture.cs" Condition="'$(Scenario)' == 'Traffic'"/>
+  </ItemGroup>
+</Project>

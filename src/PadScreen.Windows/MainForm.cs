@@ -128,7 +128,7 @@ public sealed class MainForm : Form
     private void BuildUi()
     {
         SuspendLayout();
-        Text = "PadScreen · 全平台副屏";
+        Text = "PadScreen v9 · 全平台副屏";
         BackColor = Palette.Bg;
         ForeColor = Palette.Text;
         Font = new Font("Microsoft YaHei UI", 9F);
@@ -187,7 +187,7 @@ public sealed class MainForm : Form
         _tray = new NotifyIcon
         {
             Icon = Icon ?? SystemIcons.Application,
-            Text = "PadScreen · 全平台副屏",
+            Text = "PadScreen v9 · 全平台副屏",
             Visible = true,
             ContextMenuStrip = menu
         };
@@ -242,7 +242,7 @@ public sealed class MainForm : Form
         };
         var version = new Label
         {
-            Text = "v1.0 · 局域网",
+            Text = "v9 · 稳帧版",
             Font = new Font("Microsoft YaHei UI", 8F),
             ForeColor = Palette.Dim,
             AutoSize = true,
@@ -439,7 +439,7 @@ public sealed class MainForm : Form
         _fpsCombo.SelectedIndexChanged += delegate { ApplyFps(); };
 
         _widthCombo = new UiCombo { Dock = DockStyle.Fill };
-        _widthCombo.SetItems(new[] { "1280 · 省带宽", "1600 · 均衡", "1920 · 高清", "2560 · 超清" }, WidthIndex(_settings.MaxWidth));
+        _widthCombo.SetItems(new[] { "1280 · 省带宽", "1600 · 均衡", "1920 · 高清", "2560 · 超清", "原图 · ≤4096" }, WidthIndex(_settings.MaxWidth));
         _widthCombo.SelectedIndexChanged += delegate { ApplyWidth(); };
 
         var qualityPanel = new Panel { Dock = DockStyle.Fill, BackColor = Palette.Card };
@@ -704,10 +704,10 @@ public sealed class MainForm : Form
         _pinDisplay.Pin = _settings.Pin;
         _addressLabel.Text = _url;
         int clients = _lastStats != null ? _lastStats.Clients : _server.ClientCount + (_usb != null && _usb.IsConnected ? 1 : 0);
-        _statsLabel.Text = clients + " 台设备 · " + Fmt(_capture.CurrentFps, 0) + " FPS · " + Fmt(_lastStats != null ? _lastStats.Mbps : 0, 1) + " Mbps";
+        _statsLabel.Text = clients + " 台设备 · " + RateLabel() + " · " + Fmt(_lastStats != null ? _lastStats.Mbps : 0, 1) + " Mbps";
         string channel = _usb != null && _usb.IsConnected ? "USB 数据线" : (_server.IsRunning ? "Wi‑Fi / 网络" : "未连接");
         if (_lastStats != null)
-            _headerSub.Text = "当前 " + channel + " · 推流 " + _lastStats.Width + "×" + _lastStats.Height + " · 画质 " + _lastStats.Quality + " · 编码 " + Fmt(_lastStats.EncodeMs, 1) + " ms";
+            _headerSub.Text = "当前 " + channel + " · " + _capture.Backend + " " + _lastStats.Width + "×" + _lastStats.Height + " · 画质 " + _lastStats.Quality + " · 编码 " + Fmt(_lastStats.EncodeMs, 1) + " ms";
         else if (_current != null)
             _headerSub.Text = "当前 " + channel + " · 目标 " + Math.Min(_capture.MaxWidth, _current.Bounds.Width) + "px · " + _capture.TargetFps + " FPS";
         if (_usb != null && _usb.IsConnected)
@@ -735,17 +735,25 @@ public sealed class MainForm : Form
         _removeVddButton.Enabled = !_vddBusy && _vdd != null && _vdd.Installed;
     }
 
+    private string RateLabel()
+    {
+        if (_capture.StaticDesktop) return "静止保活";
+        if (_usb != null && _usb.IsConnected)
+            return "USB " + Fmt(_usb.SentFps,0) + " FPS";
+        return Fmt(_capture.CurrentFps,0) + " FPS";
+    }
+
     private void TickUi()
     {
         if (IsDisposed) return;
         if (_lastStats != null)
         {
             int clients = _lastStats.Clients;
-            _statsLabel.Text = clients + " 台设备 · " + Fmt(_lastStats.Fps, 0) + " FPS · " + Fmt(_lastStats.Mbps, 1) + " Mbps";
+            _statsLabel.Text = clients + " 台设备 · " + RateLabel() + " · " + Fmt(_lastStats.Mbps, 1) + " Mbps";
         }
-        var sig = string.Join("|", _monitors.Select(m => m.DeviceName + ":" + m.Bounds));
+        var sig = string.Join("|", _monitors.Select(m => m.DeviceName + ":" + m.Bounds + ":" + m.RefreshHz));
         var now = MonitorService.GetMonitors();
-        var newSig = string.Join("|", now.Select(m => m.DeviceName + ":" + m.Bounds));
+        var newSig = string.Join("|", now.Select(m => m.DeviceName + ":" + m.Bounds + ":" + m.RefreshHz));
         if (newSig != sig)
         {
             RefreshMonitors(true);
@@ -919,7 +927,7 @@ public sealed class MainForm : Form
     private void ApplyWidth()
     {
         if (_syncing) return;
-        int[] values = { 1280, 1600, 1920, 2560 };
+        int[] values = { 1280, 1600, 1920, 2560, 4096 };
         int idx = Math.Max(0, Math.Min(values.Length - 1, _widthCombo.SelectedIndex));
         _settings.MaxWidth = values[idx];
         _capture.MaxWidth = values[idx];
@@ -951,6 +959,7 @@ public sealed class MainForm : Form
 
     private static int WidthIndex(int width)
     {
+        if (width > 2560) return 4;
         if (width >= 2560) return 3;
         if (width >= 1920) return 2;
         if (width >= 1600) return 1;

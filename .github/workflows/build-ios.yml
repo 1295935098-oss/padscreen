@@ -2,9 +2,6 @@ name: Build unsigned iOS IPA
 
 "on":
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
 
 permissions:
   contents: write
@@ -18,6 +15,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Preflight
         shell: bash
@@ -146,10 +145,12 @@ jobs:
           echo "app: $APP_PATH"
           test -f "$APP_PATH/PadScreen"
           test -f "$APP_PATH/Info.plist"
-          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist")" = com.padscreen.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist")" = 1.0.9
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist")" = 9
+          xcrun lipo "$APP_PATH/PadScreen" -verify_arch arm64
 
-          rm -rf Payload PadScreen-unsigned.ipa
-          mkdir -p Payload
+          mkdir Payload
           cp -R "$APP_PATH" Payload/PadScreen.app
           /usr/bin/zip -qry PadScreen-unsigned.ipa Payload
           test -s PadScreen-unsigned.ipa
@@ -158,32 +159,16 @@ jobs:
           head -n 25 /tmp/ipa-list.txt
           shasum -a 256 PadScreen-unsigned.ipa
 
-      - name: Publish IPA to Release
-        working-directory: clients/ios
+      - name: Store build in private v9 draft
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          DRAFT_TAG: padscreen-v9-ci-20261215
         run: |
           set -euo pipefail
-          gh release view padscreen-latest >/dev/null 2>&1 || \
-            gh release create padscreen-latest --title "PadScreen latest" \
-              --notes "Latest unsigned iPadOS IPA built by GitHub Actions."
-          gh release upload padscreen-latest PadScreen-unsigned.ipa --clobber
-
-      - name: Upload unsigned IPA
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: PadScreen-unsigned-ipa
-          path: clients/ios/PadScreen-unsigned.ipa
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload build log on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: PadScreen-build-log
-          path: clients/ios/build.log
-          if-no-files-found: ignore
-          retention-days: 7
+          test "$(gh repo view "$GITHUB_REPOSITORY" --json isPrivate --jq .isPrivate)" = true
+          test "$(gh release view "$DRAFT_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          cp "clients/ios/PadScreen-unsigned.ipa" "PadScreen-v9-unsigned.ipa"
+          test -s "PadScreen-v9-unsigned.ipa"
+          python3 -c "import hashlib;print(hashlib.sha256(open('PadScreen-v9-unsigned.ipa','rb').read()).hexdigest(), 'PadScreen-v9-unsigned.ipa')"
+          gh release upload "$DRAFT_TAG" "PadScreen-v9-unsigned.ipa" --repo "$GITHUB_REPOSITORY"

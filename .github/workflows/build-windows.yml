@@ -1,17 +1,10 @@
 name: Build Windows App
 
-on:
+"on":
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
 
 permissions:
-  contents: read
-
-concurrency:
-  group: "windows-${{ github.ref }}"
-  cancel-in-progress: true
+  contents: write
 
 jobs:
   build:
@@ -22,25 +15,33 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
 
-      - name: Build self-contained zip
+      - name: Publish self-contained Windows executable
         shell: pwsh
         run: |
-          ./scripts/build-windows.ps1 -Version "1.0.0"
-          if (-not (Test-Path "dist/PadScreen-win-x64-v1.0.0.zip")) {
-            throw "zip was not produced"
-          }
-          Get-ChildItem dist | Format-Table Name, Length
+          dotnet publish src/PadScreen.Windows/PadScreen.Windows.csproj -c Release -r win-x64 --self-contained true -o dist/windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Get-Item dist/windows/PadScreen.exe
+          if ($app.Length -lt 20000000 -or $app.VersionInfo.FileVersion -ne '1.0.9.0') { throw 'Unexpected Windows output' }
+          Get-FileHash $app.FullName -Algorithm SHA256
 
-      - name: Upload Windows zip
-        uses: actions/upload-artifact@v4
-        with:
-          name: PadScreen-win-x64
-          path: dist/PadScreen-win-x64-v1.0.0.zip
-          if-no-files-found: error
-          retention-days: 30
+      - name: Store build in private v9 draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_TAG: padscreen-v9-ci-20261215
+        run: |
+          set -euo pipefail
+          test "$(gh repo view "$GITHUB_REPOSITORY" --json isPrivate --jq .isPrivate)" = true
+          test "$(gh release view "$DRAFT_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          cp "dist/windows/PadScreen.exe" "PadScreen-v9-win-x64.exe"
+          test -s "PadScreen-v9-win-x64.exe"
+          python -c "import hashlib;print(hashlib.sha256(open('PadScreen-v9-win-x64.exe','rb').read()).hexdigest(), 'PadScreen-v9-win-x64.exe')"
+          gh release upload "$DRAFT_TAG" "PadScreen-v9-win-x64.exe" --repo "$GITHUB_REPOSITORY"

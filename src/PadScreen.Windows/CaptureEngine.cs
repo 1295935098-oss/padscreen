@@ -36,6 +36,7 @@ public sealed class MonitorInfo
     public string DeviceId;
     public Rectangle Bounds;
     public bool IsPrimary;
+    public int RefreshHz;
 
     public bool IsVirtual
     {
@@ -54,7 +55,8 @@ public sealed class MonitorInfo
             string name = string.IsNullOrWhiteSpace(AdapterName) ? DeviceName : AdapterName;
             string primary = IsPrimary ? " · 主屏" : "";
             string virt = IsVirtual ? " · 虚拟" : "";
-            return $"{name}  {Bounds.Width}×{Bounds.Height}{primary}{virt}";
+            string rate = RefreshHz > 0 ? $" · {RefreshHz} Hz" : "";
+            return $"{name}  {Bounds.Width}×{Bounds.Height}{rate}{primary}{virt}";
         }
     }
 
@@ -89,6 +91,7 @@ public static class MonitorService
                 list.Add(new MonitorInfo
                 {
                     DeviceName = device,
+                    RefreshHz = Native.ReadRefreshHz(device),
                     AdapterName = adapter,
                     DeviceId = deviceId,
                     Bounds = new Rectangle(info.rcMonitor.Left, info.rcMonitor.Top,
@@ -111,6 +114,7 @@ public static class MonitorService
                 DeviceName = System.Windows.Forms.Screen.PrimaryScreen.DeviceName,
                 AdapterName = "主显示器",
                 Bounds = b,
+                RefreshHz = Native.ReadRefreshHz(System.Windows.Forms.Screen.PrimaryScreen.DeviceName),
                 IsPrimary = true
             });
         }
@@ -151,22 +155,48 @@ public sealed class CaptureEngine : IDisposable
     private EncoderParameters _encoderParams;
     private EncoderParameter _encoderParam;
     private int _encoderQuality = -1;
+    private readonly FastJpeg _fast = new();
+    public string EncoderName { get; private set; } = "GDI+";
     private readonly MemoryStream _encodeStream = new MemoryStream(512 * 1024);
-    private int _quality;
-    private Bitmap _frameBitmap;
-    private Graphics _frameGraphics;
-    private int _bufferW;
-    private int _bufferH;
+    private sealed class Slot : IDisposable
+    {
+        public DibSurface Surface;
+        public long Ready, Epoch;
+        public double Copy, Cursor;
+        public string Device;
+        public void Ensure(int w, int h)
+        {
+            if (Surface != null && Surface.Image.Width == w && Surface.Image.Height == h) return;
+            var next = new DibSurface(w, h);
+            Surface?.Dispose();
+            Surface = next;
+        }
+        public void Dispose() => Surface?.Dispose();
+    }
+    // Only the capture thread draws. Only the encoder reads its reserved slot.
+    private readonly object _gate = new();
+    private Slot _pending, _reading;
+    private bool _finished;
+    private long _replaced;
+    private long _noUpdate, _merged;
+    private volatile bool _needRefresh;
+    private long _sourceEpoch;
+    private int _lastFps;
+    private (string device, Rectangle bounds, int width, int height, int hz)? _sourceKey;
+    private long _lastChange;
+    public string Timing { get; private set; } = "";
+    public bool StaticDesktop => Backend == "DXGI" && CurrentFps > 0 &&
+        Environment.TickCount64 - Interlocked.Read(ref _lastChange) > 400;
     private readonly DxgiCapture _dxgi;
     private FramePacket _lastPacket;
-    private long _lastSentTicks;
     private IntPtr _cursorHandle;
     private int _cursorHostX;
     private int _cursorHostY;
     private int _dxgiFailures;
+    private bool _hadDxgi;
+    private long _retryDxgiAt;
     private bool _forceGdi;
     private string _lastCursorSig = "";
-    private bool _staticFrame;
     public string Backend { get; private set; } = "GDI";
 
     public event Action<FramePacket> FrameReady;
@@ -187,11 +217,9 @@ public sealed class CaptureEngine : IDisposable
 
     public CaptureEngine()
     {
-        _quality = Quality;
         _dxgi = new DxgiCapture();
         _jpegCodec = GetJpegCodec();
         _encoderParams = new EncoderParameters(1);
-        _encoderParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)_quality);
     }
 
     public void SetMonitor(MonitorInfo monitor)
@@ -201,6 +229,7 @@ public sealed class CaptureEngine : IDisposable
 
     public void AddClient()
     {
+        _needRefresh = true;
         Interlocked.Increment(ref _clients);
     }
 
@@ -231,7 +260,7 @@ public sealed class CaptureEngine : IDisposable
             _running = false;
             if (_thread != null && _thread.IsAlive)
             {
-                try { _thread.Join(1500); } catch { }
+                try { _thread.Join(); } catch { }
             }
             _thread = null;
         }
@@ -247,131 +276,152 @@ public sealed class CaptureEngine : IDisposable
         // 抓屏线程自己也申请 1ms 精度，避免其它进程把系统定时器改回 15.6ms，
         // 导致 60 FPS 实际只有 35–40 FPS、并且每隔几秒抖一下。
         try { TimeBeginPeriod(1); } catch { }
-        var fpsWatch = Stopwatch.StartNew();
-        long fpsFrames = 0;
-        var lastFrame = Stopwatch.StartNew();
-        int slowStreak = 0;
-        int fastStreak = 0;
-        long startedAt = Environment.TickCount64;
-        long nextTick = Stopwatch.GetTimestamp();
-        long intervalTicks = 0;
-        int lastInterval = 0;
-
-        while (_running)
+        using var pacer = new FramePacer();
+        using var first = new Slot();
+        using var second = new Slot();
+        using var third = new Slot();
+        var slots = new[] { first, second, third };
+        _finished = false;
+        _pending = _reading = null;
+        Timing = "";
+        _needRefresh = true;
+        _lastPacket = null;
+        _sourceKey = null;
+        var encoder = new Thread(EncodeLoop) { IsBackground = true, Name = "PadScreen JPEG", Priority = ThreadPriority.AboveNormal };
+        encoder.Start();
+        long next = Stopwatch.GetTimestamp();
+        try
         {
-            int clients = Interlocked.CompareExchange(ref _clients, 0, 0);
-            if (PauseWhenIdle && clients == 0)
+            while (_running)
             {
-                CurrentFps = 0;
-                CurrentEncodeMs = 0;
-                Thread.Sleep(120);
-                fpsFrames = 0;
-                fpsWatch.Restart();
+                var m = _monitor;
+                if ((PauseWhenIdle && Volatile.Read(ref _clients) == 0) || m == null ||
+                    m.Bounds.Width <= 0 || m.Bounds.Height <= 0)
+                {
+                    _needRefresh = true;
+                    Thread.Sleep(60);
+                    next = Stopwatch.GetTimestamp();
+                    continue;
+                }
+                int fps = Math.Clamp(TargetFps, 5, 120);
+                if (_lastFps != fps) { next = Stopwatch.GetTimestamp(); _lastFps = fps; }
+                long interval = Stopwatch.Frequency / fps;
+                try
+                {
+                    Slot slot;
+                    lock (_gate)
+                    {
+                        slot = slots[0];
+                        if (slot == _reading || slot == _pending) slot = slots[1];
+                        if (slot == _reading || slot == _pending) slot = slots[2];
+                    }
+                    if (Grab(m, slot, fps))
+                    {
+                        slot.Epoch = Interlocked.Read(ref _sourceEpoch);
+                        slot.Device = m.DeviceName;
+                        slot.Ready = Stopwatch.GetTimestamp();
+                        Interlocked.Exchange(ref _lastChange, Environment.TickCount64);
+                        lock (_gate)
+                        {
+                            if (_pending != null) Interlocked.Increment(ref _replaced);
+                            _pending = slot;
+                            System.Threading.Monitor.Pulse(_gate);
+                        }
+                    }
+                }
+                catch (Exception ex) { Error?.Invoke(ex.Message); Thread.Sleep(100); }
+                next += interval;
+                long now = Stopwatch.GetTimestamp();
+                if (now > next) next = now;
+                pacer.WaitUntil(next);
+            }
+        }
+        finally
+        {
+            lock (_gate) { _finished = true; System.Threading.Monitor.PulseAll(_gate); }
+            encoder.Join();
+            _fast.Dispose();
+            try { TimeEndPeriod(1); } catch { }
+        }
+    }
+
+    private void EncodeLoop()
+    {
+        var watch = Stopwatch.StartNew();
+        int fresh = 0, repeats = 0, slow = 0;
+        long sent = 0;
+        double copy = 0, cursor = 0, wait = 0, jpeg = 0, maxWork = 0;
+        string lastDevice = null;
+        long lastEpoch = 0;
+        while (true)
+        {
+            Slot item;
+            lock (_gate)
+            {
+                _reading = null;
+                if (!_finished && _pending == null) System.Threading.Monitor.Wait(_gate, 50);
+                if (_finished) return;
+                item = _reading = _pending;
+                _pending = null;
+            }
+            if (PauseWhenIdle && Volatile.Read(ref _clients) == 0)
+            {
+                _lastPacket = null; CurrentFps = 0; CurrentEncodeMs = 0; Timing = "";
+                fresh = repeats = slow = 0;
+                copy = cursor = wait = jpeg = maxWork = 0;
+                watch.Restart();
                 continue;
             }
-
-            var monitor = _monitor;
-            if (monitor == null || monitor.Bounds.Width <= 0 || monitor.Bounds.Height <= 0)
-            {
-                Thread.Sleep(200);
-                continue;
-            }
-
-            int targetFps = Math.Max(5, Math.Min(120, TargetFps));
-            int interval = 1000 / targetFps;
-            if (interval != lastInterval)
-            {
-                lastInterval = interval;
-                // 用 Stopwatch 频率/targetFps 得到 16.666ms，而不是 1000/60=16ms 的整数截断。
-                intervalTicks = Math.Max(1, Stopwatch.Frequency / targetFps);
-                nextTick = Stopwatch.GetTimestamp();
-            }
-            long started = lastFrame.ElapsedMilliseconds;
-
             try
             {
-                var packet = CaptureFast(monitor, startedAt);
-                if (packet != null)
+                if (item != null && item.Device == _monitor?.DeviceName && item.Epoch == Interlocked.Read(ref _sourceEpoch))
                 {
+                    double queued = Stopwatch.GetElapsedTime(item.Ready).TotalMilliseconds;
+                    _lastPacket = null;
+                    var packet = EncodeBitmap(item.Surface.Image, item.Copy, item.Cursor);
+                    if (item.Device != _monitor?.DeviceName || item.Epoch != Interlocked.Read(ref _sourceEpoch)) continue;
+                    lastEpoch = item.Epoch;
                     _lastPacket = packet;
-                    _lastSentTicks = Environment.TickCount64;
-                    Interlocked.Increment(ref _sequence);
+                    lastDevice = item.Device;
+                    _sequence++;
                     CurrentEncodeMs = packet.EncodeMs;
                     CurrentWidth = packet.Width;
                     CurrentHeight = packet.Height;
-                    long handlerStart = Stopwatch.GetTimestamp();
-                    var handler = FrameReady;
-                    if (handler != null) handler(packet);
-                    long handlerMs = (Stopwatch.GetTimestamp() - handlerStart) * 1000 / Stopwatch.Frequency;
-                    LogFrameIfRequested(packet, handlerMs);
-                    fpsFrames++;
-                }
-                else if (_lastPacket != null)
-                {
-                    // 静态桌面不再 60 FPS 重复编码/发送；5 FPS 保活足够，且避免 USB 上
-                    // “静止时不卡、一动就恢复”之外的周期性编码尖峰。
-                    long staticInterval = _staticFrame ? 200 : 2000;
-                    if (Environment.TickCount64 - _lastSentTicks > staticInterval)
+                    long begin = Stopwatch.GetTimestamp();
+                    FrameReady?.Invoke(packet);
+                    sent = Environment.TickCount64;
+                    LogFrameIfRequested(packet, (long)Stopwatch.GetElapsedTime(begin).TotalMilliseconds);
+                    fresh++;
+                    copy += item.Copy; cursor += item.Cursor; wait += queued; jpeg += packet.EncodeMs;
+                    maxWork = Math.Max(maxWork, Math.Max(item.Copy + item.Cursor, packet.EncodeMs));
+                    if (AdaptiveQuality && packet.EncodeMs > 1350.0 / Math.Clamp(TargetFps, 5, 120))
                     {
-                        var handler = FrameReady;
-                        if (handler != null) handler(_lastPacket);
-                        _lastSentTicks = Environment.TickCount64;
-                        fpsFrames++;
+                        if (++slow >= 12 && Quality > 42) { Quality = Math.Max(42, Quality - 4); slow = 0; }
                     }
+                    else slow = 0;
                 }
-            }
-            catch (Exception ex)
-            {
-                var handler = Error;
-                if (handler != null) handler(ex.Message);
-                Thread.Sleep(300);
-                continue;
-            }
-
-            if (fpsWatch.ElapsedMilliseconds > 1000)
-            {
-                // 先计数再计算，且重置窗口后保留上一次值，避免每秒闪一次 0.0 FPS。
-                CurrentFps = fpsFrames * 1000.0 / fpsWatch.ElapsedMilliseconds;
-                fpsFrames = 0;
-                fpsWatch.Restart();
-            }
-
-            if (AdaptiveQuality)
-            {
-                double budget = 1000.0 / targetFps;
-                if (CurrentEncodeMs > budget * 1.35) { slowStreak++; fastStreak = 0; }
-                else if (CurrentEncodeMs < budget * 0.55) { fastStreak++; slowStreak = 0; }
-                else { slowStreak = 0; fastStreak = 0; }
-
-                if (slowStreak >= 12 && Quality > 42)
+                else if (_lastPacket != null && lastDevice == _monitor?.DeviceName && lastEpoch == Interlocked.Read(ref _sourceEpoch) &&
+                    Environment.TickCount64 - sent >= 200)
                 {
-                    Quality = Math.Max(42, Quality - 4);
-                    slowStreak = 0;
+                    FrameReady?.Invoke(_lastPacket);
+                    sent = Environment.TickCount64;
+                    repeats++;
                 }
-                // 不自动提高画质：提高会突然增加带宽/编码耗时，在 USB 上正好造成周期性卡顿。
-                // 自适应只做“变慢时降质”，用户手动设置的画质作为上限。
-                fastStreak = 0;
             }
-
-            // 精确节拍：Windows 的 Thread.Sleep 在定时器精度被其它进程改回 15.6ms 时，
-            // 会把 60 FPS 拖成 35–40 FPS，并产生“每隔几秒顿一下”。这里用
-            // Stopwatch 绝对节拍 + 最后 2ms 自旋，不依赖系统 Sleep 粒度。
-            long nowTick = Stopwatch.GetTimestamp();
-            long remainTicks = nextTick - nowTick;
-            if (remainTicks > 0)
+            catch (Exception ex) { _needRefresh = true; Error?.Invoke(ex.Message); }
+            if (watch.ElapsedMilliseconds >= 1000)
             {
-                double remainMs = remainTicks * 1000.0 / Stopwatch.Frequency;
-                if (remainMs > 1.2) Thread.Sleep(Math.Max(1, (int)(remainMs - 1.0)));
-                while (Stopwatch.GetTimestamp() < nextTick)
-                    Thread.SpinWait(200);
+                double seconds = watch.Elapsed.TotalSeconds;
+                CurrentFps = (fresh + repeats) / seconds;
+                int n = Math.Max(1, fresh);
+                Timing = FormattableString.Invariant($"backend={Backend} target={TargetFps} screenHz={_monitor?.RefreshHz ?? 0} freshFps={fresh / seconds:F1} repeats={repeats} copyAvg={copy / n:F2} cursorAvg={cursor / n:F2} waitAvg={wait / n:F2} jpegAvg={jpeg / n:F2} stageMax={maxWork:F2} replaced={Interlocked.Read(ref _replaced)} idlePoll={Interlocked.Read(ref _noUpdate)} merged={Interlocked.Read(ref _merged)} quality={Quality}");
+                fresh = repeats = 0; copy = cursor = wait = jpeg = maxWork = 0;
+                watch.Restart();
             }
-            nextTick += intervalTicks;
-            if (nextTick < Stopwatch.GetTimestamp())
-                nextTick = Stopwatch.GetTimestamp() + intervalTicks;
         }
-        try { TimeEndPeriod(1); } catch { }
     }
 
+    private static readonly bool PerfLogEnabled = Environment.GetEnvironmentVariable("PADSCREEN_PERF") == "1";
     private static readonly bool FrameLogEnabled =
         Environment.GetEnvironmentVariable("PADSCREEN_FRAME_LOG") == "1";
     private static long _lastFrameLogTick;
@@ -390,102 +440,93 @@ public sealed class CaptureEngine : IDisposable
         catch { }
     }
 
-    private FramePacket CaptureFast(MonitorInfo monitor, long startedAt)
+    private bool Grab(MonitorInfo monitor, Slot slot, int fps)
     {
-        int targetW = Math.Min(MaxWidth, monitor.Bounds.Width);
-        if (targetW < 320) targetW = Math.Min(monitor.Bounds.Width, 320);
-        int targetH = (int)Math.Round(targetW * (double)monitor.Bounds.Height / monitor.Bounds.Width);
-        if (targetH < 1) targetH = 1;
-
-        if (!_forceGdi && _dxgi != null)
+        var bounds = monitor.Bounds;
+        int w = Math.Min(Math.Max(320, MaxWidth), bounds.Width);
+        int h = Math.Max(1, (int)Math.Round(w * (double)bounds.Height / bounds.Width));
+        var key = (monitor.DeviceName, bounds, w, h, monitor.RefreshHz);
+        if (key != _sourceKey)
         {
-            Bitmap frame;
-            Action release;
-            if (_dxgi.TryGrabFrame(monitor, targetW, targetH, out frame, out release, out double copyMs))
+            Interlocked.Increment(ref _sourceEpoch);
+            // Changing only the requested width does not require a new D3D device.
+            bool displayChanged = !_sourceKey.HasValue || _sourceKey.Value.device != monitor.DeviceName ||
+                _sourceKey.Value.bounds != bounds || _sourceKey.Value.hz != monitor.RefreshHz;
+            _sourceKey = key;
+            if (displayChanged) _hadDxgi = false;
+            if (displayChanged || _forceGdi)
             {
-                try
-                {
-                    Backend = "DXGI";
-                    _dxgiFailures = 0;
-                    _lastCursorSig = CursorSignature();
-                    _staticFrame = false;
-                    return EncodeBitmap(frame, monitor, copyMs, 0);
-                }
-                finally
-                {
-                    release?.Invoke();
-                }
+                _dxgi.Reset();
+                _forceGdi = false;
+                _retryDxgiAt = 0;
+                _dxgiFailures = 0;
             }
-            if (_dxgi.IsAvailable && _dxgi.TryRenderLastFrame(out frame, out release))
+            _lastCursorSig = null;
+        }
+        slot.Ensure(w, h);
+        var dst = slot.Surface;
+        long start = Stopwatch.GetTimestamp();
+        bool got = false;
+        if (_forceGdi && _retryDxgiAt > 0 && Environment.TickCount64 >= _retryDxgiAt)
+        {
+            _forceGdi = false;
+            _retryDxgiAt = 0;
+        }
+        if (!_forceGdi)
+        {
+            var sig = CursorSignature() + "|" + Quality;
+            // Do not wait for a desktop update when only the pointer moved.
+            int waitMs = sig != _lastCursorSig && _dxgi.HasBase(w, h)
+                ? 0 : Math.Clamp(750 / fps, 1, 12);
+            got = _dxgi.TryGrabFrame(monitor, w, h, dst, waitMs, out _);
+            if (!got && _dxgi.IsAvailable && _dxgi.HasBase(w, h))
             {
-                try
+                // No GPU readback until content, settings or pointer actually change.
+                if (_lastCursorSig == sig && !_needRefresh)
                 {
-                    Backend = "DXGI";
-                    _dxgiFailures = 0;
-                    // 静态桌面：如果鼠标指针也完全没动，不要每帧重复 GPU 拷贝 + JPEG 编码。
-                    // 直接用 _lastPacket 以 5 FPS 保活；手指/鼠标一动，签名变化会立刻重新编码。
-                    string sig = CursorSignature();
-                    if (_lastPacket != null && sig == _lastCursorSig)
-                    {
-                        _staticFrame = true;
-                        return null;
-                    }
-                    _staticFrame = false;
-                    var packet = EncodeBitmap(frame, monitor, 0, 0);
-                    _lastCursorSig = sig;
-                    return packet;
+                    Interlocked.Increment(ref _noUpdate);
+                    return false;
                 }
-                finally
-                {
-                    release?.Invoke();
-                }
+                got = _dxgi.TryRenderLastFrame(dst);
             }
-            if (_dxgi.InitFailed)
+            if (got)
             {
-                _forceGdi = true;
+                if (_dxgi.Accumulated > 1) Interlocked.Add(ref _merged, _dxgi.Accumulated - 1);
+                _lastCursorSig = sig;
+                _needRefresh = false;
+                _dxgiFailures = 0;
+                _hadDxgi = true;
             }
             else if (!_dxgi.IsAvailable)
             {
-                _dxgiFailures++;
-                if (_dxgiFailures > 8) _forceGdi = true;
-            }
-            else if (_lastPacket == null && Environment.TickCount64 - startedAt < 700)
-            {
-                // 刚启动、桌面完全静态时 DXGI 可能暂时没有帧；短暂等待后再退回 GDI。
-                return null;
+                // Do not repeatedly recreate a D3D device every frame. A display
+                // that worked before suspend gets a bounded set of recovery tries.
+                _forceGdi = true;
+                ++_dxgiFailures;
+                int delay = _dxgiFailures switch { 1 => 1000, 2 => 5000, 3 => 20000, _ => 0 };
+                if (_hadDxgi && delay > 0) _retryDxgiAt = Environment.TickCount64 + delay;
             }
         }
-
-        Backend = "GDI";
-        EnsureBuffers(targetW, targetH);
-        return CaptureOnceGdi(monitor, targetW, targetH);
-    }
-
-    private FramePacket CaptureOnceGdi(MonitorInfo monitor, int targetW, int targetH)
-    {
-        var bounds = monitor.Bounds;
-        var copyWatch = Stopwatch.StartNew();
-        if (!CaptureScreen(bounds, _frameBitmap, _frameGraphics))
+        Backend = got ? "DXGI" : "GDI";
+        if (!got)
         {
-            copyWatch.Stop();
-            return null;
+            if (!CaptureScreen(bounds, dst)) return false;
+            DibSurface.GdiFlush();
         }
-        copyWatch.Stop();
-        return EncodeBitmap(_frameBitmap, monitor, copyWatch.Elapsed.TotalMilliseconds, 0);
-    }
-
-    private FramePacket EncodeBitmap(Bitmap frame, MonitorInfo monitor, double copyMs, double scaleMs)
-    {
-        var cursorWatch = Stopwatch.StartNew();
+        long copied = Stopwatch.GetTimestamp();
         if (DrawCursor)
         {
-            using (var graphics = Graphics.FromImage(frame))
-            {
-                DrawCursorOn(graphics, monitor.Bounds, frame.Width, frame.Height);
-            }
+            DrawCursorOn(dst.DC, bounds, w, h);
+            DibSurface.GdiFlush();
         }
-        cursorWatch.Stop();
+        slot.Copy = Stopwatch.GetElapsedTime(start, copied).TotalMilliseconds;
+        slot.Cursor = Stopwatch.GetElapsedTime(copied).TotalMilliseconds;
+        return true;
+    }
 
+    private FramePacket EncodeBitmap(Bitmap frame, double copyMs, double cursorMs)
+    {
+        const double scaleMs = 0;
         var sw = Stopwatch.StartNew();
         int q = Math.Max(30, Math.Min(95, Quality));
         if (_encoderQuality != q)
@@ -496,20 +537,25 @@ public sealed class CaptureEngine : IDisposable
             _encoderQuality = q;
         }
         _encodeStream.SetLength(0);
-        frame.Save(_encodeStream, _jpegCodec, _encoderParams);
+        if (_fast.Encode(frame, q, _encodeStream)) EncoderName = "TurboJPEG";
+        else
+        {
+            EncoderName = "GDI+";
+            frame.Save(_encodeStream, _jpegCodec, _encoderParams);
+        }
         sw.Stop();
         // 复用 MemoryStream 内部缓冲，消费方（Web/USB）在本回调内同步复制，
         // 不再每帧 ToArray 产生 100KB+ 的 LOH 垃圾，避免周期性 GC 顿挫。
         var packet = new FramePacket(_encodeStream.GetBuffer(), (int)_encodeStream.Length,
             frame.Width, frame.Height, _sequence + 1, sw.Elapsed.TotalMilliseconds);
-        if (Environment.GetEnvironmentVariable("PADSCREEN_PERF") == "1" && (_sequence % 20) == 0)
+        if (PerfLogEnabled && (_sequence % 20) == 0)
         {
             try
             {
                 System.IO.File.AppendAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "perf.log"),
                     DateTime.Now.ToString("HH:mm:ss.fff") + " backend=" + Backend
                     + " copy=" + copyMs.ToString("0.0") + " scale=" + scaleMs.ToString("0.0")
-                    + " cursor=" + cursorWatch.Elapsed.TotalMilliseconds.ToString("0.0")
+                    + " cursor=" + cursorMs.ToString("0.0")
                     + " jpeg=" + sw.Elapsed.TotalMilliseconds.ToString("0.0")
                     + " size=" + frame.Width + "x" + frame.Height
                     + " fps=" + CurrentFps.ToString("0.0") + "\r\n");
@@ -518,13 +564,14 @@ public sealed class CaptureEngine : IDisposable
         }
         packet.CopyMs = copyMs;
         packet.ScaleMs = scaleMs;
-        packet.CursorMs = cursorWatch.Elapsed.TotalMilliseconds;
+        packet.CursorMs = cursorMs;
         return packet;
     }
 
-    private static bool CaptureScreen(Rectangle src, Bitmap dest, Graphics destGraphics)
+    private static bool CaptureScreen(Rectangle src, DibSurface surface)
     {
-        IntPtr destDc = destGraphics.GetHdc();
+        var dest = surface.Image;
+        IntPtr destDc = surface.DC;
         IntPtr srcDc = Native.GetDC(IntPtr.Zero);
         try
         {
@@ -539,24 +586,7 @@ public sealed class CaptureEngine : IDisposable
         finally
         {
             Native.ReleaseDC(IntPtr.Zero, srcDc);
-            destGraphics.ReleaseHdc(destDc);
         }
-    }
-
-    private void EnsureBuffers(int targetW, int targetH)
-    {
-        if (_frameBitmap != null && _bufferW == targetW && _bufferH == targetH) return;
-        DisposeBuffers();
-        _bufferW = targetW;
-        _bufferH = targetH;
-        _frameBitmap = new Bitmap(targetW, targetH, PixelFormat.Format24bppRgb);
-        _frameGraphics = Graphics.FromImage(_frameBitmap);
-    }
-
-    private void DisposeBuffers()
-    {
-        if (_frameGraphics != null) { _frameGraphics.Dispose(); _frameGraphics = null; }
-        if (_frameBitmap != null) { _frameBitmap.Dispose(); _frameBitmap = null; }
     }
 
     private string CursorSignature()
@@ -569,7 +599,7 @@ public sealed class CaptureEngine : IDisposable
         return ci.flags + "|" + ci.ptScreenPos.X + "|" + ci.ptScreenPos.Y + "|" + ci.hCursor.ToInt64();
     }
 
-    private void DrawCursorOn(Graphics g, Rectangle bounds, int outW, int outH)
+    private void DrawCursorOn(IntPtr hdc, Rectangle bounds, int outW, int outH)
     {
         var ci = new Native.CURSORINFO();
         ci.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.CURSORINFO));
@@ -603,15 +633,7 @@ public sealed class CaptureEngine : IDisposable
         int cy = Math.Max(12, (int)Math.Round(baseCy * sy));
         int x = (int)Math.Round((ci.ptScreenPos.X - bounds.Left) * sx) - (int)Math.Round(_cursorHostX * sx);
         int y = (int)Math.Round((ci.ptScreenPos.Y - bounds.Top) * sy) - (int)Math.Round(_cursorHostY * sy);
-        IntPtr hdc = g.GetHdc();
-        try
-        {
-            Native.DrawIconEx(hdc, x, y, ci.hCursor, cx, cy, 0, IntPtr.Zero, Native.DI_NORMAL);
-        }
-        finally
-        {
-            g.ReleaseHdc(hdc);
-        }
+        Native.DrawIconEx(hdc, x, y, ci.hCursor, cx, cy, 0, IntPtr.Zero, Native.DI_NORMAL);
     }
 
     private static ImageCodecInfo GetJpegCodec()
@@ -626,7 +648,6 @@ public sealed class CaptureEngine : IDisposable
     public void Dispose()
     {
         Stop();
-        DisposeBuffers();
         try { _dxgi?.Dispose(); } catch { }
         try { _encodeStream.Dispose(); } catch { }
         try { _encoderParam?.Dispose(); } catch { }

@@ -42,7 +42,16 @@ public sealed class UsbTransport : IDisposable
     private long _bytesSent;
     private long _bytesSentLast;
     private long _statsLastTicks;
+    private long _writtenFrames;
+    private long _oversize;
+    private readonly object _statsGate = new();
+    private readonly double[] _sendIntervals = new double[256];
+    private long _lastWritten;
+    private int _intervalCount;
+    private double _sentFps;
+    public double SentFps => Volatile.Read(ref _sentFps);
     private double _maxWriteMs;
+    private volatile FrameWindow _flow = new(false);
     private long _droppedFrames;
     public long DroppedFrames { get { return Interlocked.Read(ref _droppedFrames); } }
     public double MaxWriteMs { get { return _maxWriteMs; } }
@@ -102,23 +111,43 @@ public sealed class UsbTransport : IDisposable
             _statsTimer = new System.Threading.Timer(delegate
             {
                 if (!_connected) return;
-                long now = Environment.TickCount64;
-                long elapsed = Math.Max(1, now - _statsLastTicks);
-                long delta = Interlocked.Read(ref _bytesSent) - _bytesSentLast;
-                _bytesSentLast = Interlocked.Read(ref _bytesSent);
-                _statsLastTicks = now;
-                double mbps = delta * 8.0 / 1e6 / (elapsed / 1000.0);
-                double maxWrite = _maxWriteMs;
-                _maxWriteMs = 0;
+                double mbps, txFps, maxWrite;
+                string cadence;
+                lock (_statsGate)
+                {
+                    if (!_connected) return;
+                    long now = Environment.TickCount64;
+                    long elapsed = now - _statsLastTicks;
+                    if (elapsed < 500) return;
+                    long bytes = Interlocked.Read(ref _bytesSent);
+                    mbps = (bytes - _bytesSentLast) * 8.0 / 1000 / elapsed;
+                    _bytesSentLast = bytes;
+                    _statsLastTicks = now;
+                    txFps = _writtenFrames * 1000.0 / elapsed;
+                    Volatile.Write(ref _sentFps, txFps);
+                    _writtenFrames = 0;
+                    maxWrite = _maxWriteMs;
+                    _maxWriteMs = 0;
+                    Array.Sort(_sendIntervals, 0, _intervalCount);
+                    cadence = _intervalCount == 0 ? "sendSamples=0" :
+                        FormattableString.Invariant($"sendSamples={_intervalCount} sendP95={_sendIntervals[(_intervalCount * 95 - 1) / 100]:F2} sendMax={_sendIntervals[_intervalCount - 1]:F2}");
+                    _intervalCount = 0;
+                }
+                string ackTiming = _flow.TakeTiming();
                 try
                 {
                     File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "usbdiag.log"),
                         DateTime.Now.ToString("HH:mm:ss.fff") + " mbps=" + mbps.ToString("0.0")
                         + " maxWrite=" + maxWrite.ToString("0.0") + "ms dropped=" + Interlocked.Read(ref _droppedFrames)
-                        + " queue=" + _queue.Count + "\r\n");
+                        + " size=" + _capture.CurrentWidth + "x" + _capture.CurrentHeight
+                        + " fps=" + _capture.CurrentFps.ToString("0.0")
+                        + " codec=" + _capture.EncoderName + " encodeMs=" + _capture.CurrentEncodeMs.ToString("0.0")
+                        + " sentFps=" + txFps.ToString("0.0") + " " + _capture.Timing
+                        + " " + cadence + " " + ackTiming + " oversize=" + Interlocked.Read(ref _oversize)
+                        + " ack=" + _flow.Active + " queue=" + _queue.Count + "\r\n");
                 }
                 catch { }
-                string text = "{\"t\":\"stats\",\"fps\":" + _capture.CurrentFps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                string text = "{\"t\":\"stats\",\"fps\":" + txFps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
                     + ",\"mbps\":" + mbps.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
                     + ",\"clients\":1,\"quality\":" + _capture.Quality
                     + ",\"ms\":" + _capture.CurrentEncodeMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
@@ -188,7 +217,7 @@ public sealed class UsbTransport : IDisposable
                 }
                 client.EndConnect(ar);
                 client.NoDelay = true;
-                try { client.SendBufferSize = 4 * 1024 * 1024; } catch { }
+                try { client.SendBufferSize = 128 * 1024; } catch { }
                 try { client.ReceiveBufferSize = 1024 * 1024; } catch { }
                 client.SendTimeout = 10000;
                 int generation = Interlocked.Increment(ref _generation);
@@ -206,7 +235,16 @@ public sealed class UsbTransport : IDisposable
                     Thread.Sleep(800);
                     continue;
                 }
-                _connected = true;
+                lock (_statsGate)
+                {
+                    _writtenFrames = _lastWritten = 0;
+                    _intervalCount = 0;
+                    _maxWriteMs = 0;
+                    _bytesSentLast = Interlocked.Read(ref _bytesSent);
+                    _statsLastTicks = Environment.TickCount64;
+                    Volatile.Write(ref _sentFps, 0);
+                    _connected = true;
+                }
                 _capture.AddClient();
                 EnqueueJson(_server.BuildHelloJson("ios", "usb"));
                 SetStatus("USB 已连接");
@@ -236,6 +274,8 @@ public sealed class UsbTransport : IDisposable
             byte[] payload = ReadExact(_stream, len);
             if (payload == null) return false;
             string text = Encoding.UTF8.GetString(payload);
+            using var ready = JsonDocument.Parse(text);
+            _flow = new FrameWindow(ready.RootElement.TryGetProperty("frameAck", out var flag) && flag.ValueKind == JsonValueKind.True);
             return text.IndexOf("usb_ready", StringComparison.OrdinalIgnoreCase) >= 0;
         }
         catch
@@ -244,7 +284,7 @@ public sealed class UsbTransport : IDisposable
         }
         finally
         {
-            try { if (_stream != null) _stream.ReadTimeout = 0; } catch { }
+            try { if (_stream != null) _stream.ReadTimeout = System.Threading.Timeout.Infinite; } catch (ObjectDisposedException) { }
         }
     }
 
@@ -284,6 +324,7 @@ public sealed class UsbTransport : IDisposable
                 if (t == null) return;
                 switch (t)
                 {
+                    case "frameAck": _flow.Ack(root.GetProperty("n").GetInt64()); _queueSignal.Set(); break;
                     case "diag": _server.ReportDiag("usb", text); break;
                     case "move": _input.MoveAbsolute(GetDouble(root, "x"), GetDouble(root, "y")); break;
                     case "down":
@@ -311,18 +352,26 @@ public sealed class UsbTransport : IDisposable
     private void OnFrame(FramePacket packet)
     {
         if (!_connected) return;
+        if (packet.Length > 4194304) { Interlocked.Increment(ref _oversize); return; }
         byte[] copy = ArrayPool<byte>.Shared.Rent(packet.Length);
         Buffer.BlockCopy(packet.Jpeg, 0, copy, 0, packet.Length);
         lock (_outbox)
         {
-            var kept = new List<OutMessage>();
-            foreach (var m in _queue)
+            if (!_connected)
             {
-                if (m.Type != TypeJpeg) kept.Add(m);
-                else if (m.Pooled) ArrayPool<byte>.Shared.Return(m.Data);
+                ArrayPool<byte>.Shared.Return(copy);
+                return;
             }
-            _queue.Clear();
-            foreach (var m in kept) _queue.Enqueue(m);
+            for (int i = _queue.Count; i > 0; i--)
+            {
+                var m = _queue.Dequeue();
+                if (m.Type != TypeJpeg) _queue.Enqueue(m);
+                else
+                {
+                    Interlocked.Increment(ref _droppedFrames);
+                    if (m.Pooled) ArrayPool<byte>.Shared.Return(m.Data);
+                }
+            }
             _queue.Enqueue(new OutMessage { Type = TypeJpeg, Data = copy, Length = packet.Length, Pooled = true });
             while (_queue.Count > 4)
             {
@@ -357,7 +406,13 @@ public sealed class UsbTransport : IDisposable
             while (_connected)
             {
                 OutMessage msg = null;
-                lock (_outbox) { if (_queue.Count > 0) msg = _queue.Dequeue(); }
+                var window = _flow;
+                lock (_outbox)
+                {
+                    if (_queue.Count > 0 && (_queue.Peek().Type != TypeJpeg || !window.Full))
+                        msg = _queue.Dequeue();
+                }
+                if (msg?.Type == TypeJpeg && window.Active) window.Sent();
                 if (msg == null) break;
                 bool ok = WriteMessage(msg.Type, msg.Data, msg.Length);
                 if (msg.Pooled) ArrayPool<byte>.Shared.Return(msg.Data);
@@ -395,7 +450,18 @@ public sealed class UsbTransport : IDisposable
                 stream.Write(frame, 0, 5 + len);
                 stream.Flush();
                 double writeMs = (Stopwatch.GetTimestamp() - sw) * 1000.0 / Stopwatch.Frequency;
-                if (writeMs > _maxWriteMs) _maxWriteMs = writeMs;
+                lock (_statsGate)
+                {
+                    if (writeMs > _maxWriteMs) _maxWriteMs = writeMs;
+                    if (type == TypeJpeg)
+                    {
+                        ++_writtenFrames;
+                        long finish = Stopwatch.GetTimestamp();
+                        if (_lastWritten != 0 && _intervalCount < _sendIntervals.Length)
+                            _sendIntervals[_intervalCount++] = Stopwatch.GetElapsedTime(_lastWritten, finish).TotalMilliseconds;
+                        _lastWritten = finish;
+                    }
+                }
                 Interlocked.Add(ref _bytesSent, len);
                 _server.AddBytes(len);
                 return true;
