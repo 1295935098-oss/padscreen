@@ -31,12 +31,12 @@ def main():
     assert os.environ.get('GITHUB_ACTIONS') == 'true' and qa.SERIAL == 'emulator-5554'
     assert sh("getprop","ro.kernel.qemu").strip() == "1" or sh("getprop","ro.boot.qemu").strip() == "1"
     assert sh("getprop","ro.debuggable").strip() == "1"
-    assert 'rndis0' not in sh('ip','link','show')
     no_tunnel()
     adb("root")
     adb("wait-for-device",timeout=40)
     assert sh("id","-u").strip()=="0"
     try:
+        assert 'rndis0' not in sh('ip','link','show')
         sh("ip","link","add","rndis0","type","dummy")
         sh("ip","link","set","rndis0","up")
         sh("ip","addr","add","192.168.202.1/29","dev","rndis0")
@@ -98,7 +98,7 @@ if __name__ == "__main__":
             qa.snapshot("usb-failure")
             print("Visible app views:", sorted(qa.screen().keys()))
             print(log()[-1100:])
-            print(sh("ip","-4","addr","show","dev","rndis0"))
+            print(adb("logcat","-d","-b","crash")[-700:])
         except Exception:
             pass
         raise

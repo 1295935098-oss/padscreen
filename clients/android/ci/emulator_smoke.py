@@ -171,6 +171,14 @@ def screen():
         # the actual app is always fatal to this test.
         nodes = list(root.iter("node"))
         titles = [n.get("text","").replace("’","'") for n in nodes]
+        if "Viewing full screen" in titles:
+            got_it = next((n for n in nodes if n.get("text","").lower()=="got it" and
+                           n.get("package","") in {"android","com.android.systemui"}), None)
+            if got_it is not None:
+                print("Acknowledging Android first-use fullscreen hint", flush=True)
+                bounds_tap(got_it.attrib)
+                time.sleep(.8)
+                return {}
         if any("PadScreen isn't responding" in t for t in titles):
             raise AssertionError("Application ANR")
         if "Process system isn't responding" in titles:
@@ -299,6 +307,9 @@ def main():
     eventually(lambda: sessions == 2, "automatic reconnect while streaming")
     verify_frame("06-reconnected")
     print("PASS cable tunnel loss and in-stream re-pair", flush=True)
+    # First-run Android can place its immersive tutorial above the back key.
+    # Only acknowledge the system tutorial; don't dismiss application errors.
+    screen()
     sh("input","keyevent","KEYCODE_BACK")
     node("wireTab")
     time.sleep(4)

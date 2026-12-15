@@ -228,6 +228,7 @@ jobs:
       contents: write
     env:
       ANDROID_SERIAL: emulator-5554
+      LANG: C.UTF-8
       CHECK_TETHER: ${{ inputs.simulated_tether }}
       DRAFT_TAG: padscreen-android-v11-ci-20261215
     steps:
