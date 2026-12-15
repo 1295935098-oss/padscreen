@@ -134,7 +134,7 @@ adb install -r clients/android/app/build/outputs/apk/debug/app-debug.apk
 
 使用 workflow_dispatch 手动触发。环境为 Ubuntu 24.04、JDK 17、Android SDK 35、Gradle 8.7。
 
-1. 留空 signed_sha256 运行 12 项连接测试和 assembleRelease，核对包名、版本、对齐与调试标记。未签名 APK 写入本次私有草稿，文件名包含源代码提交前十位和构建尝试次数。重复运行同一提交时请另存产物以免重名。
+1. 留空 signed_sha256 运行 13 项连接测试和 assembleRelease，核对包名、版本、对齐与调试标记。未签名 APK 写入本次私有草稿，文件名包含源代码提交前十位和构建尝试次数。重复运行同一提交时请另存产物以免重名。
 2. 交付采用离线签名。把签名包命名为 PadScreen-v11-提交前十位-signed.apk 并上传至同一草稿。仓库只包含公开的签名证书指纹。
 3. 同一分支再手动传入 signed_sha256 可触发验签、安装和安卓模拟器回归测试。模拟器使用测试电脑、合成画面和临时转发通道。USB 共享另用隔离的本地套接字做单元测试，无法替代不同厂牌设备的物理线缆测试。
 

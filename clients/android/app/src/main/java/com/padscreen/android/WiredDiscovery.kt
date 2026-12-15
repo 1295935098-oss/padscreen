@@ -100,8 +100,16 @@ object WiredDiscovery {
             if (!attached(link)) return@withContext null
             val http = base.onWire(link)
             val candidates = link.candidates(previous)
+            // A stable DHCP lease needs only one request, without waiting for
+            // unrelated candidate timeouts. Skip the previous IP if it just failed.
+            val hasExactLease = link.containsPeer(previous)
+            if (hasExactLease) {
+                val last = WiredTarget(previous, port, link)
+                if (matches(http, last) && attached(link)) return@withContext last
+                if (!isActive || !attached(link)) return@withContext null
+            }
             val found = AtomicReference<WiredTarget?>(null)
-            val next = AtomicInteger(0)
+            val next = AtomicInteger(if (hasExactLease) 1 else 0)
             val detached = java.util.concurrent.atomic.AtomicBoolean(false)
             coroutineScope {
                 repeat(minOf(PARALLEL, candidates.size)) {
@@ -136,7 +144,6 @@ object WiredDiscovery {
     suspend fun rediscover(old: WiredTarget): WiredTarget? {
         if (old.link == null) return adb(old.port)
         val active = links()
-        if (old.link in active && confirm(old)) return old
         for (link in active) tether(link, old.port, old.host)?.let { return it }
         return null
     }

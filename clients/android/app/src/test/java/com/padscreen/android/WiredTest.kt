@@ -139,6 +139,18 @@ class WiredTest {
         return link()!!.copy(name = NetworkInterface.getByInetAddress(local).name, local = local, prefix = 29)
     }
 
+    @Test fun rememberedLeaseIsConfirmedBeforeAnyOtherPeer() = runBlocking {
+        val usb = syntheticUsb()
+        MockWebServer().use { server ->
+            server.start(InetAddress.getByName("127.0.0.4"), 0)
+            server.enqueue(MockResponse().setBody(info(server.port)))
+            val peer = WiredDiscovery.tether(usb, server.port, "127.0.0.4")
+            assertEquals(WiredTarget("127.0.0.4", server.port, usb), peer)
+            assertEquals(1, server.requestCount)
+            assertEquals("/api/info", server.takeRequest().path)
+        }
+    }
+
     @Test fun discoveryAndFrameConnectionUseSameBoundLink() = runBlocking {
         val usb = syntheticUsb()
         MockWebServer().use { server ->

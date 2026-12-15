@@ -121,13 +121,13 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
         allowAuto = savedInstanceState?.getBoolean("allowAuto") ?: true
         navigating = savedInstanceState?.getBoolean("stream") ?: false
         select(savedInstanceState?.getBoolean("wired") ?: true)
-        remember.isChecked = savedInstanceState?.getBoolean("remember") ?: true
+        remember.isChecked = prefs.rememberWired
         usbTab.setOnClickListener { changeMode(true) }
         manualTab.setOnClickListener { changeMode(false) }
         tether.setOnClickListener { openTetherSettings() }
         remember.setOnCheckedChangeListener { _, checked ->
+            prefs.rememberWired = checked
             if (!checked) {
-                WiredMode.values().forEach(prefs::forgetWire)
                 allowAuto = false
                 if (!editing) fillPin("")
             }
@@ -174,7 +174,6 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
         outState.putBoolean("suppress", suppressUntilDetached)
         outState.putBoolean("attached", wasAttached)
         outState.putBoolean("allowAuto", allowAuto)
-        outState.putBoolean("remember", remember.isChecked)
         super.onSaveInstanceState(outState)
     }
 
@@ -391,8 +390,8 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
         if (!keepError) hideError()
         status.text = getString(R.string.wire_found, target.label(), target.host)
         detail.setText(R.string.wire_pair)
-        val saved = prefs.wiredPin(target.mode)
-        if (!editing && remember.isChecked && port.text.toString() == prefs.wiredPort.toString()) {
+        val saved = prefs.wiredPin(target.mode, target.port)
+        if (!editing && remember.isChecked) {
             fillPin(saved)
         }
         val requested = userRequested || connectWhenReady

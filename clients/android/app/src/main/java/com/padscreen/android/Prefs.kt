@@ -33,6 +33,16 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean("wired.last", false)
         set(value) { prefs.edit().putBoolean("wired.last", value).apply() }
 
+    var rememberWired: Boolean
+        get() = prefs.getBoolean("wired.remember", true)
+        set(value) {
+            val edit = prefs.edit().putBoolean("wired.remember", value)
+            if (!value) WiredMode.values().forEach {
+                edit.remove("wired.pin." + it.name).remove("wired.pinPort." + it.name)
+            }
+            edit.apply()
+        }
+
     var tetherHost: String
         get() = prefs.getString("wired.lease", "").orEmpty()
         set(value) { prefs.edit().putString("wired.lease", value).apply() }
@@ -42,19 +52,23 @@ class Prefs(context: Context) {
             ?: AddressParser.DEFAULT_PORT
         set(value) { prefs.edit().putInt("wired.port", value).apply() }
 
-    fun wiredPin(mode: WiredMode): String =
-        prefs.getString("wired.pin." + mode.name, "").orEmpty()
+    fun wiredPin(mode: WiredMode, port: Int): String {
+        if (!rememberWired || prefs.getInt("wired.pinPort." + mode.name, 0) != port) return ""
+        return prefs.getString("wired.pin." + mode.name, "").orEmpty()
+    }
 
     fun rememberWire(target: WiredTarget, pin: String, remember: Boolean) {
         val edit = prefs.edit().putBoolean("wired.last", true).putInt("wired.port", target.port)
         if (target.link != null) edit.putString("wired.lease", target.host)
         val key = "wired.pin." + target.mode.name
-        if (remember) edit.putString(key, pin) else edit.remove(key)
+        val portKey = "wired.pinPort." + target.mode.name
+        if (remember && rememberWired) edit.putString(key, pin).putInt(portKey, target.port)
+        else edit.remove(key).remove(portKey)
         edit.apply()
     }
 
     fun forgetWire(mode: WiredMode) {
-        prefs.edit().remove("wired.pin." + mode.name).apply()
+        prefs.edit().remove("wired.pin." + mode.name).remove("wired.pinPort." + mode.name).apply()
     }
 
     var touchMode: TouchMode

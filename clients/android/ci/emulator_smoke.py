@@ -297,6 +297,7 @@ def main():
     node("wireStatus","127.0.0.1")
     time.sleep(3.5)
     assert sessions == 5
+    assert node("rememberWire")["checked"] == "false"
     print("PASS remember-PIN opt-out", flush=True)
     assert PACKAGE not in adb("logcat","-d","-b","crash")
     print(f"PASS no application crash. Completed {sessions} synthetic streams.", flush=True)

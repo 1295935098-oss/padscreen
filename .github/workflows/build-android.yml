@@ -172,7 +172,7 @@ jobs:
               total += int(root.get('tests'))
               for case in root.findall('testcase'):
                   print('PASS', case.get('name'))
-          assert total >= 12, total
+          assert total >= 13, total
           print(f'Passed {total} Android unit tests')
           PY
 
