@@ -196,7 +196,7 @@ struct SettingsView: View {
         }
     }
 
-private var selected: MonitorOption? { draft.selected(in: client.monitors) }
+    private var selected: MonitorOption? { draft.selected(in: client.monitors) }
     private var isApplying: Bool { client.settingsApplyState == .applying }
     private var applyDisabled: Bool {
         !client.canApply || isApplying || draft.unavailable || selected == nil
@@ -359,6 +359,13 @@ private var selected: MonitorOption? { draft.selected(in: client.monitors) }
                     banner("这块屏幕当前宽 \(screen.width) 像素。提高推流上限不会放大画面。" +
                            (screen.modes.isEmpty ? "请在 Windows 调整屏幕尺寸。" : "要提高实际分辨率，请选择上方的虚拟屏尺寸。"),
                            color: Theme.warning, icon: "info.circle")
+                } else if let screen = selected, screen.width > draft.settings.maxw, screen.width <= 4096 {
+                    Button("当前上限会缩小画面。点此使用屏幕原尺寸") {
+                        edit { $0.changeLimit(CaptureSettings.maxwOptions.contains(screen.width) ? screen.width : 4096) }
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.accent)
+                    .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("上限只控制传输宽度，画面不会超过源屏尺寸。")
                         .font(.system(size: 12))
@@ -372,6 +379,15 @@ private var selected: MonitorOption? { draft.selected(in: client.monitors) }
                 .foregroundStyle(Theme.accent)
             }
             Divider().background(Color.white.opacity(0.18))
+            if let preview = draft.projectedSize(in: client.monitors) {
+                HStack {
+                    Text("应用后预计画面")
+                    Spacer()
+                    Text(preview.id).monospacedDigit()
+                }
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Theme.textSecondary)
+            }
             HStack {
                 Text("实际收到的画面")
                 Spacer()

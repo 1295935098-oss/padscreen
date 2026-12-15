@@ -5,6 +5,31 @@ import Combine
 import Darwin
 @testable import PadScreen
 
+// Keep framing and all test state on the same actor as the simulated app.
+@MainActor
+private final class TestPeerReader {
+    let peer: NWConnection
+    let decoder = USBPacketReader()
+    let onMessage: ([String: Any]) -> Void
+    init(_ peer: NWConnection, onMessage: @escaping ([String: Any]) -> Void) {
+        self.peer = peer
+        self.onMessage = onMessage
+    }
+    func read() {
+        peer.receive(minimumIncompleteLength: 1, maximumLength: 131072) { [weak self] data, _, end, error in
+            guard let data, error == nil else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.decoder.consume(data) { _, body in
+                    guard let d = (try? JSONSerialization.jsonObject(with:body)) as? [String:Any] else { return }
+                    self.onMessage(d)
+                }
+                if !end { self.read() }
+            }
+        }
+    }
+}
+
 final class RegressionTests: XCTestCase {
     private let displays: [[String: Any]] = [
         ["name":"main", "w":2240,"h":1400,"primary":true],
@@ -69,6 +94,25 @@ final class RegressionTests: XCTestCase {
         XCTAssertNil(StreamWire.integer("1e300"))
         XCTAssertEqual(CaptureSettings.nearestMaxw(Int.min),1280)
         XCTAssertEqual(CaptureSettings.nearestFps(Int.max),120)
+    }
+
+    func testPreviewDistinguishesWidthLimitAndVirtualMode() {
+        let list = StreamWire.monitors(displays)
+        var edit = DisplayDraft(CaptureSettings(maxw: 2560, mode: .extend, display: "vdd"), monitors: list)
+        XCTAssertEqual(edit.projectedSize(in: list), PixelSize(1920, 1080))
+        edit.chooseModeSize(PixelSize(2560,1600), monitors: list)
+        XCTAssertEqual(edit.projectedSize(in: list), PixelSize(2560, 1600))
+        var wide = list
+        wide[2] = MonitorOption(name: "vdd", label: "", width: 2560, height: 1600,
+                                isPrimary: false, isVirtual: true, hz: 60, modes: list[2].modes)
+        edit.changeLimit(1920)
+        XCTAssertEqual(edit.projectedSize(in: wide), PixelSize(1920, 1200))
+        edit.changeLimit(2560)
+        XCTAssertEqual(edit.projectedSize(in: wide), PixelSize(2560, 1600))
+        XCTAssertNil(edit.request(monitors: wide, rid: 9)?["virtualMode"])
+        edit.changeMode(.mirror, monitors: wide)
+        XCTAssertEqual(edit.projectedSize(in: wide), PixelSize(2240, 1400))
+        XCTAssertNil(edit.projectedSize(in: []))
     }
 
     func testStallDetection() {
@@ -249,7 +293,6 @@ final class RegressionTests: XCTestCase {
         defer { peer.cancel() }
         let jpeg = self.jpeg(width:2560,height:1440)
         let small = self.jpeg(width:1920,height:1080)
-        let decoder = USBPacketReader()
         let list = displays
         var confirmed = false
         func send(_ t: UInt8, _ data: Data) {
@@ -262,58 +305,49 @@ final class RegressionTests: XCTestCase {
         func json(_ message: [String:Any]) {
             if let data = try? JSONSerialization.data(withJSONObject:message) { send(1,data) }
         }
-        @MainActor @Sendable func consume(_ data: Data, end: Bool) {
-                decoder.consume(data) { _, body in
-                    guard let d = (try? JSONSerialization.jsonObject(with:body)) as? [String:Any] else { return }
-                    switch d["t"] as? String {
-                    case "usb_ready":
-                        json(["t":"hello","features":["displayModes":true],"monitors":list,"monitor":"main",
-                              "settings":["fps":120,"maxw":4096,"quality":80,"mode":"mirror"]])
-                    case "settings":
-                        guard let rid = d["rid"] as? Int else { XCTFail(); return }
-                        XCTAssertEqual(d["display"] as? String,"vdd")
-                        XCTAssertEqual(d["fps"] as? Int,120)
-                        if confirmed {
-                            XCTAssertNil(d["virtualMode"])
-                            XCTAssertEqual(d["maxw"] as? Int,1920)
-                            json(["t":"settings_ack","rid":rid,"ok":true,"display":"vdd","mode":"extend","fps":120,
-                                  "quality":80,"maxw":1920,"sw":2560,"sh":1440,"w":1920,"h":1080,"confirm":""])
-                            send(2,jpeg)
-                            DispatchQueue.main.asyncAfter(deadline:.now()+0.3) {
-                                XCTAssertTrue(client.waitingForPicture)
-                                XCTAssertEqual(client.settingsApplyState,.applying)
-                                send(2,small)
-                            }
-                            return
-                        }
-                        XCTAssertEqual(d["maxw"] as? Int,2560)
-                        json(["t":"settings_ack","rid":rid-1,"ok":false])
-                        json(["t":"settings_ack","rid":rid,"ok":true,"display":"vdd","mode":"extend","fps":120,
-                              "quality":80,"maxw":2560,"sw":2560,"sh":1440,"confirm":"trial"])
+        let reader = TestPeerReader(peer) { d in
+            switch d["t"] as? String {
+            case "usb_ready":
+                json(["t":"hello","features":["displayModes":true],"monitors":list,"monitor":"main",
+                      "settings":["fps":120,"maxw":4096,"quality":80,"mode":"mirror"]])
+            case "settings":
+                guard let rid = d["rid"] as? Int else { XCTFail(); return }
+                XCTAssertEqual(d["display"] as? String,"vdd")
+                XCTAssertEqual(d["fps"] as? Int,120)
+                if confirmed {
+                    XCTAssertNil(d["virtualMode"])
+                    XCTAssertEqual(d["maxw"] as? Int,1920)
+                    json(["t":"settings_ack","rid":rid,"ok":true,"display":"vdd","mode":"extend","fps":120,
+                          "quality":80,"maxw":1920,"sw":2560,"sh":1440,"w":1920,"h":1080,"confirm":""])
+                    send(2,jpeg)
+                    DispatchQueue.main.asyncAfter(deadline:.now()+0.3) {
+                        XCTAssertTrue(client.waitingForPicture)
+                        XCTAssertEqual(client.settingsApplyState,.applying)
                         send(2,small)
-                        DispatchQueue.main.asyncAfter(deadline:.now()+0.35) {
-                            XCTAssertFalse(confirmed)
-                            send(2,jpeg)
-                        }
-                    case "confirm_display":
-                        XCTAssertEqual(d["w"] as? Int,2560)
-                        XCTAssertEqual(d["h"] as? Int,1440)
-                        XCTAssertEqual(d["confirm"] as? String,"trial")
-                        confirmed = true
-                        json(["t":"display_confirmed","rid":d["rid"] as? Int ?? -1,"ok":true])
-                    default: break
                     }
+                    return
                 }
-                if !end { read() }
-        }
-        @MainActor @Sendable func read() {
-            peer.receive(minimumIncompleteLength:1,maximumLength:131072) { data,_,end,error in
-                guard let data, error == nil else { return }
-                DispatchQueue.main.async { consume(data, end: end) }
+                XCTAssertEqual(d["maxw"] as? Int,2560)
+                json(["t":"settings_ack","rid":rid-1,"ok":false])
+                json(["t":"settings_ack","rid":rid,"ok":true,"display":"vdd","mode":"extend","fps":120,
+                      "quality":80,"maxw":2560,"sw":2560,"sh":1440,"confirm":"trial"])
+                send(2,small)
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.35) {
+                    XCTAssertFalse(confirmed)
+                    send(2,jpeg)
+                }
+            case "confirm_display":
+                XCTAssertEqual(d["w"] as? Int,2560)
+                XCTAssertEqual(d["h"] as? Int,1440)
+                XCTAssertEqual(d["confirm"] as? String,"trial")
+                confirmed = true
+                json(["t":"display_confirmed","rid":d["rid"] as? Int ?? -1,"ok":true])
+            default: break
             }
         }
+        defer { withExtendedLifetime(reader) {} }
         peer.start(queue:.main)
-        read()
+        reader.read()
         wait(for:[hello],timeout:10)
         var draft = DisplayDraft(client.captureSettings,monitors:client.monitors)
         draft.changeMode(.extend,monitors:client.monitors)

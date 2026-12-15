@@ -229,7 +229,8 @@ public sealed class MainForm : Form
             Text = "把平板变成 Windows 的第二块屏",
             Font = new Font("Microsoft YaHei UI", 8.8F),
             ForeColor = Palette.Muted,
-            AutoSize = true,
+            AutoSize = false,
+            AutoEllipsis = true,
             BackColor = Color.Transparent,
             Location = new Point(82, 44)
         };
@@ -260,6 +261,8 @@ public sealed class MainForm : Form
         {
             _servicePill.Location = new Point(header.Width - 152, 25);
             version.Location = new Point(header.Width - 142 - version.Width, 58);
+            _headerSub.Size = new Size(Math.Max(1, Math.Min(_servicePill.Left, version.Left) - _headerSub.Left - 8),
+                _headerSub.Font.Height + 4);
         };
         header.Resize += place;
         place(null, EventArgs.Empty);
@@ -473,7 +476,7 @@ public sealed class MainForm : Form
         grid.Controls.Add(_modeCombo, 1, 1);
         grid.Controls.Add(MakeFieldLabel("帧率"), 2, 1);
         grid.Controls.Add(_fpsCombo, 3, 1);
-        grid.Controls.Add(MakeFieldLabel("分辨率"), 0, 2);
+        grid.Controls.Add(MakeFieldLabel("推流上限"), 0, 2);
         grid.Controls.Add(_widthCombo, 1, 2);
         grid.Controls.Add(MakeFieldLabel("JPEG 画质"), 2, 2);
         grid.Controls.Add(qualityPanel, 3, 2);
@@ -707,10 +710,18 @@ public sealed class MainForm : Form
         int clients = _lastStats != null ? _lastStats.Clients : _server.ClientCount + (_usb != null && _usb.IsConnected ? 1 : 0);
         _statsLabel.Text = clients + " 台设备 · " + RateLabel() + " · " + Fmt(_lastStats != null ? _lastStats.Mbps : 0, 1) + " Mbps";
         string channel = _usb != null && _usb.IsConnected ? "USB 数据线" : (_server.IsRunning ? "Wi‑Fi / 网络" : "未连接");
-        if (_lastStats != null)
-            _headerSub.Text = "当前 " + channel + " · " + _capture.Backend + " " + _lastStats.Width + "×" + _lastStats.Height + " · 画质 " + _lastStats.Quality + " · 编码 " + Fmt(_lastStats.EncodeMs, 1) + " ms";
-        else if (_current != null)
-            _headerSub.Text = "当前 " + channel + " · 目标 " + Math.Min(_capture.MaxWidth, _current.Bounds.Width) + "px · " + _capture.TargetFps + " FPS";
+        var source = _capture.Monitor;
+        if (source != null)
+        {
+            string original = "源屏 " + source.Bounds.Width + "×" + source.Bounds.Height;
+            var stats = _lastStats;
+            if (clients > 0 && stats != null && stats.Width > 0 && stats.Height > 0)
+                _headerSub.Text = channel + " · " + original + " · 推流 " + stats.Width + "×" + stats.Height
+                    + " · " + _capture.Backend + " · 编码 " + Fmt(stats.EncodeMs, 1) + " ms";
+            else
+                _headerSub.Text = channel + " · " + original + " · 预计 " + _server.ExpectedStreamWidth + "×"
+                    + _server.ExpectedStreamHeight + " · " + _capture.TargetFps + " FPS";
+        }
         if (_usb != null && _usb.IsConnected)
         {
             _servicePill.TextValue = "USB 已连接";

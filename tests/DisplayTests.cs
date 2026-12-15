@@ -126,6 +126,29 @@ class Test
         rig.OnApply=null;
         server.Dispose();
         Assert(rig.writes==6 && rig.secondary.Bounds.Width==1920 && !Good(Resize(13)), "rollback on exit and no late writes");
+        // Keep the real timer running on an isolated fake adapter. No call to
+        // ChangeDisplaySettingsExW is made by this part of the test.
+        using(var retryCapture=new CaptureEngine())
+        using(var timerServer=new WebServer(retryCapture,new InputController {Enabled=false}) { Screens=rig })
+        using(var received=new ManualResetEventSlim())
+        {
+            retryCapture.SetMonitor(rig.secondary);
+            retryCapture.MaxWidth=1920;
+            timerServer.UsbControl=message=>
+            {
+                var response=Read(message);
+                if(response.GetProperty("t").GetString()=="display_reverted" && response.GetProperty("rid").GetInt32()==14)
+                    received.Set();
+            };
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            var trial=Read(timerServer.ApplyClientSettings(Json(new {rid=14,mode="extend",display="virtual",maxw=2560,
+                virtualMode=new {fromW=1920,fromH=1080,w=2560,h=1600}})));
+            Assert(Good(trial) && rig.secondary.Bounds.Width==2560 && timerServer.ExpectedStreamHeight==1600,"real timer trial");
+            Assert(received.Wait(25000),"real timer failed to fire");
+            Assert(clock.ElapsedMilliseconds>=14800 && timerServer.CurrentMaxWidth==1920 && rig.writes==8 &&
+                ScreenSize.Of(rig.secondary)==new ScreenSize(1920,1080),"wrong timer rollback");
+            Console.WriteLine($"PASS: no-confirmation timeout restored fake 2560x1600 to 1920x1080 after {clock.ElapsedMilliseconds} ms.");
+        }
         var flow=new FrameWindow();
         flow.Sent();flow.Sent();Thread.Sleep(530);
         Assert(!flow.Full && !flow.Active,"compat fallback");

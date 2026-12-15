@@ -94,6 +94,17 @@ struct DisplayDraft: Equatable {
         list.first { $0.name == settings.display && $0.isPrimary == (settings.mode == .mirror) }
     }
 
+    // Use the same proportional scaling and midpoint rounding as CaptureEngine.
+    // A larger cap cannot manufacture pixels on a smaller source display.
+    func projectedSize(in list: [MonitorOption]) -> PixelSize? {
+        guard !unavailable, let screen = selected(in: list) else { return nil }
+        let source = virtualSize ?? PixelSize(screen.width, screen.height)
+        guard source.width > 0, source.height > 0 else { return nil }
+        let width = min(source.width, settings.maxw)
+        let height = (Double(width) * Double(source.height) / Double(source.width)).rounded(.toNearestOrEven)
+        return PixelSize(width, max(1, Int(height)))
+    }
+
     mutating func changeMode(_ mode: CaptureMode, monitors: [MonitorOption]) {
         edited.insert("display")
         settings.mode = mode
