@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   build:
-    name: Build PadScreen Android debug APK
+    name: Test and build PadScreen Android v11
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -43,6 +43,9 @@ jobs:
             "clients/android/app/src/main/java/com/padscreen/android/Protocol.kt"
             "clients/android/app/src/main/java/com/padscreen/android/Prefs.kt"
             "clients/android/app/src/main/java/com/padscreen/android/AddressParser.kt"
+            "clients/android/app/src/main/java/com/padscreen/android/WiredDiscovery.kt"
+            "clients/android/app/src/main/java/com/padscreen/android/WiredLink.kt"
+            "clients/android/app/src/test/java/com/padscreen/android/WiredTest.kt"
             "clients/android/app/src/main/java/com/padscreen/android/PadScreenApp.kt"
             "clients/android/app/src/main/res/layout/activity_connect.xml"
             "clients/android/app/src/main/res/layout/activity_stream.xml"
@@ -139,13 +142,27 @@ jobs:
           gradle-version: "8.7"
           cache-disabled: true
 
-      - name: Build debug APK
+      - name: Run wired connection tests and compile release APK
         working-directory: clients/android
         shell: bash
         run: |
           set -o pipefail
           gradle --version
-          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+          gradle testDebugUnitTest assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as E
+          suites = list(Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
+          total = 0
+          for suite in suites:
+              root = E.parse(suite).getroot()
+              assert sum(int(root.get(key,0)) for key in ['skipped','failures','errors']) == 0
+              total += int(root.get('tests'))
+              for case in root.findall('testcase'):
+                  print('PASS', case.get('name'))
+          assert total >= 10, total
+          print(f'Passed {total} Android unit tests')
+          PY
 
       - name: Verify and stage APK
         working-directory: clients/android
@@ -154,32 +171,33 @@ jobs:
           set -euo pipefail
           pwd
           ls -la app/build/outputs 2>/dev/null || true
-          APK=$(find "$GITHUB_WORKSPACE/clients/android/app/build/outputs" -name '*.apk' -print -quit)
+          APK=app/build/outputs/apk/release/app-release-unsigned.apk
           if [[ -z "$APK" || ! -f "$APK" ]]; then
-            echo "::error::assembleDebug did not produce an APK"
+            echo "::error::assembleRelease did not produce an APK"
             find app/build/outputs -maxdepth 4 -type f || true
             exit 1
           fi
           echo "built: $APK"
-          cp "$APK" PadScreen-android-debug.apk
-          ls -lh PadScreen-android-debug.apk
-          sha256sum PadScreen-android-debug.apk
+          sha256sum "$APK"
           tools="$ANDROID_HOME/build-tools/35.0.0"
-          "$tools/apksigner" verify --verbose --print-certs PadScreen-android-debug.apk
-          "$tools/aapt" dump badging PadScreen-android-debug.apk > badging.txt
+          "$tools/zipalign" -c -P 16 4 "$APK"
+          "$tools/aapt" dump badging "$APK" > badging.txt
           head -n 8 badging.txt
-          grep -Fq "package: name='com.padscreen.android' versionCode='9' versionName='1.0.9'" badging.txt
+          grep -Fq "package: name='com.padscreen.android' versionCode='11' versionName='1.0.11'" badging.txt
+          grep -Fq "sdkVersion:'26'" badging.txt
+          grep -Fq "targetSdkVersion:'35'" badging.txt
+          if grep -q 'application-debuggable' badging.txt; then exit 1; fi
 
-      - name: Store build in private v9 draft
+      - name: Store release build for offline signing in private v11 draft
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          DRAFT_TAG: padscreen-v9-ci-20261215
+          DRAFT_TAG: padscreen-android-v11-ci-20261215
         run: |
           set -euo pipefail
           test "$(gh repo view "$GITHUB_REPOSITORY" --json isPrivate --jq .isPrivate)" = true
           test "$(gh release view "$DRAFT_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
-          cp "clients/android/PadScreen-android-debug.apk" "PadScreen-v9-android-debug.apk"
-          test -s "PadScreen-v9-android-debug.apk"
-          python3 -c "import hashlib;print(hashlib.sha256(open('PadScreen-v9-android-debug.apk','rb').read()).hexdigest(), 'PadScreen-v9-android-debug.apk')"
-          gh release upload "$DRAFT_TAG" "PadScreen-v9-android-debug.apk" --repo "$GITHUB_REPOSITORY"
+          out="PadScreen-v11-${GITHUB_SHA:0:10}-${GITHUB_RUN_ATTEMPT}-unsigned.apk"
+          cp clients/android/app/build/outputs/apk/release/app-release-unsigned.apk "$out"
+          sha256sum "$out"
+          gh release upload "$DRAFT_TAG" "$out" --repo "$GITHUB_REPOSITORY"

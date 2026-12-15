@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/connectRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg"
@@ -11,7 +12,7 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:paddingStart="@dimen/screen_padding"
-        android:paddingTop="32dp"
+        android:paddingTop="24dp"
         android:paddingEnd="@dimen/screen_padding"
         android:paddingBottom="28dp">
 
@@ -50,107 +51,88 @@
                     android:layout_marginTop="2dp"
                     android:letterSpacing="0.18"
                     android:text="@string/brand_subtitle"
-                    android:textColor="@color/dim"
+                    android:textColor="@color/muted"
                     android:textSize="10sp" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- 标题 -->
+
         <TextView
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="26dp"
-            android:text="@string/connect_headline_1"
+            android:layout_marginTop="22dp"
+            android:text="@string/connect_card_title"
             android:textColor="@color/text"
-            android:textSize="34sp"
+            android:textSize="28sp"
             android:textStyle="bold" />
 
-        <TextView
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="@string/connect_headline_2"
-            android:textColor="@color/accent"
-            android:textSize="34sp"
-            android:textStyle="bold" />
+            android:orientation="horizontal"
+            android:layout_marginTop="18dp"
+            android:background="@drawable/bg_seg_track"
+            android:padding="4dp">
+            <TextView
+                android:id="@+id/wireTab"
+                style="@style/Style.PadScreen.SegButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:layout_weight="1"
+                android:textStyle="bold"
+                android:text="@string/tab_usb" />
+            <TextView
+                android:id="@+id/manualTab"
+                style="@style/Style.PadScreen.SegButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:layout_weight="1"
+                android:textStyle="bold"
+                android:text="@string/tab_manual" />
+        </LinearLayout>
 
-        <TextView
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:lineSpacingMultiplier="1.45"
-            android:text="@string/connect_lede"
-            android:textColor="@color/muted"
-            android:textSize="14sp" />
-
-        <!-- 特性标签 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:orientation="horizontal">
-
-            <TextView
-                style="@style/Style.PadScreen.Chip"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="8dp"
-                android:text="@string/feature_lan" />
-
-            <TextView
-                style="@style/Style.PadScreen.Chip"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="8dp"
-                android:text="@string/feature_touch" />
-
-            <TextView
-                style="@style/Style.PadScreen.Chip"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/feature_no_cloud" />
-        </LinearLayout>
-
-        <!-- 连接卡片 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
             android:background="@drawable/bg_card"
             android:orientation="vertical"
-            android:padding="20dp">
-
-            <LinearLayout
+            android:padding="18dp">
+            <TextView
+                android:id="@+id/wireStatus"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    style="@style/Style.PadScreen.CardTitle"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/connect_card_title" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_badge"
-                    android:paddingStart="10dp"
-                    android:paddingTop="5dp"
-                    android:paddingEnd="10dp"
-                    android:paddingBottom="5dp"
-                    android:text="@string/connect_card_badge"
-                    android:textColor="@color/green"
-                    android:textSize="10.5sp" />
-            </LinearLayout>
-
+                android:accessibilityLiveRegion="polite"
+                android:lineSpacingExtra="3dp"
+                android:text="@string/wire_waiting"
+                android:textColor="@color/accent"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/wireDetail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:lineSpacingExtra="4dp"
+                android:text="@string/wire_help"
+                android:textColor="@color/text_soft"
+                android:textSize="13sp" />
+            <TextView
+                android:id="@+id/openTether"
+                style="@style/Style.PadScreen.GhostButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:minHeight="48dp"
+                android:text="@string/tether_settings" />
             <TextView
                 style="@style/Style.PadScreen.Label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="20dp"
+                android:id="@+id/hostLabel"
+                android:layout_marginTop="16dp"
                 android:text="@string/label_host" />
 
             <LinearLayout
@@ -159,6 +141,16 @@
                 android:layout_marginTop="8dp"
                 android:orientation="horizontal">
 
+                <TextView
+                    android:id="@+id/portHint"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_vertical"
+                    android:textSize="13sp"
+                    android:textColor="@color/muted"
+                    android:text="@string/wire_port" />
+
                 <EditText
                     android:id="@+id/hostInput"
                     style="@style/Style.PadScreen.Input"
@@ -166,6 +158,7 @@
                     android:layout_height="@dimen/input_height"
                     android:layout_weight="1"
                     android:hint="@string/hint_host"
+                    android:textColorHint="@color/muted"
                     android:imeOptions="actionNext"
                     android:importantForAutofill="no"
                     android:inputType="textUri"
@@ -174,11 +167,13 @@
                 <EditText
                     android:id="@+id/portInput"
                     style="@style/Style.PadScreen.Input"
-                    android:layout_width="86dp"
+                    android:layout_width="98dp"
                     android:layout_height="@dimen/input_height"
                     android:layout_marginStart="8dp"
+                    android:contentDescription="@string/label_port"
                     android:fontFamily="monospace"
                     android:hint="@string/hint_port"
+                    android:textColorHint="@color/muted"
                     android:imeOptions="actionNext"
                     android:importantForAutofill="no"
                     android:inputType="number"
@@ -201,27 +196,35 @@
                 android:layout_marginTop="8dp"
                 android:fontFamily="monospace"
                 android:hint="@string/hint_pin"
+                android:saveEnabled="false"
                 android:imeOptions="actionDone"
                 android:importantForAutofill="no"
-                android:inputType="number"
-                android:letterSpacing="0.5"
+                android:inputType="numberPassword"
+                android:letterSpacing="0.18"
+                android:textColorHint="@color/muted"
                 android:maxLength="4"
                 android:maxLines="1"
-                android:textSize="22sp" />
+                android:textSize="20sp" />
 
-            <TextView
-                style="@style/Style.PadScreen.Hint"
+
+            <CheckBox
+                android:id="@+id/rememberWire"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:text="@string/connection_hint" />
+                android:minHeight="48dp"
+                android:layout_marginTop="4dp"
+                android:text="@string/remember_usb"
+                android:checked="true"
+                android:buttonTint="@color/accent"
+                android:textColor="@color/text_soft"
+                android:textSize="13sp" />
 
             <TextView
                 android:id="@+id/connectButton"
                 style="@style/Style.PadScreen.PrimaryButton"
                 android:layout_width="match_parent"
                 android:layout_height="@dimen/button_height"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="8dp"
                 android:text="@string/connect_button" />
 
             <ProgressBar
@@ -246,105 +249,24 @@
                 android:textSize="12.5sp"
                 android:visibility="gone" />
 
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginTop="20dp"
-                android:background="@color/line_soft" />
 
-            <!-- 三步说明 -->
-            <LinearLayout
+            <TextView
+                android:id="@+id/connectionNotes"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
-                android:orientation="vertical">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="19dp"
-                        android:layout_height="19dp"
-                        android:background="@drawable/bg_num"
-                        android:gravity="center"
-                        android:text="1"
-                        android:textColor="@color/accent"
-                        android:textSize="10sp" />
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="9dp"
-                        android:layout_weight="1"
-                        android:lineSpacingMultiplier="1.35"
-                        android:text="@string/step_1"
-                        android:textColor="@color/dim"
-                        android:textSize="11.5sp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="9dp"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="19dp"
-                        android:layout_height="19dp"
-                        android:background="@drawable/bg_num"
-                        android:gravity="center"
-                        android:text="2"
-                        android:textColor="@color/accent"
-                        android:textSize="10sp" />
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="9dp"
-                        android:layout_weight="1"
-                        android:lineSpacingMultiplier="1.35"
-                        android:text="@string/step_2"
-                        android:textColor="@color/dim"
-                        android:textSize="11.5sp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="9dp"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="19dp"
-                        android:layout_height="19dp"
-                        android:background="@drawable/bg_num"
-                        android:gravity="center"
-                        android:text="3"
-                        android:textColor="@color/accent"
-                        android:textSize="10sp" />
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="9dp"
-                        android:layout_weight="1"
-                        android:lineSpacingMultiplier="1.35"
-                        android:text="@string/step_3"
-                        android:textColor="@color/dim"
-                        android:textSize="11.5sp" />
-                </LinearLayout>
-            </LinearLayout>
+                android:lineSpacingExtra="3dp"
+                android:text="@string/wire_trust"
+                android:textColor="@color/muted"
+                android:textSize="12sp" />
         </LinearLayout>
-
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
             android:gravity="center"
             android:text="@string/connect_footer"
-            android:textColor="@color/hint"
-            android:textSize="10.5sp" />
+            android:textColor="@color/muted"
+            android:textSize="12sp" />
     </LinearLayout>
 </ScrollView>

@@ -6,6 +6,11 @@ import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -56,10 +61,21 @@ class StreamClient(private val appContext: Context) {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val reconnectScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var wiredRetry: Job? = null
+    private var viewerVisible = false
+    private val preferences = Prefs(appContext)
+    var wire: WiredTarget? = null
+        private set
+    var rejectedPin = false
+        private set
+    private var rememberWire = false
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
-        .pingInterval(10, TimeUnit.SECONDS)
+        .pingInterval(5, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .retryOnConnectionFailure(false)
         .build()
 
@@ -134,8 +150,13 @@ class StreamClient(private val appContext: Context) {
 
     // ---------------------------------------------------------------- 连接 / 断开
 
-    fun connect(host: String, port: Int, pin: String, initialSettings: StreamSettings? = null) {
+    fun connect(host: String, port: Int, pin: String, initialSettings: StreamSettings? = null,
+                wired: WiredTarget? = null, remember: Boolean = false) {
+        require(wired == null || (wired.host == host && wired.port == port))
         manualClose = false
+        wire = wired
+        rejectedPin = false
+        rememberWire = remember
         this.host = host
         this.port = port
         this.pin = pin
@@ -163,7 +184,7 @@ class StreamClient(private val appContext: Context) {
 
     /** 连接页“立即重试”/投屏页重连遮罩按钮使用。 */
     fun retryNow() {
-        if (manualClose) return
+        if (manualClose || rejectedPin) return
         reconnectAttempt = 0
         reconnectReason = ""
         mainHandler.removeCallbacks(reconnectRunnable)
@@ -171,7 +192,42 @@ class StreamClient(private val appContext: Context) {
         abandonSocket()
         ensureDecodeExecutor()
         setState(ConnectionState.Connecting)
-        startSocket()
+        resumeSocket()
+    }
+
+    /** Suspend USB rediscovery while hidden. Never try a stale DHCP address on Wi-Fi. */
+    fun setViewerVisible(visible: Boolean) {
+        viewerVisible = visible
+        if (wire == null || manualClose) return
+        if (!visible) {
+            wiredRetry?.cancel()
+            wiredRetry = null
+            mainHandler.removeCallbacks(reconnectRunnable)
+        } else if (webSocket == null && connectedOnce && !rejectedPin &&
+            (state is ConnectionState.Reconnecting || state is ConnectionState.Connecting)) {
+            retryNow()
+        }
+    }
+
+    private fun resumeSocket() {
+        val before = wire
+        if (before == null) {
+            startSocket()
+            return
+        }
+        if (!viewerVisible) return
+        wiredRetry?.cancel()
+        wiredRetry = reconnectScope.launch {
+            val current = WiredDiscovery.rediscover(before)
+            if (manualClose || !viewerVisible || wire !== before) return@launch
+            if (current == null) {
+                scheduleReconnect(appContext.getString(R.string.wire_reconnect))
+                return@launch
+            }
+            wire = current
+            host = current.host
+            startSocket()
+        }
     }
 
     fun disconnect() {
@@ -190,6 +246,9 @@ class StreamClient(private val appContext: Context) {
             }
         }
         setState(ConnectionState.Idle)
+        wire = null
+        pin = ""
+        rejectedPin = false
         shutdownDecodeExecutor()
         frameListener = null
     }
@@ -209,7 +268,8 @@ class StreamClient(private val appContext: Context) {
         }
         lastFrameAt = SystemClock.uptimeMillis()
         hasConnected = false
-        val socket = httpClient.newWebSocket(request, PadSocketListener())
+        val transport = wire?.let { httpClient.onWire(it.link) } ?: httpClient
+        val socket = transport.newWebSocket(request, PadSocketListener())
         webSocket = socket
         mainHandler.removeCallbacks(helloTimeoutRunnable)
         mainHandler.postDelayed(helloTimeoutRunnable, CONNECT_TIMEOUT_MS)
@@ -224,6 +284,8 @@ class StreamClient(private val appContext: Context) {
     }
 
     private fun abandonSocket() {
+        wiredRetry?.cancel()
+        wiredRetry = null
         val socket = webSocket
         webSocket = null
         try {
@@ -233,6 +295,8 @@ class StreamClient(private val appContext: Context) {
     }
 
     private fun cancelScheduledWork() {
+        wiredRetry?.cancel()
+        wiredRetry = null
         mainHandler.removeCallbacks(helloTimeoutRunnable)
         mainHandler.removeCallbacks(livenessRunnable)
         mainHandler.removeCallbacks(reconnectRunnable)
@@ -249,11 +313,12 @@ class StreamClient(private val appContext: Context) {
         if (manualClose) return
         reconnectReason = reason
         reconnectAttempt += 1
-        val delay = backoffMillis(reconnectAttempt)
+        val delay = if (wire != null) minOf(3_000L, backoffMillis(reconnectAttempt))
+            else backoffMillis(reconnectAttempt)
         reconnectAt = SystemClock.uptimeMillis() + delay
         setState(ConnectionState.Reconnecting(reconnectAttempt, delay, reason))
         mainHandler.removeCallbacks(reconnectRunnable)
-        mainHandler.postDelayed(reconnectRunnable, delay)
+        if (wire == null || viewerVisible) mainHandler.postDelayed(reconnectRunnable, delay)
     }
 
     /** 1s → 2s → 4s → 8s → 15s 封顶，与 iOS 客户端一致。 */
@@ -263,7 +328,7 @@ class StreamClient(private val appContext: Context) {
         return table[index]
     }
 
-    private fun handleSocketLost(reason: String) {
+    private fun handleSocketLost(reason: String, denied: Boolean = false) {
         if (manualClose) return
         abandonSocket()
         mainHandler.removeCallbacks(helloTimeoutRunnable)
@@ -277,7 +342,12 @@ class StreamClient(private val appContext: Context) {
 
         // 第一次连接就失败（例如 PIN 错误）不自动重连，直接把原因交给连接页；
         // 曾经连接成功过则进入自动重连，避免网络抖动时要求用户手动重连。
-        if (!hasConnected && !connectedOnce) {
+        if (denied) {
+            rejectedPin = true
+            wire?.let { preferences.forgetWire(it.mode) } ?: run { preferences.pin = "" }
+            pin = ""
+        }
+        if (denied || (!hasConnected && !connectedOnce)) {
             lastError = reason
             setState(ConnectionState.Failed(reason))
             return
@@ -305,7 +375,7 @@ class StreamClient(private val appContext: Context) {
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
             if (this@StreamClient.webSocket !== webSocket) return
             lastFrameAt = SystemClock.uptimeMillis()
-            if (!hasConnected) {
+            if (!hasConnected && wire == null) {
                 mainHandler.post {
                     if (this@StreamClient.webSocket === webSocket) {
                         markConnected()
@@ -326,7 +396,7 @@ class StreamClient(private val appContext: Context) {
             if (this@StreamClient.webSocket !== webSocket) return
             mainHandler.post {
                 if (this@StreamClient.webSocket !== webSocket) return@post
-                handleSocketLost(describeClose(code, reason))
+                handleSocketLost(describeClose(code, reason), code == 1008)
             }
         }
 
@@ -334,7 +404,7 @@ class StreamClient(private val appContext: Context) {
             if (this@StreamClient.webSocket !== webSocket) return
             mainHandler.post {
                 if (this@StreamClient.webSocket !== webSocket) return@post
-                handleSocketLost(readableFailure(t, response))
+                handleSocketLost(readableFailure(t, response), response?.code == 401 || response?.code == 403)
             }
         }
     }
@@ -355,6 +425,11 @@ class StreamClient(private val appContext: Context) {
     }
 
     private fun handleHello(root: JSONObject) {
+        if (wire != null && (root.optInt("proto") != 1 ||
+                root.optString("platform") != "windows" || root.optString("codec") != "jpeg")) {
+            handleSocketLost(appContext.getString(R.string.wire_wrong_peer))
+            return
+        }
         val hello = ProtocolParser.parseHello(root)
         serverName = hello.name
         monitorName = hello.monitorShortName
@@ -371,6 +446,12 @@ class StreamClient(private val appContext: Context) {
 
     private fun markConnected() {
         if (!hasConnected) {
+            wire?.let { preferences.rememberWire(it, pin, rememberWire) } ?: run {
+                preferences.host = host
+                preferences.port = port
+                preferences.pin = pin
+                preferences.lastWired = false
+            }
             hasConnected = true
             connectedOnce = true
             reconnectAttempt = 0
@@ -514,7 +595,7 @@ class StreamClient(private val appContext: Context) {
             if (manualClose || state !is ConnectionState.Reconnecting) return
             abandonSocket()
             ensureDecodeExecutor()
-            startSocket()
+            resumeSocket()
         }
     }
 

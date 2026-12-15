@@ -27,6 +27,36 @@ class Prefs(context: Context) {
             prefs.edit().putString(KEY_PIN, value).apply()
         }
 
+    // Wi-Fi, USB tether and ADB are separate trust decisions. Never take a PIN
+    // entered for one transport and try it against the other two.
+    var lastWired: Boolean
+        get() = prefs.getBoolean("wired.last", false)
+        set(value) { prefs.edit().putBoolean("wired.last", value).apply() }
+
+    var tetherHost: String
+        get() = prefs.getString("wired.lease", "").orEmpty()
+        set(value) { prefs.edit().putString("wired.lease", value).apply() }
+
+    var wiredPort: Int
+        get() = prefs.getInt("wired.port", AddressParser.DEFAULT_PORT).takeIf { it in 1..65535 }
+            ?: AddressParser.DEFAULT_PORT
+        set(value) { prefs.edit().putInt("wired.port", value).apply() }
+
+    fun wiredPin(mode: WiredMode): String =
+        prefs.getString("wired.pin." + mode.name, "").orEmpty()
+
+    fun rememberWire(target: WiredTarget, pin: String, remember: Boolean) {
+        val edit = prefs.edit().putBoolean("wired.last", true).putInt("wired.port", target.port)
+        if (target.link != null) edit.putString("wired.lease", target.host)
+        val key = "wired.pin." + target.mode.name
+        if (remember) edit.putString(key, pin) else edit.remove(key)
+        edit.apply()
+    }
+
+    fun forgetWire(mode: WiredMode) {
+        prefs.edit().remove("wired.pin." + mode.name).apply()
+    }
+
     var touchMode: TouchMode
         get() = TouchMode.fromSaved(prefs.getString(KEY_TOUCH_MODE, null))
         set(value) {
