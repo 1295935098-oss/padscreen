@@ -23,6 +23,7 @@ public sealed class ServerStats
 
 public sealed class WebServer : IDisposable
 {
+    internal static readonly string AppVersion = typeof(WebServer).Assembly.GetName().Version?.ToString(3) ?? "";
     private TcpListener _listener;
     private Thread _acceptThread;
     private volatile bool _running;
@@ -421,7 +422,7 @@ public sealed class WebServer : IDisposable
     internal string BuildInfoJson()
     {
         string transport = UsbConnected ? "usb" : (LinkMode == 1 ? "wired" : "wireless");
-        return "{\"app\":\"PadScreen\",\"version\":\"1.0.0\",\"protocol\":1,"
+        return "{\"app\":\"PadScreen\",\"version\":\"" + AppVersion + "\",\"protocol\":1,"
             + "\"server\":{\"platform\":\"windows\",\"port\":" + Port + "},"
             + "\"transport\":\"" + transport + "\","
             + "\"transports\":[\"websocket\",\"usb\"],\"codec\":\"jpeg\",\"auth\":\"pin\","
@@ -604,7 +605,7 @@ internal sealed class ClientSession
             if (target == "/health")
             {
                 WriteHttp(200, "application/json; charset=utf-8",
-                    "{\"ok\":true,\"app\":\"PadScreen\",\"version\":\"1.0.0\",\"protocol\":1}");
+                    "{\"ok\":true,\"app\":\"PadScreen\",\"version\":\"" + WebServer.AppVersion + "\",\"protocol\":1}");
                 return;
             }
             if (target == "/api/info")

@@ -375,6 +375,8 @@ struct ConnectView: View {
         )
     }
 
+    private static let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+
     private var footer: some View {
         VStack(spacing: 5) {
             HStack(spacing: 5) {
@@ -385,7 +387,7 @@ struct ConnectView: View {
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(Theme.textTertiary)
 
-            Text("PadScreen for iOS / iPadOS 1.0.0")
+            Text("PadScreen for iOS / iPadOS \(Self.appVersion)")
                 .font(.system(size: 10, weight: .regular))
                 .foregroundStyle(Theme.textTertiary.opacity(0.8))
         }
