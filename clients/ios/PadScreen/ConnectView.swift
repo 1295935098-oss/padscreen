@@ -11,7 +11,7 @@ struct ConnectView: View {
     @State private var pin = ""
     @State private var errorText: String?
     @State private var didLoadSavedValues = false
-    @Environment(\.scenePhase) private var scenePhase
+    @State private var autoConnectWork: DispatchWorkItem?
     @FocusState private var focusedField: Field?
 
     private enum Field: Hashable {
@@ -41,20 +41,21 @@ struct ConnectView: View {
             }
         }
         .onAppear {
-            client.startUSB()
+            if client.state.isConnected { onConnected(); return }
+            client.startUSB(automatic: true)
             loadSavedValuesIfNeeded()
-            // 大品牌无线副屏（Sidecar/Duet/Spacedesk）都是“上次设备直接重连”。
-            // 给 USB 一点时间先抢到连接；没有 USB 时再自动走 Wi-Fi，失败才让用户改。
-            if !savedHost.isEmpty && !savedPin.isEmpty {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                    if client.state == .idle && !client.state.isConnected {
-                        connect()
-                    }
+            autoConnectWork?.cancel()
+            if client.canAutoConnect && !savedHost.isEmpty && !savedPin.isEmpty {
+                let work = DispatchWorkItem {
+                    if client.canAutoConnect && focusedField == nil { connect() }
                 }
+                autoConnectWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
             }
         }
-        .onChange(of: scenePhase) { phase in
-            if phase == .active { client.startUSB() }
+        .onDisappear {
+            autoConnectWork?.cancel()
+            autoConnectWork = nil
         }
         .onChange(of: client.state) { newState in
             switch newState {

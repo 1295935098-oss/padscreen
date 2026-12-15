@@ -37,13 +37,14 @@ public sealed class MonitorInfo
     public Rectangle Bounds;
     public bool IsPrimary;
     public int RefreshHz;
+    internal string VirtualAdapterKey;
 
     public bool IsVirtual
     {
         get
         {
             string s = ((AdapterName ?? "") + " " + (DeviceName ?? "") + " " + (DeviceId ?? "")).ToLowerInvariant();
-            return s.Contains("parsec") || s.Contains("psccdd") || s.Contains("virtual")
+            return VirtualAdapterKey != null || s.Contains("parsec") || s.Contains("psccdd") || s.Contains("virtual")
                 || s.Contains("vdd") || s.Contains("idd") || s.Contains("root\\");
         }
     }
@@ -92,6 +93,7 @@ public static class MonitorService
                 {
                     DeviceName = device,
                     RefreshHz = Native.ReadRefreshHz(device),
+                    VirtualAdapterKey = (info.dwFlags & Native.MONITORINFOF_PRIMARY) == 0 ? DisplayModes.AdapterKey(device) : null,
                     AdapterName = adapter,
                     DeviceId = deviceId,
                     Bounds = new Rectangle(info.rcMonitor.Left, info.rcMonitor.Top,

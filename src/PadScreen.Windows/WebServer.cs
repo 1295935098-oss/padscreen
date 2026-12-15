@@ -21,7 +21,7 @@ public sealed class ServerStats
     public double EncodeMs { get; set; }
 }
 
-public sealed class WebServer : IDisposable
+public sealed partial class WebServer : IDisposable
 {
     internal static readonly string AppVersion = typeof(WebServer).Assembly.GetName().Version?.ToString(3) ?? "";
     private TcpListener _listener;
@@ -74,7 +74,7 @@ public sealed class WebServer : IDisposable
             + ",\"name\":\"" + name + "\""
             + ",\"platform\":\"windows\",\"transport\":\"" + JsonEscape(transport) + "\""
             + ",\"clientKind\":\"" + JsonEscape(clientKind) + "\""
-            + ",\"features\":{\"touch\":true,\"scroll\":true,\"keyboard\":false,\"audio\":false}"
+            + ",\"features\":{\"displayModes\":true,\"touch\":true,\"scroll\":true,\"keyboard\":false,\"audio\":false}"
             + ",\"settings\":{\"fps\":" + CurrentFps
             + ",\"maxw\":" + CurrentMaxWidth
             + ",\"quality\":" + CurrentQuality
@@ -82,24 +82,6 @@ public sealed class WebServer : IDisposable
             + ",\"monitors\":" + MonitorsJson()
             + ",\"monitor\":\"" + JsonEscape(mon != null ? mon.DeviceName : "") + "\""
             + ",\"capture\":\"" + JsonEscape(_capture.Backend) + "\"}";
-    }
-
-    public string MonitorsJson()
-    {
-        var list = MonitorService.GetMonitors();
-        var sb = new StringBuilder("[");
-        for (int i = 0; i < list.Count; i++)
-        {
-            if (i > 0) sb.Append(',');
-            var m = list[i];
-            sb.Append("{\"name\":\"").Append(JsonEscape(m.DeviceName))
-              .Append("\",\"label\":\"").Append(JsonEscape(m.Label))
-              .Append("\",\"w\":").Append(m.Bounds.Width)
-              .Append(",\"h\":").Append(m.Bounds.Height)
-              .Append(",\"primary\":").Append(m.IsPrimary ? "true" : "false")
-              .Append(",\"virtual\":").Append(m.IsVirtual ? "true" : "false").Append('}');
-        }
-        return sb.Append(']').ToString();
     }
 
     public int CurrentStreamWidth
@@ -350,63 +332,6 @@ public sealed class WebServer : IDisposable
         foreach (var c in snapshot) c.EnqueueText(text);
     }
 
-    internal string ApplyClientSettings(JsonElement root)
-    {
-        try
-        {
-            var monitors = MonitorService.GetMonitors();
-            string display = GetJsonString(root, "display");
-            string mode = GetJsonString(root, "mode");
-            int fps = GetJsonInt(root, "fps", _capture.TargetFps);
-            int maxw = GetJsonInt(root, "maxw", _capture.MaxWidth);
-            int quality = GetJsonInt(root, "quality", _capture.Quality);
-
-            MonitorInfo target = _capture.Monitor;
-            if (!string.IsNullOrEmpty(display))
-            {
-                target = MonitorService.Find(monitors, display);
-            }
-            else if (mode == "mirror")
-            {
-                target = monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors.FirstOrDefault() ?? target;
-            }
-            else if (mode == "extend")
-            {
-                target = monitors.FirstOrDefault(m => m.IsVirtual);
-                if (target == null) return "{\"t\":\"settings_ack\",\"ok\":false,\"error\":\"未检测到虚拟显示器，请先在 Windows 端安装并添加虚拟屏\"}";
-            }
-
-            if (target != null)
-            {
-                _capture.SetMonitor(target);
-                _input.Monitor = target;
-            }
-            _capture.TargetFps = Math.Max(5, Math.Min(120, fps));
-            _capture.MaxWidth = Math.Max(640, Math.Min(4096, maxw));
-            _capture.Quality = Math.Max(35, Math.Min(90, quality));
-
-            string text = "{\"t\":\"settings\",\"fps\":" + _capture.TargetFps
-                + ",\"maxw\":" + _capture.MaxWidth
-                + ",\"quality\":" + _capture.Quality
-                + ",\"mode\":\"" + (target != null && !target.IsPrimary ? "extend" : "mirror") + "\""
-                + ",\"display\":\"" + JsonEscape(target != null ? target.DeviceName : "") + "\"}";
-            ClientSession[] snapshot;
-            lock (_clientsGate) snapshot = _clients.ToArray();
-            foreach (var c in snapshot) c.EnqueueText(text);
-            EmitLog("客户端已更新设置：" + _capture.TargetFps + " FPS · " + _capture.MaxWidth + "px · 画质 " + _capture.Quality);
-            var changed = SettingsChanged;
-            if (changed != null) changed(_capture.TargetFps, _capture.MaxWidth, _capture.Quality, target != null ? target.DeviceName : "", target != null && !target.IsPrimary);
-            return "{\"t\":\"settings_ack\",\"ok\":true,\"fps\":" + _capture.TargetFps
-                + ",\"maxw\":" + _capture.MaxWidth + ",\"quality\":" + _capture.Quality
-                + ",\"mode\":\"" + (target != null && !target.IsPrimary ? "extend" : "mirror") + "\""
-                + ",\"display\":\"" + JsonEscape(target != null ? target.DeviceName : "") + "\"}";
-        }
-        catch (Exception ex)
-        {
-            return "{\"t\":\"settings_ack\",\"ok\":false,\"error\":\"" + JsonEscape(ex.Message) + "\"}";
-        }
-    }
-
     private static string GetJsonString(JsonElement root, string name)
     {
         if (root.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String) return p.GetString();
@@ -427,7 +352,7 @@ public sealed class WebServer : IDisposable
             + "\"transport\":\"" + transport + "\","
             + "\"transports\":[\"websocket\",\"usb\"],\"codec\":\"jpeg\",\"auth\":\"pin\","
             + "\"clients\":[\"web\",\"ios\",\"android\",\"harmony\",\"desktop\"],"
-            + "\"features\":{\"touch\":true,\"scroll\":true,\"keyboard\":false,\"audio\":false,\"clipboard\":false},"
+            + "\"features\":{\"displayModes\":true,\"touch\":true,\"scroll\":true,\"keyboard\":false,\"audio\":false,\"clipboard\":false},"
             + "\"endpoints\":{\"web\":\"/\",\"health\":\"/health\",\"info\":\"/api/info\",\"websocket\":\"/ws\"}"
             + ",\"usb\":{\"ipadPort\":8765,\"hostPort\":18765,\"requires\":\"Apple Mobile Device Service\"}}";
     }
@@ -499,6 +424,7 @@ public sealed class WebServer : IDisposable
     public void Dispose()
     {
         Stop();
+        CancelDisplayTrial();
         _capture.FrameReady -= OnFrame;
     }
 }
@@ -895,6 +821,12 @@ internal sealed class ClientSession
                         break;
                     case "release":
                         input.ReleaseAll();
+                        break;
+                    case "get_displays":
+                        EnqueueText(_server.CatalogJson());
+                        break;
+                    case "confirm_display":
+                        EnqueueText(_server.ConfirmDisplay(root));
                         break;
                     case "settings":
                         EnqueueText(_server.ApplyClientSettings(root));

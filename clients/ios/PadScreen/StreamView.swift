@@ -32,12 +32,18 @@ struct FrameImageView: UIViewRepresentable {
         }
     }
 
+    static func dismantleUIView(_ uiView: UIImageView, coordinator: Coordinator) {
+        coordinator.unbind()
+        uiView.image = nil
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
 
     final class Coordinator: NSObject {
         private var cancellable: AnyCancellable?
+        func unbind() { cancellable?.cancel(); cancellable = nil }
         func bind(to imageView: UIImageView, store: FrameStore) {
             imageView.image = store.current
             // FrameStore already coalesces updates on the main thread.
@@ -88,7 +94,6 @@ struct StreamView: View {
     @StateObject private var chrome = ChromeVisibility()
     @State private var mode: TouchMode = .direct
     @State private var showingSettings = false
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -129,21 +134,11 @@ struct StreamView: View {
             UIApplication.shared.isIdleTimerDisabled = false
         }
         .onChange(of: client.state) { newState in
+            if !newState.isConnected { showingSettings = false }
             if newState.isConnected {
                 chrome.poke()
             } else if newState.isBusy {
                 chrome.hideImmediately()
-            }
-        }
-        .onChange(of: scenePhase) { phase in
-            switch phase {
-            case .background:
-                client.suspendForBackground()
-            case .active:
-                UIApplication.shared.isIdleTimerDisabled = true
-                client.resumeAfterBackground()
-            default:
-                break
             }
         }
         .sheet(isPresented: $showingSettings) {
@@ -327,6 +322,11 @@ struct StreamView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
 
+                if isFailed {
+                    Button("重新连接") { client.retryStream() }
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                }
                 Button(action: exitStream) {
                     Text("返回连接页")
                         .font(.system(size: 15, weight: .semibold))

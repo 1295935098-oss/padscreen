@@ -141,7 +141,7 @@ def validate_yaml() -> None:
             "xcodegen generate",
             "CODE_SIGNING_ALLOWED=NO",
             "gh release upload",
-            "PadScreen-v9-unsigned.ipa",
+            "PadScreen-v10-unsigned.ipa",
             "workflow_dispatch",
             "isDraft",
         ):

@@ -11,7 +11,8 @@ internal sealed class FrameWindow
     private readonly long[] submitted = new long[2];
     private readonly double[] durations = new double[256];
     private int count;
-    public FrameWindow(bool enabled = true) { active = enabled; }
+    public bool Negotiated { get; }
+    public FrameWindow(bool enabled = true) { Negotiated = active = enabled; }
     public bool Active => active;
     public long Sent()
     {
@@ -29,6 +30,9 @@ internal sealed class FrameWindow
         {
             if (n <= acked || n > sent) return;
             acked = n;
+            // A long display reconfiguration may temporarily time out the
+            // negotiated USB window. Resume once the client has caught up.
+            if (Negotiated && sent - n < 2) active = true;
             lastProgress = Environment.TickCount64;
             if (sent - n < 2 && count < durations.Length)
                 durations[count++] = Stopwatch.GetElapsedTime(submitted[n & 1]).TotalMilliseconds;

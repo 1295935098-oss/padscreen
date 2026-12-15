@@ -342,6 +342,8 @@ public sealed class UsbTransport : IDisposable
                     case "rmove": _input.RelativeMove(GetDouble(root, "dx"), GetDouble(root, "dy")); break;
                     case "scroll": _input.Scroll(GetDouble(root, "dy")); break;
                     case "release": _input.ReleaseAll(); break;
+                    case "get_displays": EnqueueJson(_server.CatalogJson()); break;
+                    case "confirm_display": EnqueueJson(_server.ConfirmDisplay(root)); break;
                     case "settings": EnqueueJson(_server.ApplyClientSettings(root)); break;
                 }
             }
@@ -373,12 +375,8 @@ public sealed class UsbTransport : IDisposable
                 }
             }
             _queue.Enqueue(new OutMessage { Type = TypeJpeg, Data = copy, Length = packet.Length, Pooled = true });
-            while (_queue.Count > 4)
-            {
-                var drop = _queue.Dequeue();
-                if (drop.Type == TypeJpeg) Interlocked.Increment(ref _droppedFrames);
-                if (drop.Pooled) ArrayPool<byte>.Shared.Return(drop.Data);
-            }
+            // This queue already holds at most one JPEG. Control messages have
+            // their own bound in EnqueueJson. Never evict an ACK to add a frame.
             _queueSignal.Set();
         }
     }
@@ -412,7 +410,7 @@ public sealed class UsbTransport : IDisposable
                     if (_queue.Count > 0 && (_queue.Peek().Type != TypeJpeg || !window.Full))
                         msg = _queue.Dequeue();
                 }
-                if (msg?.Type == TypeJpeg && window.Active) window.Sent();
+                if (msg?.Type == TypeJpeg && window.Negotiated) window.Sent();
                 if (msg == null) break;
                 bool ok = WriteMessage(msg.Type, msg.Data, msg.Length);
                 if (msg.Pooled) ArrayPool<byte>.Shared.Return(msg.Data);

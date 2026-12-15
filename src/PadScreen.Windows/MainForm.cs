@@ -70,6 +70,7 @@ public sealed class MainForm : Form
         _server = new WebServer(_capture, _input);
         _usb = new UsbTransport(_server, _capture, _input);
         _server.UsbConnectedProvider = delegate { return _usb != null && _usb.IsConnected; };
+        _server.UsbControl = _usb.SendJson;
         _usb.StatusChanged += delegate (string s) { SafeLog("USB：" + s); SafeUpdate(); };
         _usb.ConnectedChanged += delegate { SafeUpdate(); };
         _server.ClientsChanged += delegate { SafeUpdate(); };
@@ -128,7 +129,7 @@ public sealed class MainForm : Form
     private void BuildUi()
     {
         SuspendLayout();
-        Text = "PadScreen v9 · 全平台副屏";
+        Text = "PadScreen v10 · 全平台副屏";
         BackColor = Palette.Bg;
         ForeColor = Palette.Text;
         Font = new Font("Microsoft YaHei UI", 9F);
@@ -187,7 +188,7 @@ public sealed class MainForm : Form
         _tray = new NotifyIcon
         {
             Icon = Icon ?? SystemIcons.Application,
-            Text = "PadScreen v9 · 全平台副屏",
+            Text = "PadScreen v10 · 全平台副屏",
             Visible = true,
             ContextMenuStrip = menu
         };
@@ -242,7 +243,7 @@ public sealed class MainForm : Form
         };
         var version = new Label
         {
-            Text = "v9 · 稳帧版",
+            Text = "v10 · 扩展屏",
             Font = new Font("Microsoft YaHei UI", 8F),
             ForeColor = Palette.Dim,
             AutoSize = true,
@@ -751,9 +752,9 @@ public sealed class MainForm : Form
             int clients = _lastStats.Clients;
             _statsLabel.Text = clients + " 台设备 · " + RateLabel() + " · " + Fmt(_lastStats.Mbps, 1) + " Mbps";
         }
-        var sig = string.Join("|", _monitors.Select(m => m.DeviceName + ":" + m.Bounds + ":" + m.RefreshHz));
+        var sig = string.Join("|", _monitors.Select(m => m.DeviceName + ":" + m.Bounds + ":" + m.RefreshHz + ":" + m.IsPrimary + ":" + m.VirtualAdapterKey));
         var now = MonitorService.GetMonitors();
-        var newSig = string.Join("|", now.Select(m => m.DeviceName + ":" + m.Bounds + ":" + m.RefreshHz));
+        var newSig = string.Join("|", now.Select(m => m.DeviceName + ":" + m.Bounds + ":" + m.RefreshHz + ":" + m.IsPrimary + ":" + m.VirtualAdapterKey));
         if (newSig != sig)
         {
             RefreshMonitors(true);
@@ -817,7 +818,7 @@ public sealed class MainForm : Form
 
     private void RefreshMonitors(bool preserveSelection)
     {
-        string wanted = preserveSelection && _current != null ? _current.DeviceName : _settings.MonitorDevice;
+        string wanted = preserveSelection ? (_capture.Monitor?.DeviceName ?? _current?.DeviceName ?? _settings.MonitorDevice) : _settings.MonitorDevice;
         var list = MonitorService.GetMonitors();
         _monitors.Clear();
         _monitors.AddRange(list);
@@ -847,6 +848,7 @@ public sealed class MainForm : Form
         _syncing = false;
         UpdateUrl();
         UpdateAll();
+        if (IsHandleCreated) _server.PublishDisplays();
     }
 
     private void OnDisplayChanged()
@@ -1211,17 +1213,6 @@ public sealed class MainForm : Form
         UpdateVddStatus();
     }
 
-    private void ApplyUsbBandwidthGuard()
-    {
-        if (_usb == null || !_usb.IsConnected) return;
-        if (_settings.MaxWidth <= 1600) return;
-        int guardWidth = 1280;
-        int guardQuality = Math.Min(_settings.Quality, 60);
-        SafeLog("USB 带宽保护：分辨率 " + _settings.MaxWidth + "→" + guardWidth + "，画质 " + _settings.Quality + "→" + guardQuality);
-        SafeRemoteSettings(_settings.TargetFps, guardWidth, guardQuality,
-            _current != null ? _current.DeviceName : _settings.MonitorDevice, false);
-    }
-
     private void SaveSettings()
     {
         _settings.Save();
@@ -1241,6 +1232,14 @@ public sealed class MainForm : Form
         {
             BeginInvoke(new Action(delegate
             {
+                // A resolution change invalidates the cached bounds. An older
+                // BeginInvoke must not switch back to a stale monitor or width.
+                var live = _capture.Monitor;
+                if (live == null || live.DeviceName != display || _capture.MaxWidth != maxw ||
+                    _capture.TargetFps != fps || _capture.Quality != quality) return;
+                if (!_monitors.Any(m => m.DeviceName == display && m.Bounds == live.Bounds && m.IsPrimary == live.IsPrimary))
+                    RefreshMonitors(true);
+                if (_capture.Monitor?.DeviceName != display) return;
                 _syncing = true;
                 try
                 {
@@ -1248,12 +1247,6 @@ public sealed class MainForm : Form
                     _settings.MaxWidth = maxw;
                     _settings.Quality = quality;
                     _settings.MonitorDevice = display;
-                    // 关键：这里以前只改了 _settings 和下拉框，但 _syncing=true 会让
-                    // OnWidthChanged/OnFpsChanged/质量滑块回调直接 return，导致捕获引擎
-                    // 仍然用旧分辨率/帧率/画质。iPad 改设置后实际码率不降，就是这里。
-                    _capture.TargetFps = fps;
-                    _capture.MaxWidth = maxw;
-                    _capture.Quality = quality;
                     _fpsCombo.SelectedIndex = FpsIndex(fps);
                     _widthCombo.SelectedIndex = WidthIndex(maxw);
                     _qualitySlider.Value = quality;
@@ -1262,9 +1255,7 @@ public sealed class MainForm : Form
                     if (idx >= 0)
                     {
                         _displayCombo.SelectedIndex = idx;
-                        _current = _monitors[idx];
-                        _capture.SetMonitor(_current);
-                        _input.Monitor = _current;
+                        _current = _capture.Monitor;
                     }
                     _modeCombo.SelectedIndex = (_current != null && !_current.IsPrimary) ? 1 : 0;
                     SaveSettings();
