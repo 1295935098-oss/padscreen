@@ -292,7 +292,7 @@ jobs:
           emulator -accel-check
           emulator -list-avds | tee devices.txt
           grep -Fxq PadQA devices.txt
-          emulator -avd PadQA -port 5554 -no-audio -no-window -no-boot-anim -no-snapshot -gpu software -memory 3072 -cores 2 -camera-back none -camera-front none > emulator.log 2>&1 &
+          emulator -avd PadQA -port 5554 -no-audio -no-window -no-boot-anim -no-snapshot -gpu software -memory 3072 -cores 2 -camera-back none -camera-front none -skin 828x1792 > emulator.log 2>&1 &
           pid=$!
           deadline=$((SECONDS+250))
           booted=0

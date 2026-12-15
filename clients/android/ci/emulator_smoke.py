@@ -22,8 +22,8 @@ PACKAGE = "com.padscreen.android"
 ACTIVITY = PACKAGE + "/.MainActivity"
 shots = Path("emulator-results")
 shots.mkdir(exist_ok=True)
-frame = Path("test-frame.jpg").read_bytes()
-assert frame.startswith(b"\xff\xd8")
+frames = [Path("test-frame-%d.jpg"%n).read_bytes() for n in range(1,6)]
+assert all(frame.startswith(b"\xff\xd8") for frame in frames)
 PORT = 8765
 attempts = 0
 sessions = 0
@@ -85,6 +85,7 @@ class Peer(BaseHTTPRequestHandler):
         s = self.connection
         with lock:
             sessions += 1
+            frame = frames[(sessions - 1) % len(frames)]
             active.add(s)
         try:
             hello = {
@@ -165,6 +166,21 @@ def screen():
         if i == -1 or j == -1:
             return {}
         root = ET.fromstring(xml[i:j+12])
+        # Some resource-constrained runners display the system boot ANR
+        # dialog after startup. Wait only on that system dialog. An ANR of
+        # the actual app is always fatal to this test.
+        nodes = list(root.iter("node"))
+        titles = [n.get("text","").replace("’","'") for n in nodes]
+        if any("PadScreen isn't responding" in t for t in titles):
+            raise AssertionError("Application ANR")
+        if "Process system isn't responding" in titles:
+            wait = next((n for n in nodes if n.get("resource-id","") == "android:id/aerr_wait" and
+                         n.get("text","").lower() == "wait"),None)
+            if wait is not None:
+                print("Android system busy; waiting for emulator services", flush=True)
+                bounds_tap(wait.attrib)
+                time.sleep(2)
+                return {}
         return {a.get("resource-id","").split("/")[-1]:a for a in root.iter("node")
                 if a.get("package") == PACKAGE and a.get("resource-id","")}
     except (ET.ParseError, subprocess.TimeoutExpired):
@@ -181,6 +197,10 @@ def node(name, pattern=None):
 
 def tap(name):
     a = node(name)
+    bounds_tap(a)
+
+
+def bounds_tap(a):
     x, y, x2, y2 = map(int, re.findall(r"\d+", a["bounds"]))
     assert x2 > x and y2 > y
     sh("input", "tap", (x+x2)//2, (y+y2)//2)
@@ -211,9 +231,19 @@ def restart():
 
 
 def verify_frame(name):
-    time.sleep(1.8)
-    image = snapshot(name)
-    subprocess.run(["java", "-Djava.awt.headless=true", "TestPicture", str(image)], check=True)
+    time.sleep(1.6)
+    deadline = time.monotonic()+18
+    while True:
+        image = snapshot(name)
+        result = subprocess.run(["java", "-Djava.awt.headless=true", "TestPicture", str(image),
+                                 str(sessions)], capture_output=True, text=True)
+        if result.returncode == 0:
+            print("Verified frame for session", sessions, flush=True)
+            return
+        if time.monotonic() >= deadline:
+            raise AssertionError(result.stderr[:300])
+        screen()
+        time.sleep(1)
 
 def main():
     global pin
@@ -221,10 +251,14 @@ def main():
     for key in ("window_animation_scale","transition_animation_scale","animator_duration_scale"):
         sh("settings","put","global",key,"0")
     sh("settings","put","secure","show_ime_with_hard_keyboard","0")
-    sh("wm","size","1080x2340")
-    sh("wm","density","390")
+    sh("wm","size","828x1792")
+    sh("wm","density","300")
+    sh("settings","put","system","screen_off_timeout","900000")
     sh("input","keyevent","KEYCODE_WAKEUP")
     sh("wm","dismiss-keyguard")
+    time.sleep(14)
+    screen()
+    print("System startup complete", flush=True)
     assert "Success" in adb("install","-r","signed.apk",timeout=90)
     restart()
     assert node("wireTab")["selected"] == "true"
@@ -300,6 +334,7 @@ def main():
     assert node("rememberWire")["checked"] == "false"
     print("PASS remember-PIN opt-out", flush=True)
     assert PACKAGE not in adb("logcat","-d","-b","crash")
+    assert "ANR in " + PACKAGE not in adb("logcat","-d","ActivityManager:E","*:S")
     print(f"PASS no application crash. Completed {sessions} synthetic streams.", flush=True)
 
 
