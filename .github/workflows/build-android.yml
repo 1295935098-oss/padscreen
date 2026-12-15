@@ -277,14 +277,33 @@ jobs:
           "$tools/sdkmanager" --install "platform-tools" "emulator" "$img" > sdk-install.log
           adb version
           test -x "$ANDROID_HOME/emulator/emulator"
-          echo no | "$tools/avdmanager" create avd -n PadQA -k "$img" --device pixel_6
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          export ANDROID_USER_HOME="$HOME/.android"
+          mkdir -p "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME"
+          echo no | "$tools/avdmanager" create avd -n PadQA -k "$img" --device pixel_6 -p "$ANDROID_AVD_HOME/PadQA.avd"
+          test -s "$ANDROID_AVD_HOME/PadQA.avd/config.ini"
+          if [ ! -s "$ANDROID_AVD_HOME/PadQA.ini" ]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/PadQA.avd" > "$ANDROID_AVD_HOME/PadQA.ini"
+          fi
+          cat "$ANDROID_AVD_HOME/PadQA.ini"
           adb start-server
-          "$ANDROID_HOME/emulator/emulator" -avd PadQA -port 5554 -no-audio -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 2 -camera-back none -camera-front none > emulator.log 2>&1 &
-          for i in {1..150}; do
-            if [ "$(adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then break; fi
+          df -h .
+          emulator -version || true
+          emulator -accel-check
+          emulator -list-avds | tee devices.txt
+          grep -Fxq PadQA devices.txt
+          emulator -avd PadQA -port 5554 -no-audio -no-window -no-boot-anim -no-snapshot -gpu software -memory 3072 -cores 2 -camera-back none -camera-front none > emulator.log 2>&1 &
+          pid=$!
+          deadline=$((SECONDS+250))
+          booted=0
+          while (( SECONDS < deadline )); do
+            if ! kill -0 "$pid" 2>/dev/null; then echo "Emulator exited"; break; fi
+            if [ "$(timeout 6 adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then booted=1; break; fi
             sleep 2
           done
-          if [ "$(adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ]; then tail -n 30 emulator.log; exit 1; fi
+          tail -n 45 emulator.log
+          adb devices
+          test "$booted" = 1
           adb -s "$ANDROID_SERIAL" shell getprop ro.build.version.release
       - name: Test USB settings, pairing, frame delivery, PIN changes and replug
         run: python3 -u clients/android/ci/emulator_smoke.py
