@@ -392,7 +392,7 @@ private var selected: MonitorOption? { draft.selected(in: client.monitors) }
     private var statusCard: some View {
         switch client.settingsApplyState {
         case .applying:
-            banner(client.waitingForPicture ? "已切换虚拟屏，正在核对实际收到的画面…" : "正在等待 Windows 确认…", color: Theme.accent, icon: "arrow.triangle.2.circlepath")
+            banner(client.waitingForPicture ? "正在核对实际收到的画面尺寸…" : "正在等待 Windows 确认…", color: Theme.accent, icon: "arrow.triangle.2.circlepath")
 
         case .succeeded:
             banner("设置已应用。分辨率变化后画面会自动重新适配。", color: Theme.success, icon: "checkmark.circle.fill")

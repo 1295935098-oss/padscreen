@@ -2,6 +2,7 @@ import XCTest
 import UIKit
 import Network
 import Combine
+import Darwin
 @testable import PadScreen
 
 final class RegressionTests: XCTestCase {
@@ -124,6 +125,98 @@ final class RegressionTests: XCTestCase {
         }
     }
 
+    @MainActor func testSustainedUSBAndFullSizeDecode() {
+        let reader = USBPacketReader()
+        let full = jpeg(width: 2560, height: 1600)
+        var jpegPacket = Data([2])
+        var length = UInt32(full.count).bigEndian
+        withUnsafeBytes(of: &length) { jpegPacket.append(contentsOf: $0) }
+        jpegPacket.append(full)
+        var payload = Data([2, 0, 2, 0, 0])
+        payload.append(Data(repeating: 23, count: 128 * 1024))
+        let first = payload.prefix(5177), second = payload.dropFirst(5177)
+        var bytes: UInt64 = 0
+        var decoded = 0
+        func peak() -> Int {
+            var usage = rusage()
+            XCTAssertEqual(getrusage(RUSAGE_SELF, &usage), 0)
+            return Int(usage.ru_maxrss) / 1048576
+        }
+        func feed(_ data: Data) {
+            let ok = reader.consume(data) { kind, body in
+                if kind != 2 { XCTFail("Expected binary packet") }
+                if body.first == 23 {
+                    bytes += UInt64(body.count)
+                } else if FrameStore.decode(body)?.size == CGSize(width: 2560, height: 1600) {
+                    decoded += 1
+                }
+            }
+            if !ok { XCTFail("Framing failed") }
+        }
+        for _ in 0..<8 { autoreleasepool { feed(jpegPacket) } }
+        decoded = 0
+        let before = peak()
+        for i in 0..<49152 {
+            autoreleasepool {
+                feed(first)
+                feed(second)
+                if i % 128 == 0 { feed(jpegPacket) }
+            }
+        }
+        let increase = peak() - before
+        XCTAssertEqual(bytes, 6 * 1024 * 1024 * 1024)
+        XCTAssertEqual(decoded, 384)
+        XCTAssertEqual(reader.bufferedBytes, 0)
+        XCTAssertLessThan(increase, 128)
+        print("iPad simulator USB soak: 6 GiB, \(decoded) real 2560x1600 JPEGs, peak growth \(increase) MiB")
+    }
+
+    @MainActor func testStalledDecoderRecoveryIsBounded() {
+        let holdFirst = DispatchSemaphore(value: 0)
+        let holdSecond = DispatchSemaphore(value: 0)
+        defer { holdFirst.signal(); holdSecond.signal() }
+        let blocked = expectation(description: "first decoder blocked")
+        let spare = expectation(description: "replacement decoder running")
+        let recovered = expectation(description: "only newest frame presented")
+        let released = expectation(description: "old decoder released")
+        let old = jpeg(width: 320, height: 200)
+        let newest = jpeg(width: 640, height: 480)
+        let store = FrameStore(decoder: { data in
+            if data.first == 1 {
+                blocked.fulfill()
+                _ = holdFirst.wait(timeout: .now() + 10)
+                released.fulfill()
+                return FrameStore.decode(old)
+            }
+            if data.first == 2 {
+                spare.fulfill()
+                _ = holdSecond.wait(timeout: .now() + 10)
+                return FrameStore.decode(old)
+            }
+            return FrameStore.decode(newest)
+        }, stallDelay: 0)
+        let token = UUID()
+        store.activate(token)
+        store.onPresented = { size in
+            XCTAssertEqual(size, CGSize(width: 640, height: 480))
+            recovered.fulfill()
+        }
+        store.enqueue(Data([1]), from: token)
+        wait(for: [blocked], timeout: 3)
+        store.flush(clearImage: false, recoverDecoder: true)
+        store.enqueue(Data([2]), from: token)
+        wait(for: [spare], timeout: 3)
+        for _ in 0..<20 { store.flush(clearImage: false, recoverDecoder: true) }
+        XCTAssertEqual(store.metrics().restarts, 1)
+        store.enqueue(Data([3]), from: token)
+        holdSecond.signal()
+        wait(for: [recovered], timeout: 3)
+        holdFirst.signal()
+        wait(for: [released], timeout: 3)
+        XCTAssertEqual(store.metrics().shown, 1)
+        XCTAssertEqual(store.current?.size, CGSize(width: 640, height: 480))
+    }
+
     @MainActor func testTouchLayoutRotatesAndClears() {
         let touch = TouchSurfaceView(frame:CGRect(x:0,y:0,width:1024,height:768))
         touch.videoSize = CGSize(width:1920,height:1080)
@@ -169,9 +262,7 @@ final class RegressionTests: XCTestCase {
         func json(_ message: [String:Any]) {
             if let data = try? JSONSerialization.data(withJSONObject:message) { send(1,data) }
         }
-        func read() {
-            peer.receive(minimumIncompleteLength:1,maximumLength:131072) { data,_,end,error in
-                guard let data, error == nil else { return }
+        @MainActor @Sendable func consume(_ data: Data, end: Bool) {
                 decoder.consume(data) { _, body in
                     guard let d = (try? JSONSerialization.jsonObject(with:body)) as? [String:Any] else { return }
                     switch d["t"] as? String {
@@ -182,6 +273,19 @@ final class RegressionTests: XCTestCase {
                         guard let rid = d["rid"] as? Int else { XCTFail(); return }
                         XCTAssertEqual(d["display"] as? String,"vdd")
                         XCTAssertEqual(d["fps"] as? Int,120)
+                        if confirmed {
+                            XCTAssertNil(d["virtualMode"])
+                            XCTAssertEqual(d["maxw"] as? Int,1920)
+                            json(["t":"settings_ack","rid":rid,"ok":true,"display":"vdd","mode":"extend","fps":120,
+                                  "quality":80,"maxw":1920,"sw":2560,"sh":1440,"w":1920,"h":1080,"confirm":""])
+                            send(2,jpeg)
+                            DispatchQueue.main.asyncAfter(deadline:.now()+0.3) {
+                                XCTAssertTrue(client.waitingForPicture)
+                                XCTAssertEqual(client.settingsApplyState,.applying)
+                                send(2,small)
+                            }
+                            return
+                        }
                         XCTAssertEqual(d["maxw"] as? Int,2560)
                         json(["t":"settings_ack","rid":rid-1,"ok":false])
                         json(["t":"settings_ack","rid":rid,"ok":true,"display":"vdd","mode":"extend","fps":120,
@@ -201,6 +305,11 @@ final class RegressionTests: XCTestCase {
                     }
                 }
                 if !end { read() }
+        }
+        @MainActor @Sendable func read() {
+            peer.receive(minimumIncompleteLength:1,maximumLength:131072) { data,_,end,error in
+                guard let data, error == nil else { return }
+                DispatchQueue.main.async { consume(data, end: end) }
             }
         }
         peer.start(queue:.main)
@@ -213,6 +322,13 @@ final class RegressionTests: XCTestCase {
         wait(for:[finished],timeout:12)
         XCTAssertTrue(confirmed)
         XCTAssertEqual(client.videoSize,CGSize(width:2560,height:1440))
+        let capped = expectation(description:"fresh downscaled JPEG required after width change")
+        client.$settingsApplyState.dropFirst().filter { $0 == .succeeded }.prefix(1).sink { _ in capped.fulfill() }.store(in:&subs)
+        var limited = DisplayDraft(client.captureSettings,monitors:client.monitors)
+        limited.changeLimit(1920)
+        client.applySettings(limited)
+        wait(for:[capped],timeout:8)
+        XCTAssertEqual(client.videoSize,CGSize(width:1920,height:1080))
         client.memoryWarning()
         XCTAssertNil(client.frames.current)
         client.suspendForBackground()

@@ -16,6 +16,7 @@ class Test
                 IsPrimary=primary, AdapterName=key==null?"Monitor":"Parsec", RefreshHz=60 };
         internal MonitorInfo secondary = Make("virtual",false,"P1",1920,1080);
         internal bool fail,unplug;
+        internal Action OnApply;
         internal int writes;
         public List<MonitorInfo> Monitors()
         {
@@ -30,6 +31,7 @@ class Test
         {
             Assert(!monitor.IsPrimary && monitor.DeviceName=="virtual" && monitor.VirtualAdapterKey=="P1","unsafe mode write");
             if(fail)return false;
+            OnApply?.Invoke();
             if(!testOnly) { writes++; secondary=Make("virtual",false,"P1",target.Width,target.Height); }
             return true;
         }
@@ -88,6 +90,9 @@ class Test
         Assert(Good(Read(server.ConfirmDisplay(Json(new{rid=8,confirm=key,w=2560,h=1600})))),"valid confirm");
         server.ExpireDisplayTrial(key);
         Assert(server.ExpectedStreamHeight==1600 && rig.writes==3,"confirmed retains");
+        var capped=Edit(new {rid=81,mode="extend",display="virtual",fps=60,maxw=1920});
+        Assert(Good(capped) && capped.GetProperty("w").GetInt32()==1920 && capped.GetProperty("h").GetInt32()==1200
+            && capped.GetProperty("sw").GetInt32()==2560 && capped.GetProperty("sh").GetInt32()==1600 && rig.writes==3,"source vs encoder dimensions");
         Assert(Good(Edit(new {rid=9,mode="mirror",display="primary",fps=90,maxw=2560})) && server.ExpectedStreamWidth==2240 && server.CurrentFps==90, "return mirror");
         var moved=Resize(10,fromW:2560,fromH:1600);
         rig.secondary.VirtualAdapterKey="replacement";
@@ -95,11 +100,37 @@ class Test
         Assert(rig.writes==4,"do not rollback replacement");
         rig.unplug=true;
         Assert(!Good(Resize(11)) && Read(server.CatalogJson()).GetProperty("monitors").GetArrayLength()==2,"removed screen");
+        rig.unplug=false;
+        rig.secondary=ScreenRig.Make("virtual",false,"P1",1920,1080);
+        using var entered=new ManualResetEventSlim();
+        using var resume=new ManualResetEventSlim();
+        using var published=new ManualResetEventSlim();
+        server.UsbConnectedProvider=()=>true;
+        server.UsbControl=message=>
+        {
+            var data=Read(message);
+            if (data.GetProperty("t").GetString()=="displays" && data.GetProperty("monitors")[2].GetProperty("h").GetInt32()==1600)
+                published.Set();
+        };
+        rig.OnApply=()=>{ entered.Set(); Assert(resume.Wait(4000),"UI blocked driver during mode switch"); };
+        var resize=Task.Run(()=>Resize(12,h:1600));
+        try
+        {
+            Assert(entered.Wait(4000),"mode switch entered");
+            Assert(!server.TrySyncMonitors(()=>throw new Exception("stale topology applied")), "nonblocking UI refresh");
+            for(int i=0;i<80;i++) server.PublishDisplays();
+        }
+        finally { resume.Set(); }
+        Assert(Good(resize.GetAwaiter().GetResult()) && published.Wait(4000),"fresh catalog after driver returned");
+        Assert(server.TrySyncMonitors(()=>{}),"UI refresh resumed");
+        rig.OnApply=null;
+        server.Dispose();
+        Assert(rig.writes==6 && rig.secondary.Bounds.Width==1920 && !Good(Resize(13)), "rollback on exit and no late writes");
         var flow=new FrameWindow();
         flow.Sent();flow.Sent();Thread.Sleep(530);
         Assert(!flow.Full && !flow.Active,"compat fallback");
         flow.Sent();flow.Ack(3);
         Assert(flow.Active && !flow.Full,"USB ACK recovery");
-        Console.WriteLine("PASS: physical/primary guards, monitor refresh, legacy cap, confirmed virtual resize, rollback, stale replies, ACK recovery.");
+        Console.WriteLine("PASS: physical/primary guards, catalog refresh during resize, legacy cap, confirmed virtual resize, timeout/exit rollback, stale replies, ACK recovery.");
     }
 }

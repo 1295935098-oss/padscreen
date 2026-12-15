@@ -3,8 +3,8 @@ import Foundation
 import ImageIO
 import UIKit
 
-// At most one frame being decoded, one replaceable compressed frame and the image
-// currently presented. Only the main thread touches UIImageView or publishes state.
+// One active decode, one replaceable compressed frame and the presented image.
+// A stalled decoder may be isolated once, never one per timeout or connection.
 final class FrameStore {
     struct Metrics {
         var receivedAge: Double = 0
@@ -16,13 +16,19 @@ final class FrameStore {
         var dropped = 0
         var invalid = 0
         var shown = 0
+        var restarts = 0
     }
 
     let images = PassthroughSubject<UIImage?, Never>()
     private(set) var current: UIImage?
     var onPresented: ((CGSize) -> Void)?
-    private let queue = DispatchQueue(label: "com.padscreen.decode", qos: .userInitiated, autoreleaseFrequency: .workItem)
+    private var queue = FrameStore.makeQueue()
+    private let decoder: (Data) -> UIImage?
+    private let stallDelay: TimeInterval
     private let lock = NSLock()
+    private var worker: UInt64 = 0
+    private var stalledWorker: UInt64?
+    private var decodingSince: TimeInterval?
     private var token: UUID?
     private var epoch: UInt64 = 0
     private var pending: Data?
@@ -35,6 +41,28 @@ final class FrameStore {
 
     static var clock: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
+    init(decoder: @escaping (Data) -> UIImage? = FrameStore.decode, stallDelay: TimeInterval = 2.5) {
+        self.decoder = decoder
+        self.stallDelay = stallDelay
+    }
+
+    private static func makeQueue() -> DispatchQueue {
+        DispatchQueue(label: "com.padscreen.decode", qos: .userInitiated, autoreleaseFrequency: .workItem)
+    }
+
+    // An in-flight ImageIO call cannot be cancelled. Ignore its result and use
+    // a fresh serial queue only when the call itself has stopped progressing.
+    // All worker transitions, including scheduling, happen with lock held.
+    private func recoverLocked() {
+        guard let start = decodingSince, Self.clock - start >= stallDelay, stalledWorker == nil else { return }
+        stalledWorker = worker
+        worker &+= 1
+        queue = Self.makeQueue()
+        decodingSince = nil
+        busy = false
+        stats.restarts &+= 1
+    }
+
     // New connection or background. An already running decode can finish but can
     // no longer publish its result or change counters in the next connection.
     func activate(_ connection: UUID?) {
@@ -44,6 +72,7 @@ final class FrameStore {
         epoch &+= 1
         pending = nil
         stats = Metrics()
+        if connection != nil { recoverLocked() }
         gaps.removeAll(keepingCapacity: true)
         gapIndex = 0
         lastReceived = Self.clock
@@ -53,11 +82,12 @@ final class FrameStore {
         images.send(nil)
     }
 
-    func flush(clearImage: Bool = true) {
+    func flush(clearImage: Bool = true, recoverDecoder: Bool = false) {
         dispatchPrecondition(condition: .onQueue(.main))
         lock.lock()
         epoch &+= 1
         pending = nil
+        if recoverDecoder { recoverLocked() }
         lastShown = Self.clock
         lock.unlock()
         if clearImage {
@@ -83,25 +113,35 @@ final class FrameStore {
         }
         if pending != nil { stats.dropped &+= 1 }
         pending = data
-        let start = !busy
-        busy = true
+        if !busy { scheduleLocked() }
         lock.unlock()
-        if start { schedule() }
     }
 
-    private func schedule() {
-        queue.async { [weak self] in self?.decodeNext() }
+    private func scheduleLocked() {
+        busy = true
+        let id = worker
+        queue.async { [weak self] in self?.decodeNext(id) }
     }
 
-    private func decodeNext() {
+    private func decodeNext(_ id: UInt64) {
         lock.lock()
+        guard id == worker else { lock.unlock(); return }
         guard let data = pending else { busy = false; lock.unlock(); return }
         pending = nil
         let sequence = epoch
-        lock.unlock()
         let start = Self.clock
-        let image = autoreleasepool { Self.decode(data) }
+        decodingSince = start
+        lock.unlock()
+        let image = autoreleasepool { decoder(data) }
         let end = Self.clock
+        lock.lock()
+        guard id == worker else {
+            if stalledWorker == id { stalledWorker = nil }
+            lock.unlock()
+            return
+        }
+        decodingSince = nil
+        lock.unlock()
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             let now = Self.clock
@@ -117,15 +157,14 @@ final class FrameStore {
                     self.stats.invalid &+= 1
                 }
             }
-            let next = self.pending != nil
-            self.busy = next
+            if self.pending != nil { self.scheduleLocked() }
+            else { self.busy = false }
             self.lock.unlock()
             if valid, let image {
                 self.current = image
                 self.images.send(image)
                 self.onPresented?(image.size)
             }
-            if next { self.schedule() }
         }
     }
 

@@ -642,7 +642,7 @@ func connect(address: ServerAddress, pin: String) {
         }
     }
 
-private func startMonitorTimer() {
+    private func startMonitorTimer() {
         monitorTimer?.invalidate()
         let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in self?.checkVideo() }
         monitorTimer = timer
@@ -660,13 +660,13 @@ private func startMonitorTimer() {
             send(["t": "diag", "gapP95": m.gapP95, "gapMax": m.gapMax, "decode": m.decodeMs,
                   "present": m.presentMs, "dropped": m.dropped, "reconnects": usbReconnects,
                   "shown": m.shown, "invalid": m.invalid, "displayAgeMs": Int(m.displayAge * 1000),
-                  "memoryWarnings": warningCount])
+                  "memoryWarnings": warningCount, "decoderRestarts": m.restarts])
         }
         switch StreamHealth.evaluate(m, recoveredOnce: retriedFrame, changingDisplay: pendingSettings?.requestedMode != nil) {
         case .healthy: break
         case .resetFrames:
             retriedFrame = true
-            frames.flush(clearImage: false)
+            frames.flush(clearImage: false, recoverDecoder: true)
             diagStore.value = "收到数据但画面未更新，正在重新解码…"
         case .reconnect:
             if let token = usbSession {
@@ -721,7 +721,7 @@ private func startMonitorTimer() {
         }
     }
 
-// One parser for USB and Wi-Fi. All mutable session and UI state is main-thread only.
+    // One parser for USB and Wi-Fi. All mutable session and UI state is main-thread only.
     func handleText(_ text: String) {
         guard text.utf8.count <= USBPacketReader.maxJSON,
               let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)),
@@ -811,7 +811,7 @@ private func startMonitorTimer() {
     }
 
     private func receiveSettingsAck(_ values: [String: Any]) {
-        guard var pending = pendingSettings, pending.confirmation == nil else { return }
+        guard var pending = pendingSettings, pending.expected == nil else { return }
         let rid = StreamWire.integer(values["rid"])
         if supportsDisplayModes || rid != nil {
             guard rid == pending.rid else { return }
@@ -846,6 +846,16 @@ private func startMonitorTimer() {
             frames.flush()
             videoSize = .zero
             scheduleSettingsTimeout(pending.rid, after: 17)
+        } else if supportsDisplayModes,
+                  let w = StreamWire.integer(values["w"]), (1...4096).contains(w),
+                  let h = StreamWire.integer(values["h"]), (1...8192).contains(h) {
+            // A width limit alone can also change the encoded picture. Do not
+            // report success based on the requested limit or the last JPEG.
+            pending.expected = PixelSize(w, h)
+            pendingSettings = pending
+            waitingForPicture = true
+            frames.flush(clearImage: false)
+            scheduleSettingsTimeout(pending.rid, after: 8)
         } else {
             succeedSettings()
         }
@@ -854,9 +864,14 @@ private func startMonitorTimer() {
     private func presented(_ size: CGSize) {
         retriedFrame = false
         if size != videoSize { videoSize = size }
-        guard var pending = pendingSettings, let key = pending.confirmation,
+        guard var pending = pendingSettings,
               let expected = pending.expected, !pending.sentConfirmation, canApply,
               expected.size == size, captureSettings.display == pending.requested.display else { return }
+        guard let key = pending.confirmation else {
+            succeedSettings()
+            refreshDisplays()
+            return
+        }
         pending.sentConfirmation = true
         pendingSettings = pending
         send(["t": "confirm_display", "rid": pending.rid, "confirm": key,

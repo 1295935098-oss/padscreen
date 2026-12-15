@@ -755,7 +755,7 @@ public sealed class MainForm : Form
         var sig = string.Join("|", _monitors.Select(m => m.DeviceName + ":" + m.Bounds + ":" + m.RefreshHz + ":" + m.IsPrimary + ":" + m.VirtualAdapterKey));
         var now = MonitorService.GetMonitors();
         var newSig = string.Join("|", now.Select(m => m.DeviceName + ":" + m.Bounds + ":" + m.RefreshHz + ":" + m.IsPrimary + ":" + m.VirtualAdapterKey));
-        if (newSig != sig)
+        if (newSig != sig || _refreshPending)
         {
             RefreshMonitors(true);
             RefreshVddAsync();
@@ -816,7 +816,13 @@ public sealed class MainForm : Form
         _removeVddButton.Enabled = _vdd.Installed;
     }
 
+    private bool _refreshPending;
     private void RefreshMonitors(bool preserveSelection)
+    {
+        _refreshPending = !_server.TrySyncMonitors(() => RefreshMonitorsCore(preserveSelection));
+    }
+
+    private void RefreshMonitorsCore(bool preserveSelection)
     {
         string wanted = preserveSelection ? (_capture.Monitor?.DeviceName ?? _current?.DeviceName ?? _settings.MonitorDevice) : _settings.MonitorDevice;
         var list = MonitorService.GetMonitors();

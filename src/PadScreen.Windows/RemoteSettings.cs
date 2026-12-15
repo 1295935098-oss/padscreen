@@ -8,6 +8,8 @@ public sealed partial class WebServer
     internal IDisplayModes Screens { get; set; } = new DisplayModes();
     internal Action<string> UsbControl { get; set; }
     private readonly object _displayGate = new();
+    private int _catalogPending;
+    private bool _displayClosed;
     private DisplayTrial _trial;
     private Timer _rollback;
     private sealed record DisplayTrial(string Token, int Request, MonitorInfo Previous, ScreenSize Requested,
@@ -48,8 +50,40 @@ public sealed partial class WebServer
     internal void PublishDisplays()
     {
         if (ClientCount == 0 && !UsbConnected) return;
-        try { BroadcastControl(CatalogJson()); }
-        catch (Exception e) { EmitLog("刷新显示器失败：" + e.Message); }
+        // Win32 can synchronously notify the UI thread while a remote resize
+        // holds _displayGate. Never wait for that lock from a UI callback.
+        if (Interlocked.Increment(ref _catalogPending) != 1) return;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            int version;
+            do
+            {
+                version = Volatile.Read(ref _catalogPending);
+                try
+                {
+                    lock (_displayGate)
+                    {
+                        if (!_displayClosed) BroadcastControl(CatalogJson());
+                    }
+                }
+                catch (Exception e) { EmitLog("刷新显示器失败：" + e.Message); }
+            }
+            while (Interlocked.CompareExchange(ref _catalogPending, 0, version) != version);
+        });
+    }
+
+    // If a driver's topology is transient, leave capture alone. The next UI
+    // tick retries with a fresh snapshot instead of briefly choosing DISPLAY1.
+    internal bool TrySyncMonitors(Action refresh)
+    {
+        if (!Monitor.TryEnter(_displayGate)) return false;
+        try
+        {
+            if (_displayClosed) return false;
+            refresh();
+            return true;
+        }
+        finally { Monitor.Exit(_displayGate); }
     }
 
     private static string Failure(int rid, string error) =>
@@ -89,6 +123,7 @@ public sealed partial class WebServer
             int rid = GetJsonInt(root, "rid", 0);
             try
             {
+                if (_displayClosed) return Failure(rid, "服务正在退出。");
                 if (_trial != null) return Failure(rid, "请稍候，上一项分辨率正在验证画面。");
                 var displays = Screens.Monitors();
                 string name = GetJsonString(root, "display");
@@ -138,12 +173,14 @@ public sealed partial class WebServer
                 }
 
                 CommitTarget(target, fps, limit, quality);
+                int streamWidth = Math.Min(limit, target.Bounds.Width);
+                int streamHeight = Math.Max(1, (int)Math.Round(streamWidth * (double)target.Bounds.Height / Math.Max(1, target.Bounds.Width)));
                 EmitLog($"客户端设置：{target.DeviceName} · {target.Bounds.Width}×{target.Bounds.Height} · 上限 {limit}px · {fps} FPS");
                 return JsonSerializer.Serialize(new
                 {
                     t = "settings_ack", rid, ok = true, fps, maxw = limit, quality,
                     mode = target.IsPrimary ? "mirror" : "extend", display = target.DeviceName,
-                    sw = target.Bounds.Width, sh = target.Bounds.Height, confirm
+                    sw = target.Bounds.Width, sh = target.Bounds.Height, w = streamWidth, h = streamHeight, confirm
                 });
             }
             catch (Exception e)
@@ -219,6 +256,7 @@ public sealed partial class WebServer
     {
         lock (_displayGate)
         {
+            _displayClosed = true;
             if (_trial != null) ExpireDisplayTrial(_trial.Token);
         }
     }
