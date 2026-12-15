@@ -11,6 +11,11 @@ name: Build Android APK
         description: 'Optional app commit when only the emulator harness changed'
         required: false
         type: string
+      simulated_tether:
+        description: 'Use an isolated synthetic USB network instead of the ADB tunnel regression suite'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -215,7 +220,7 @@ jobs:
           gh release upload "$DRAFT_TAG" "$out" --repo "$GITHUB_REPOSITORY"
 
   signed-qa:
-    name: Verify the signed APK on an Android 15 emulator
+    name: Verify the signed APK on a disposable Android emulator
     if: inputs.signed_sha256 != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -223,6 +228,7 @@ jobs:
       contents: write
     env:
       ANDROID_SERIAL: emulator-5554
+      CHECK_TETHER: ${{ inputs.simulated_tether }}
       DRAFT_TAG: padscreen-android-v11-ci-20261215
     steps:
       - uses: actions/checkout@v5
@@ -273,6 +279,16 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
           img="system-images;android-35;google_apis;x86_64"
+          if [ "$CHECK_TETHER" = "true" ]; then
+            "$tools/sdkmanager" --list > sdk-packages.txt
+            img=""
+            for api in 35 34 33 32 31 30; do
+              name="system-images;android-$api;default;x86_64"
+              if grep -Fq "$name" sdk-packages.txt; then img="$name"; break; fi
+            done
+            test -n "$img"
+            echo "Synthetic adapter test: $img"
+          fi
           yes | "$tools/sdkmanager" --licenses > /dev/null 2>&1 || true
           "$tools/sdkmanager" --install "platform-tools" "emulator" "$img" > sdk-install.log
           adb version
@@ -283,7 +299,7 @@ jobs:
           echo no | "$tools/avdmanager" create avd -n PadQA -k "$img" --device pixel_6 -p "$ANDROID_AVD_HOME/PadQA.avd"
           test -s "$ANDROID_AVD_HOME/PadQA.avd/config.ini"
           if [ ! -s "$ANDROID_AVD_HOME/PadQA.ini" ]; then
-            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/PadQA.avd" > "$ANDROID_AVD_HOME/PadQA.ini"
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=%s\n' "$ANDROID_AVD_HOME/PadQA.avd" "$(cut -d';' -f2 <<< "$img")" > "$ANDROID_AVD_HOME/PadQA.ini"
           fi
           cat "$ANDROID_AVD_HOME/PadQA.ini"
           adb start-server
@@ -306,7 +322,15 @@ jobs:
           test "$booted" = 1
           adb -s "$ANDROID_SERIAL" shell getprop ro.build.version.release
       - name: Test USB settings, pairing, frame delivery, PIN changes and replug
+        if: inputs.simulated_tether != true
         run: python3 -u clients/android/ci/emulator_smoke.py
+      - name: Test the signed APK on synthetic USB sharing without any ADB reverse
+        if: inputs.simulated_tether == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash clients/android/ci/usb-fixture/build.sh
+          python3 -u clients/android/ci/usb_simulation.py
       - name: Save synthetic emulator test images in the private draft
         if: always()
         shell: bash
