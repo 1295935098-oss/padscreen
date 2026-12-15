@@ -181,11 +181,11 @@ def screen():
                 return {}
         if any("PadScreen isn't responding" in t for t in titles):
             raise AssertionError("Application ANR")
-        if "Process system isn't responding" in titles:
+        if "Process system isn't responding" in titles or "Messages isn't responding" in titles:
             wait = next((n for n in nodes if n.get("resource-id","") == "android:id/aerr_wait" and
                          n.get("text","").lower() == "wait"),None)
             if wait is not None:
-                print("Android system busy; waiting for emulator services", flush=True)
+                print("Android system busy; waiting for unrelated emulator services", flush=True)
                 bounds_tap(wait.attrib)
                 time.sleep(2)
                 return {}
