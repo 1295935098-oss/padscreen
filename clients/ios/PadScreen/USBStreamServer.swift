@@ -15,6 +15,7 @@ final class USBStreamServer {
     private let queue = DispatchQueue(label: "com.padscreen.usb.server")
     private var listener: NWListener?
     private var connection: NWConnection?
+    private var received: UInt64 = 0
     private var buffer = Data()
     private var running = false
     private var shouldRun = false
@@ -131,7 +132,8 @@ final class USBStreamServer {
             switch state {
             case .ready:
                 self.buffer.removeAll()
-                let ready = "{\"t\":\"usb_ready\",\"proto\":1,\"name\":\"iPad\"}"
+                self.received = 0
+                let ready = "{\"t\":\"usb_ready\",\"frameAck\":true,\"proto\":1,\"name\":\"iPad\"}"
                 if let data = ready.data(using: .utf8) {
                     self.send(type: 1, payload: data)
                 }
@@ -184,6 +186,8 @@ final class USBStreamServer {
             if type == 1, let text = String(data: payload, encoding: .utf8) {
                 onText?(text)
             } else if type == 2 {
+                received &+= 1
+                send(type: 1, payload: Data("{\"t\":\"frameAck\",\"n\":\(received)}".utf8))
                 onFrame?(payload)
             }
         }

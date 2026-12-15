@@ -193,7 +193,7 @@ struct SettingsView: View {
         card(title: "分辨率", subtitle: "推流画面的最大宽度（像素）") {
             Picker("分辨率", selection: $maxw) {
                 ForEach(CaptureSettings.maxwOptions, id: \.self) { value in
-                    Text("\(value)")
+                    Text(value == 4096 ? "原图" : "\(value)")
                         .tag(value)
                 }
             }

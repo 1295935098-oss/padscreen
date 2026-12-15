@@ -64,7 +64,7 @@ enum CaptureMode: String, CaseIterable, Identifiable {
 struct CaptureSettings: Equatable {
     /// 服务端协议允许的取值；Windows 端 UI 也是这四档。
     static let fpsOptions = [24, 30, 45, 60, 90, 120]
-    static let maxwOptions = [1280, 1600, 1920, 2560]
+    static let maxwOptions = [1280, 1600, 1920, 2560, 4096]
     static let qualityRange = 35...90
 
     var fps: Int = 60
@@ -1173,7 +1173,7 @@ final class StreamClient: NSObject, ObservableObject {
                 settings.fps = max(5, min(60, fps))
             }
             if let maxw = maxw {
-                settings.maxw = max(640, min(2560, maxw))
+                settings.maxw = max(640, min(4096, maxw))
             }
             if let quality = quality {
                 settings.quality = CaptureSettings.clampQuality(quality)
