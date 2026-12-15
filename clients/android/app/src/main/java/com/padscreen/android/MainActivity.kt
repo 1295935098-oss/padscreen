@@ -15,6 +15,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -59,6 +60,8 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
     private var wasAttached = false
     private var detachChecks = 0
     private var userRequested = false
+    private var connectWhenReady = false
+    private var keepError = false
 
     private val streamLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -68,7 +71,10 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
             wasAttached = wired
             userRequested = false
             if (result.resultCode == RESULT_OK) {
-                result.data?.getStringExtra(StreamActivity.EXTRA_ERROR)?.let { showError(it) }
+                result.data?.getStringExtra(StreamActivity.EXTRA_ERROR)?.let {
+                    keepError = true
+                    showError(it)
+                }
             }
             if (wired) {
                 found = null
@@ -142,6 +148,7 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
         pin.doAfterTextChanged {
             if (!filling) {
                 editing = true
+                connectWhenReady = false
                 allowAuto = false
                 startupWifi = false
                 hideError()
@@ -225,12 +232,15 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
         allowAuto = usb
         suppressUntilDetached = false
         userRequested = false
+        connectWhenReady = false
         hideError()
         if (wired != usb) select(usb)
         watch()
     }
 
     private fun openTetherSettings() {
+        connectWhenReady = editing && pin.text.length == 4
+        userRequested = false
         startupWifi = false
         suppressUntilDetached = false
         allowAuto = !editing
@@ -246,6 +256,9 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
         for (intent in screens) {
             try {
                 startActivity(intent)
+                if (intent.action == Settings.ACTION_WIRELESS_SETTINGS || intent.action == Settings.ACTION_SETTINGS) {
+                    Toast.makeText(this, R.string.tether_missing, Toast.LENGTH_LONG).show()
+                }
                 return
             } catch (_: android.content.ActivityNotFoundException) {
                 // The actual settings component varies by vendor.
@@ -348,8 +361,9 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
                         }
                     }
                     if (userRequested) {
-                        userRequested = false
-                        showError(getString(R.string.wire_no_link))
+                        // Only a deliberate tap can launch Settings. Returning from it
+                        // must never enter a loop if sharing remains off.
+                        openTetherSettings()
                     }
                 } else {
                     detachChecks = 0
@@ -374,14 +388,15 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
         }
         shownMode = target.mode
         found = target
-        hideError()
+        if (!keepError) hideError()
         status.text = getString(R.string.wire_found, target.label(), target.host)
         detail.setText(R.string.wire_pair)
         val saved = prefs.wiredPin(target.mode)
         if (!editing && remember.isChecked && port.text.toString() == prefs.wiredPort.toString()) {
             fillPin(saved)
         }
-        val requested = userRequested
+        val requested = userRequested || connectWhenReady
+        connectWhenReady = false
         userRequested = false
         if (requested || (allowAuto && !suppressUntilDetached && !editing &&
                 remember.isChecked && saved.length == 4 && pin.text.toString() == saved)) {
@@ -448,7 +463,10 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
         client.connect(address.host, address.port, value, prefs.settings)
     }
 
-    private fun hideError() { error.isVisible = false }
+    private fun hideError() {
+        keepError = false
+        error.isVisible = false
+    }
     private fun showError(message: String) {
         if (message.isBlank()) return
         error.text = message
@@ -487,6 +505,8 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
             }
             is ConnectionState.Failed -> {
                 userRequested = false
+                connectWhenReady = false
+                keepError = true
                 allowAuto = false
                 if (client.rejectedPin) {
                     fillPin("")

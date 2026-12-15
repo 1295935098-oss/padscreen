@@ -1,0 +1,322 @@
+"""Exercise the signed release on the disposable GitHub Android emulator only."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import base64
+import hashlib
+import io
+import json
+import os
+import re
+import socket
+import struct
+import subprocess
+import threading
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
+
+assert os.environ.get("GITHUB_ACTIONS") == "true"
+assert os.environ.get("ANDROID_SERIAL") == "emulator-5554"
+SERIAL = os.environ["ANDROID_SERIAL"]
+PACKAGE = "com.padscreen.android"
+ACTIVITY = PACKAGE + "/.MainActivity"
+shots = Path("emulator-results")
+shots.mkdir(exist_ok=True)
+frame = Path("test-frame.jpg").read_bytes()
+assert frame.startswith(b"\xff\xd8")
+PORT = 8765
+attempts = 0
+sessions = 0
+checks = 0
+active = set()
+lock = threading.Lock()
+pin = "4729"  # synthetic test server only
+
+
+def ws_record(opcode, payload):
+    length = len(payload)
+    if length < 126:
+        return bytes([128 | opcode, length]) + payload
+    if length < 65536:
+        return bytes([128 | opcode, 126]) + struct.pack(">H", length) + payload
+    return bytes([128 | opcode, 127]) + struct.pack(">Q", length) + payload
+
+
+class Peer(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def http(self, status, obj):
+        content = json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(content)
+        self.close_connection = True
+
+    def do_GET(self):
+        global attempts, sessions, checks
+        path = urllib.parse.urlsplit(self.path)
+        if self.path == "/api/info":
+            checks += 1
+            return self.http(200, {
+                "app": "PadScreen", "version": "1.0.10", "protocol": 1,
+                "server": {"platform": "windows", "port": PORT},
+                "codec": "jpeg", "auth": "pin", "endpoints": {"websocket": "/ws"}
+            })
+        if path.path != "/ws":
+            return self.http(404, {})
+        query = urllib.parse.parse_qs(path.query)
+        attempts += 1
+        if query.get("pin") != [pin] or query.get("client") != ["android"]:
+            return self.http(401, {})
+        key = self.headers["Sec-WebSocket-Key"]
+        digest = hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+        self.send_response_only(101, "Switching Protocols")
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", base64.b64encode(digest).decode())
+        self.end_headers()
+        self.close_connection = True
+        s = self.connection
+        with lock:
+            sessions += 1
+            active.add(s)
+        try:
+            hello = {
+                "t":"hello", "proto":1, "codec":"jpeg", "name":"Test PC", "platform":"windows",
+                "w":800, "h":480, "clientKind":"android", "transport":"wired",
+                "settings":{"fps":60, "maxw":1920, "quality":72, "mode":"mirror"},
+                "monitors":[{"name":"DISPLAY1", "primary":True, "w":800, "h":480}]
+            }
+            s.sendall(ws_record(1, json.dumps(hello).encode()))
+            import select
+            def read(n):
+                data = self.rfile.read(n)
+                if len(data) != n:
+                    raise EOFError
+                return data
+            while True:
+                s.sendall(ws_record(2, frame))
+                if not select.select([s], [], [], 0.14)[0]:
+                    continue
+                op, flags = read(2)
+                length = flags & 127
+                if length == 126:
+                    length = int.from_bytes(read(2), "big")
+                if length == 127:
+                    length = int.from_bytes(read(8), "big")
+                if length > 65536:
+                    return
+                mask = read(4) if flags & 128 else bytes(4)
+                payload = bytes(c ^ mask[i % 4] for i,c in enumerate(read(length)))
+                if op & 15 == 9:
+                    s.sendall(ws_record(10, payload))
+                elif op & 15 == 8:
+                    s.sendall(ws_record(8, payload))
+                    return
+        except (EOFError, OSError):
+            pass
+        finally:
+            with lock:
+                active.discard(s)
+
+
+def close_streams():
+    with lock:
+        for s in active:
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+def adb(*args, timeout=18, binary=False):
+    result = subprocess.run(["adb", "-s", SERIAL, *map(str,args)], capture_output=True, timeout=timeout)
+    if result.returncode:
+        raise RuntimeError("ADB step failed: " + str(args[0]) + " " +
+                           result.stderr.decode(errors="ignore")[:140])
+    return result.stdout if binary else result.stdout.decode(errors="replace")
+
+
+def sh(*args):
+    return adb("shell", *args)
+
+
+def eventually(test, reason, timeout=22):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        match = test()
+        if match:
+            return match
+        time.sleep(.35)
+    raise AssertionError(f"{reason}. Port checks={checks}, attempts={attempts}, sessions={sessions}")
+
+
+def screen():
+    try:
+        xml = adb("exec-out", "uiautomator", "dump", "/dev/tty", timeout=12)
+        i = xml.find("<hierarchy")
+        j = xml.find("</hierarchy>")
+        if i == -1 or j == -1:
+            return {}
+        root = ET.fromstring(xml[i:j+12])
+        return {a.get("resource-id","").split("/")[-1]:a for a in root.iter("node")
+                if a.get("package") == PACKAGE and a.get("resource-id","")}
+    except (ET.ParseError, subprocess.TimeoutExpired):
+        return {}
+
+
+def node(name, pattern=None):
+    def read():
+        n = screen().get(name)
+        if n is not None and (pattern is None or pattern in n.get("text","")):
+            return n.attrib
+    return eventually(read, "Missing UI element "+name)
+
+
+def tap(name):
+    a = node(name)
+    x, y, x2, y2 = map(int, re.findall(r"\d+", a["bounds"]))
+    assert x2 > x and y2 > y
+    sh("input", "tap", (x+x2)//2, (y+y2)//2)
+
+
+def snapshot(name):
+    path = shots/(name+".png")
+    path.write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+    return path
+
+
+def usb(connected):
+    if connected: adb("reverse","tcp:8765","tcp:8765")
+    else: adb("reverse","--remove","tcp:8765")
+
+
+def enter(value):
+    tap("pinInput")
+    sh("input","text",value)
+    sh("input","keyevent","KEYCODE_ESCAPE")
+    tap("connectButton")
+
+
+def restart():
+    sh("am","force-stop",PACKAGE)
+    time.sleep(.6)
+    sh("am","start","-W","-n",ACTIVITY)
+
+
+def verify_frame(name):
+    time.sleep(1.8)
+    image = snapshot(name)
+    subprocess.run(["java", "-Djava.awt.headless=true", "TestPicture", str(image)], check=True)
+
+def main():
+    global pin
+    assert sh("getprop","ro.kernel.qemu").strip() == "1" or sh("getprop","ro.boot.qemu").strip() == "1"
+    for key in ("window_animation_scale","transition_animation_scale","animator_duration_scale"):
+        sh("settings","put","global",key,"0")
+    sh("settings","put","secure","show_ime_with_hard_keyboard","0")
+    sh("wm","size","1080x2340")
+    sh("wm","density","390")
+    sh("input","keyevent","KEYCODE_WAKEUP")
+    sh("wm","dismiss-keyguard")
+    assert "Success" in adb("install","-r","signed.apk",timeout=90)
+    restart()
+    assert node("wireTab")["selected"] == "true"
+    assert node("rememberWire")["checked"] == "true"
+    snapshot("01-usb")
+    print("PASS install signed release; USB first launch", flush=True)
+    tap("manualTab")
+    node("hostInput")
+    snapshot("02-manual")
+    tap("wireTab")
+    node("openTether")
+    print("PASS manual fallback and switch back to USB", flush=True)
+    tap("connectButton")
+    eventually(lambda: "com.android.settings" in sh("dumpsys","activity","activities").split("mResumedActivity:")[-1][:650] or
+               "com.android.settings" in sh("dumpsys","window","windows"), "system settings not opened")
+    usb(True)
+    sh("input","keyevent","KEYCODE_BACK")
+    node("wireStatus","127.0.0.1")
+    snapshot("03-discovered")
+    assert checks >= 1 and attempts == 0
+    print("PASS one-tap settings, detection on return, no credentials in discovery", flush=True)
+    enter("1111")
+    eventually(lambda: attempts == 1, "wrong PIN request")
+    node("errorText", "PIN")
+    time.sleep(2.3)
+    assert attempts == 1 and sessions == 0
+    snapshot("04-rejected")
+    print("PASS rejected PIN does not loop",flush=True)
+    enter(pin)
+    eventually(lambda: sessions == 1, "manual first pairing")
+    verify_frame("05-first")
+    print("PASS four-digit pairing and actual frame pixels", flush=True)
+    usb(False)
+    close_streams()
+    time.sleep(3.5)
+    assert sessions == 1
+    usb(True)
+    eventually(lambda: sessions == 2, "automatic reconnect while streaming")
+    verify_frame("06-reconnected")
+    print("PASS cable tunnel loss and in-stream re-pair", flush=True)
+    sh("input","keyevent","KEYCODE_BACK")
+    node("wireTab")
+    time.sleep(4)
+    assert sessions == 2, "intentional disconnect was revoked"
+    print("PASS intentional exit stays disconnected", flush=True)
+    usb(False)
+    time.sleep(5.5)
+    usb(True)
+    eventually(lambda: sessions == 3, "automatic replug while app visible")
+    verify_frame("07-replug")
+    print("PASS replug with remembered PIN", flush=True)
+    restart()
+    eventually(lambda: sessions == 4, "automatic launch with saved PIN")
+    verify_frame("08-restart")
+    print("PASS cold start autoconnect", flush=True)
+    pin = "3386"
+    was = attempts
+    close_streams()
+    eventually(lambda: attempts == was+1, "changed PIN")
+    node("errorText", "PIN")
+    time.sleep(3.5)
+    assert attempts == was+1 and sessions == 4
+    print("PASS changed PIN and no repeated retries", flush=True)
+    tap("rememberWire")
+    assert node("rememberWire")["checked"] == "false"
+    enter(pin)
+    eventually(lambda: sessions == 5, "session without saving PIN")
+    verify_frame("09-once")
+    restart()
+    node("wireStatus","127.0.0.1")
+    time.sleep(3.5)
+    assert sessions == 5
+    print("PASS remember-PIN opt-out", flush=True)
+    assert PACKAGE not in adb("logcat","-d","-b","crash")
+    print(f"PASS no application crash. Completed {sessions} synthetic streams.", flush=True)
+
+
+if __name__ == "__main__":
+    server = ThreadingHTTPServer(("127.0.0.1",PORT),Peer)
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    try:
+        main()
+    except Exception:
+        try:
+            snapshot("failure")
+            print("Visible app views:", sorted(screen().keys()))
+            crash = adb("logcat","-d","-b","crash")
+            print("\n".join(line for line in crash.splitlines() if PACKAGE in line or "Exception" in line)[:1000])
+        except Exception:
+            pass
+        raise
+    finally:
+        server.shutdown()
+        server.server_close()
+        close_streams()

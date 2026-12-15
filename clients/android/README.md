@@ -1,4 +1,4 @@
-# PadScreen for Android
+# PadScreen for Android 1.0.11
 
 PadScreen 的 Android 原生客户端（Kotlin + 经典 Android Views/XML，不使用 Jetpack Compose）。
 Windows 端通过 WebSocket 推送 JPEG 帧，本客户端全屏显示画面，并把触摸/滚动换算成鼠标事件回传，
@@ -7,17 +7,19 @@ Windows 端通过 WebSocket 推送 JPEG 帧，本客户端全屏显示画面，�
 
 - 包名：`com.padscreen.android`
 - 最低系统：Android 8.0（`minSdk 26`），`targetSdk 35`
-- 依赖：OkHttp 4.12.0 + AndroidX appcompat / core / activity，无其它第三方库
-- CI 出包：[`../../.github/workflows/build-android.yml`](../../.github/workflows/build-android.yml)（GitHub Actions 生成 debug APK）
+- 依赖：OkHttp 4.12.0 + AndroidX appcompat / core / activity，Lifecycle、Kotlin 协程
+- CI 出包：[`../../.github/workflows/build-android.yml`](../../.github/workflows/build-android.yml)（GitHub Actions 生成发布包，再由电脑离线签名）
 
 ## 1. 功能
 
 ### 连接页（`MainActivity`）
 
-- 填写 Windows 主机地址（支持 `192.168.1.8`、`192.168.1.8:8765`、`http://…`、`ws://…/ws?pin=…` 等写法）、端口（默认 `8765`）和 4 位数字 PIN。
-- 地址/PIN 保存在 `SharedPreferences`；**下次启动有保存值时自动尝试连接一次**，失败则停留在本页显示中文原因。
-- 校验地址与 PIN 格式；连接中禁用按钮并显示进度；PIN 错误、端口未放行、防火墙、超时等都有明确提示。
-- 网络接入方式写明为 Wi-Fi / USB-C 以太网 / 手机 USB 网络共享；**不支持 iOS 那种 USB 数据线直连**（那是 iOS 端 + `iproxy` 的独立 TCP 通道，Android 没有这条链路）。
+- 推荐使用数据线连接 Windows v10，打开 PadScreen 的「USB 有线」。系统已开启「USB 网络共享」时，应用会自动匹配电脑。否则点「一键有线连接」，在系统设置里手动启用共享，再返回。首次输入 Windows 显示的 4 位 PIN 后连接。共享可能会让电脑使用移动数据。
+- 部分机型的「默认 USB 配置」允许指定 USB 网络共享，手机解锁后重插线可省去手动开关。此项并非所有设备都有。应用不能更改系统默认 USB 模式，也不会在关机、锁屏或未打开应用时强制拉起界面。
+- 发现仅在前台进行，范围限于已识别的 USB 共享网卡（rndis、usb、ncm 等，私有 IPv4，/24 到 /30）与本机回环。使用 Windows 的 /api/info，发现阶段不带 PIN。默认端口为 8765，自定义端口请同步填写。ADB 是可选的备用通道，设备提前调试授权且电脑已建立转发时才可用。USB 网络共享无需 USB 调试。
+- 仅在可信设备间使用。服务认证是原有的明文 4 位 PIN，未提供加密或独立电脑身份凭证。勾选“记住有线 PIN”后会在本机私有偏好中保存 PIN，重插或重开时向相同有线模式发现的 PadScreen 自动发送。切换电脑前取消勾选可清除有线 PIN。ADB 和 USB 共享各自记忆，与手动连接分开。
+- 如果系统没有共享开关、网卡名不在识别列表或自动查找失败，切到「Wi-Fi / 手动」，填写电脑对应网卡的 IPv4 地址、端口和 PIN。手动连接支持 IPv4、主机名及 IP:端口。Windows 的「有线」地址可能优先选中别的以太网卡，请以 ipconfig 中 USB 网卡为准。
+- 已连接的有线会话断开时会在投屏页前台重新查找电脑。换 PIN 会停止重试。手动退出后不立即回连，重新插线或按按钮可以再连。
 
 ### 投屏页（`StreamActivity`）
 
@@ -67,6 +69,8 @@ clients/android/
 │   ├── java/com/padscreen/android/
 │   │   ├── PadScreenApp.kt        # Application，持有应用级 StreamClient
 │   │   ├── MainActivity.kt        # 连接页：校验、保存、自动连接、错误展示
+│   │   ├── WiredLink.kt           # USB 网卡、地址范围、传输方式约束
+│   │   ├── WiredDiscovery.kt      # 校验电脑端、回环转发与指定源地址套接字
 │   │   ├── StreamActivity.kt      # 投屏页：全屏、工具栏、重连遮罩、设置入口
 │   │   ├── StreamClient.kt        # WebSocket、hello/stats/settings、JPEG 解码、重连、输入 JSON
 │   │   ├── StreamView.kt          # 自定义 View：aspect-fit 绘制 + 直接触控/触控板手势
@@ -128,16 +132,11 @@ adb install -r clients/android/app/build/outputs/apk/debug/app-debug.apk
 
 工作流：[`../../.github/workflows/build-android.yml`](../../.github/workflows/build-android.yml)
 
-- 触发：`workflow_dispatch` 手动运行；push 且改动包含 `clients/android/**` 或本工作流文件。
-- Runner：`ubuntu-latest`（已带 Android SDK），用 `actions/setup-java@v4` 安装 Temurin JDK 17，
-  `android-actions/setup-android@v3` + `sdkmanager` 安装 `platforms;android-35` 等，
-  `gradle/actions/setup-gradle@v4` 安装 Gradle 8.7，然后执行 `gradle assembleDebug`。
-- 产物：artifact **`PadScreen-android-debug-apk`**，解压后文件名 **`PadScreen-android-debug.apk`**
-  （工作流会把 `app-debug.apk` 复制成这个名字并打印 SHA-256）。
-- 失败时会额外上传 `PadScreen-android-build-log`（含 `build.log`）。
+使用 workflow_dispatch 手动触发。环境为 Ubuntu 24.04、JDK 17、Android SDK 35、Gradle 8.7。
 
-下载 artifact 解压后得到 `PadScreen-android-debug.apk`，用 `adb install` 或文件管理器安装即可
-（debug 包可直接安装，无需签名配置）。
+1. 留空 signed_sha256 运行 12 项连接测试和 assembleRelease，核对包名、版本、对齐与调试标记。未签名 APK 写入本次私有草稿，文件名包含源代码提交前十位和构建尝试次数。重复运行同一提交时请另存产物以免重名。
+2. 交付采用离线签名。把签名包命名为 PadScreen-v11-提交前十位-signed.apk 并上传至同一草稿。仓库只包含公开的签名证书指纹。
+3. 同一分支再手动传入 signed_sha256 可触发验签、安装和安卓模拟器回归测试。模拟器使用测试电脑、合成画面和临时转发通道。USB 共享另用隔离的本地套接字做单元测试，无法替代不同厂牌设备的物理线缆测试。
 
 ## 5. 协议实现对照
 
@@ -149,7 +148,7 @@ adb install -r clients/android/app/build/outputs/apk/debug/app-debug.apk
 | `stats` | 顶部工具栏 FPS / Mbps |
 | `settings` / `settings_ack` | `SettingsSheet` + `StreamClient.applySettings()` |
 | `move` / `down` / `up` / `click` / `rmove` / `scroll` / `release` | `StreamClient.send*()` |
-| 心跳 / 超时 | OkHttp `pingInterval(10s)`；12s 未收到 hello 视为连接失败；30s 无帧触发重连 |
+| 心跳 / 超时 | OkHttp `pingInterval(5s)`；12s 未收到 hello 视为连接失败；30s 无帧触发重连 |
 | 重连退避 | 1/2/4/8/15 秒封顶，与 iOS 客户端一致 |
 
 ## 6. 常见问题
@@ -167,9 +166,9 @@ adb install -r clients/android/app/build/outputs/apk/debug/app-debug.apk
 **长按右键后 Windows 左键会卡住吗**
 不会。长按触发时先发 `up` 释放左键再发右键，抬指时不再重复发 `up`。
 
-**Android 能用 USB 数据线直连吗**
-不能。Android 客户端使用网络（Wi-Fi、USB-C 以太网、手机 USB 网络共享）访问 Windows 的 8765 端口；
-USB 数据线直连是 iOS 客户端 + `iproxy` 的独立通道，不在 Android 支持范围内。
+**只插线为什么没有连接？**
+
+只充电或文件传输不会建立共享网卡。请查看「USB 有线」页，确认已启用 USB 网络共享，电脑识别到新的网卡，且防火墙允许 PadScreen 从这条可信链路连接。Windows v10 的 USB 提示兼有 iPad 代理和安卓 ADB 状态。使用 USB 网络共享时，以安卓页面的“USB 共享”和实际画面为准。
 
 **构建时提示 `gradle` 不存在**
 本仓库不携带 wrapper jar，请安装 Gradle 8.7（例如 `sdk install gradle 8.7`），

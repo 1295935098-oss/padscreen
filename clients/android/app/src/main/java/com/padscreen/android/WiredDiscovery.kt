@@ -97,6 +97,7 @@ object WiredDiscovery {
      * service port. Stop scheduling on the first match, cancellation or detachment. */
     suspend fun tether(link: UsbLink, port: Int, previous: String): WiredTarget? =
         withContext(Dispatchers.IO) {
+            if (!attached(link)) return@withContext null
             val http = base.onWire(link)
             val candidates = link.candidates(previous)
             val found = AtomicReference<WiredTarget?>(null)
@@ -108,7 +109,7 @@ object WiredDiscovery {
                         while (isActive && found.get() == null && !detached.get()) {
                             val index = next.getAndIncrement()
                             if (index >= candidates.size) break
-                            if (index % PARALLEL == 0 && !attached(link)) {
+                            if (index > 0 && index % PARALLEL == 0 && !attached(link)) {
                                 detached.set(true)
                                 break
                             }

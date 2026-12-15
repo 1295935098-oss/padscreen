@@ -2,12 +2,20 @@ name: Build Android APK
 
 "on":
   workflow_dispatch:
+    inputs:
+      signed_sha256:
+        description: 'Leave blank to build, or pass the signed draft APK SHA-256 for emulator verification'
+        required: false
+        type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
+    if: inputs.signed_sha256 == ''
+    permissions:
+      contents: write
     name: Test and build PadScreen Android v11
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -160,7 +168,7 @@ jobs:
               total += int(root.get('tests'))
               for case in root.findall('testcase'):
                   print('PASS', case.get('name'))
-          assert total >= 10, total
+          assert total >= 12, total
           print(f'Passed {total} Android unit tests')
           PY
 
@@ -201,3 +209,81 @@ jobs:
           cp clients/android/app/build/outputs/apk/release/app-release-unsigned.apk "$out"
           sha256sum "$out"
           gh release upload "$DRAFT_TAG" "$out" --repo "$GITHUB_REPOSITORY"
+
+  signed-qa:
+    name: Verify the signed APK on an Android 15 emulator
+    if: inputs.signed_sha256 != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    env:
+      ANDROID_SERIAL: emulator-5554
+      DRAFT_TAG: padscreen-android-v11-ci-20261215
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Confirm the exact locally signed build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.signed_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{64}$ ]]
+          test "$(gh repo view "$GITHUB_REPOSITORY" --json isPrivate --jq .isPrivate)" = true
+          test "$(gh release view "$DRAFT_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          file="PadScreen-v11-${GITHUB_SHA:0:10}-signed.apk"
+          gh release download "$DRAFT_TAG" --repo "$GITHUB_REPOSITORY" -p "$file" -O signed.apk
+          echo "$SHA  signed.apk" | sha256sum -c -
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [ ! -x "$tools/apksigner" ]; then "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"; fi
+          "$tools/apksigner" verify --verbose --print-certs signed.apk | tee signature-check.txt
+          grep -Fq 'c5520e9ccb16b5667653a7b908b1a81921763bc0bfce21ea1b51e9efc28bd7d5' signature-check.txt
+          "$tools/zipalign" -c -P 16 4 signed.apk
+          "$tools/aapt" dump badging signed.apk > badging.txt
+          grep -Fq "package: name='com.padscreen.android' versionCode='11' versionName='1.0.11'" badging.txt
+          if grep -q 'application-debuggable' badging.txt; then exit 1; fi
+          javac -d . clients/android/ci/TestPicture.java
+          java -Djava.awt.headless=true TestPicture
+      - name: Boot the disposable Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          if [ ! -w /dev/kvm ]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm || sudo chown "$(id -un)" /dev/kvm; fi
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          img="system-images;android-35;google_apis;x86_64"
+          yes | "$tools/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$tools/sdkmanager" --install "platform-tools" "emulator" "$img" > sdk-install.log
+          echo no | "$tools/avdmanager" create avd -n PadQA -k "$img" --device pixel_6
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd PadQA -port 5554 -no-audio -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 2 -camera-back none -camera-front none > emulator.log 2>&1 &
+          for i in {1..150}; do
+            if [ "$(adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then break; fi
+            sleep 2
+          done
+          if [ "$(adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ]; then tail -n 30 emulator.log; exit 1; fi
+          adb -s "$ANDROID_SERIAL" shell getprop ro.build.version.release
+      - name: Test USB settings, pairing, frame delivery, PIN changes and replug
+        run: python3 -u clients/android/ci/emulator_smoke.py
+      - name: Save synthetic emulator test images in the private draft
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -d emulator-results ] && compgen -G "emulator-results/*.png" >/dev/null; then
+            test "$(gh repo view "$GITHUB_REPOSITORY" --json isPrivate --jq .isPrivate)" = true
+            test "$(gh release view "$DRAFT_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+            shots="QA-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.zip"
+            zip -j "$shots" emulator-results/*.png
+            gh release upload "$DRAFT_TAG" "$shots" --repo "$GITHUB_REPOSITORY"
+          fi
+          adb -s "$ANDROID_SERIAL" emu kill || true

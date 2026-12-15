@@ -21,7 +21,6 @@
     <string name="wire_checking">正在查找有线电脑…</string>
     <string name="wire_scanning">已检测到 USB 网卡。请在电脑上打开 PadScreen，首次分配地址可能需要几秒。</string>
     <string name="wire_missing">尚未找到 PadScreen</string>
-    <string name="wire_no_link">尚未发现有线连接。请开启 USB 网络共享后返回，此页面会继续查找。已配置 ADB 的设备也会自动识别。</string>
     <string name="wire_retry_hint">请检查 Windows 服务、端口和防火墙。也可切到「Wi-Fi / 手动」，填写电脑 USB 网卡的 IPv4 地址。</string>
     <string name="wire_found">已找到 %1$s  ·  %2$s</string>
     <string name="wire_pair">输入这台电脑的 PIN，点下方按钮连接。已配对的有线设备可自动连接。</string>

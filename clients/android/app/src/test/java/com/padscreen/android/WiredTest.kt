@@ -6,6 +6,14 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
 import org.junit.Test
 import java.net.InetAddress
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class WiredTest {
     private fun link(name: String = "rndis0", ip: String = "192.168.42.129", prefix: Int = 24) =
@@ -122,5 +130,54 @@ class WiredTest {
         assertEquals("192.168.0.75", a.address.host)
         assertEquals(8999, a.address.port)
         assertEquals("127.0.0.1", (AddressParser.parse("127.0.0.1","8765") as AddressParser.Result.Ok).address.host)
+    }
+
+    // Test only. Substitute the isolated loopback adapter for the real downstream
+    // link. Production enumeration rejects loopback and never sees this fixture.
+    private fun syntheticUsb(): UsbLink {
+        val local = InetAddress.getByName("127.0.0.1") as Inet4Address
+        return link()!!.copy(name = NetworkInterface.getByInetAddress(local).name, local = local, prefix = 29)
+    }
+
+    @Test fun discoveryAndFrameConnectionUseSameBoundLink() = runBlocking {
+        val usb = syntheticUsb()
+        MockWebServer().use { server ->
+            server.start(InetAddress.getByName("127.0.0.6"), 0)
+            server.enqueue(MockResponse().setBody(info(server.port)))
+            val match = WiredDiscovery.tether(usb, server.port, "127.0.0.3")!!
+            assertEquals("127.0.0.6", match.host)
+            assertEquals(WiredMode.TETHER, match.mode)
+            assertEquals("/api/info", server.takeRequest().path)
+            val hello = CountDownLatch(1)
+            server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                    webSocket.send("hello")
+                }
+            }))
+            val ws = OkHttpClient().onWire(match.link).newWebSocket(
+                Request.Builder().url("ws://" + match.host + ":" + match.port + "/ws").build(),
+                object : WebSocketListener() {
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        if (text == "hello") hello.countDown()
+                    }
+                }
+            )
+            try {
+                assertTrue(hello.await(5, TimeUnit.SECONDS))
+                assertEquals("/ws", server.takeRequest().path)
+            } finally { ws.cancel() }
+        }
+    }
+
+    @Test fun unpluggedTetherDoesNotFallBackToOtherNetworks() = runBlocking {
+        val link = syntheticUsb().copy(name = "disconnected_test_adapter")
+        MockWebServer().use { server ->
+            server.start(InetAddress.getByName("127.0.0.2"), 0)
+            server.enqueue(MockResponse().setBody(info(server.port)))
+            val old = WiredTarget("127.0.0.2", server.port, link)
+            assertFalse(WiredDiscovery.confirm(old))
+            assertNull(WiredDiscovery.tether(link, server.port, old.host))
+            assertEquals(0, server.requestCount)
+        }
     }
 }
