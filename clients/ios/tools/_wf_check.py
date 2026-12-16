@@ -4,7 +4,7 @@ from pathlib import Path
 
 import yaml
 
-root = Path(r"C:\Users\CHX\Documents\deepseek-harness\default-workspace\padscreen")
+root = Path(__file__).resolve().parents[3]
 
 for rel in (".github/workflows/build-ios.yml", ".github/workflows/build-windows.yml", "clients/ios/project.yml"):
     try:
