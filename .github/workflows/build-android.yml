@@ -1,14 +1,16 @@
 name: Build Android APK
 
-# 触发方式：
-#   1. GitHub 页面 → Actions → Build Android APK → Run workflow；
-#   2. push 到任意分支，且改动涉及 Android 客户端或本工作流。
-on:
+"on":
   workflow_dispatch:
   push:
+    branches: [main]
+    tags: ['v*']
     paths:
-      - "clients/android/**"
-      - ".github/workflows/build-android.yml"
+      - 'clients/android/**'
+
+concurrency:
+  group: publish-android
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -171,15 +173,13 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging PadScreen-android-debug.apk | head -n 8 || true
 
       - name: Publish APK to Release
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         working-directory: clients/android
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release view padscreen-latest >/dev/null 2>&1 || \
-            gh release create padscreen-latest --title "PadScreen latest" \
-              --notes "Latest builds (Android APK / iPadOS IPA) from GitHub Actions."
           gh release upload padscreen-latest PadScreen-android-debug.apk --clobber
 
       - name: Upload APK

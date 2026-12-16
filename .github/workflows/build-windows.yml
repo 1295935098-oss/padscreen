@@ -39,8 +39,9 @@ jobs:
       - name: Run display and streaming protocol tests
         shell: pwsh
         run: |
+          $version = ([xml](Get-Content src/PadScreen.Windows/PadScreen.Windows.csproj -Raw)).Project.PropertyGroup.Version
           foreach ($case in 'Display','Protocol') {
-            dotnet build tests/PadScreen.Tests.csproj -c Release -p:Scenario=$case -p:Version=1.0.10
+            dotnet build tests/PadScreen.Tests.csproj -c Release -p:Scenario=$case -p:Version=$version
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             dotnet tests/bin/Release/net8.0-windows/win-x64/PadScreen.Tests.dll
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -71,13 +72,3 @@ jobs:
         run: |
           set -euo pipefail
           gh release upload padscreen-latest dist/PadScreen-win-x64.zip --clobber
-
-      - name: Publish original V10 executable after digest verification
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release download padscreen-v10-ci-20261215 -p PadScreen-v10-win-x64.exe
-          echo '2f745285ca0eeb756904142595aacf9acf20e201e9f257afda18af56df69841c  PadScreen-v10-win-x64.exe' | sha256sum -c -
-          gh release upload padscreen-latest PadScreen-v10-win-x64.exe

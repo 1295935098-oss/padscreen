@@ -2,19 +2,21 @@
 
 把平板或手机变成 Windows 的第二块屏幕。你可以把聊天窗口拖到平板上，留出主屏写代码，也可以镜像桌面，用手指操作电脑。
 
-[快速连接](#连接设备) · [移动端下载](https://github.com/1295935098-oss/padscreen/releases/tag/padscreen-latest) · [Windows 构建脚本](scripts/build-windows.ps1) · [通信协议](docs/protocol.md) · [MIT 许可](LICENSE)
+## 下载
+
+| [**Windows x64 ↓ ZIP**](https://github.com/1295935098-oss/padscreen/releases/download/padscreen-latest/PadScreen-win-x64.zip) | [**Android ↓ APK**](https://github.com/1295935098-oss/padscreen/releases/download/padscreen-latest/PadScreen-android-debug.apk) | [**iPhone / iPad ↓ IPA**](https://github.com/1295935098-oss/padscreen/releases/download/padscreen-latest/PadScreen-unsigned.ipa) |
+| :--- | :--- | :--- |
+| 电脑端必装，完整解压后运行 | 调试版，可选安装 | 未签名，需自行签名安装 |
+
+[所有下载](https://github.com/1295935098-oss/padscreen/releases/tag/padscreen-latest) · [Windows V10 原版 EXE](https://github.com/1295935098-oss/padscreen/releases/download/padscreen-latest/PadScreen-v10-win-x64.exe) · [通信协议](docs/protocol.md) · [MIT 许可](LICENSE)
+
+第一次使用建议下载 Windows 完整包，手机或平板用浏览器连接即可。单独的 V10 EXE 不含 USB 工具、TurboJPEG 和虚拟显示器安装程序。
 
 ## 连接设备
 
-1. **在 Windows 上构建并启动服务。** 下载本仓库源码并解压，安装 .NET 8 SDK，在项目根目录打开 PowerShell，运行下方命令。解压生成的 ZIP，双击其中的 `PadScreen.exe`。
+1. **启动 Windows 端。** 将 ZIP 完整解压到一个文件夹，保留子目录，双击 `PadScreen.exe`。
 2. **先用浏览器试连。** 让两台设备接入同一个可信 Wi-Fi，在平板或手机浏览器输入 Windows 窗口显示的网址，再输入 4 位 PIN。镜像主屏无需安装虚拟显示器驱动。
 3. **需要独立桌面时切换到扩展模式。** 在 Windows 端安装并添加虚拟显示器，在系统显示设置中选择“扩展这些显示器”，再回到 PadScreen 选择虚拟屏。
-
-```powershell
-.\scripts\build-windows.ps1
-```
-
-构建产物位于 `dist/PadScreen-win-x64-v1.0.0.zip`。上方下载页提供 Android 调试版 APK 和需要自行签名的 iOS IPA。使用浏览器连接时，移动端无需安装应用。
 
 > **隐私提示**　局域网画面和操作指令以明文传输。请仅在可信网络中使用，勿将端口映射到公网。分享截图时遮挡 PIN，复制的连接链接也可能包含 PIN。
 
@@ -53,7 +55,7 @@
 
 ### 2.1 运行
 
-1. 构建并解压 `PadScreen-win-x64-v1.0.0.zip`。
+1. 下载并完整解压 `PadScreen-win-x64.zip`。
 2. 双击 `PadScreen.exe`。Windows 防火墙第一次询问时，勾选**专用网络**并允许。
 3. 窗口会显示：
    - 连接地址，例如 `http://192.168.1.8:8765/`
@@ -195,13 +197,15 @@ HarmonyOS 目前请直接用网页客户端，原生接入规范见 [`docs/platf
 
 ## 7. 从源码构建
 
+[GitHub Actions](https://github.com/1295935098-oss/padscreen/actions) 在 `main` 分支对应平台源码更新时构建该平台。推送 `v*` 标签会构建三个平台。构建成功后，工作流更新上方对应的固定下载链接。V10 原版 EXE 单独保留。
+
 ### Windows（需要 .NET 8 SDK）
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
 ```
 
-产物：`dist/PadScreen-win-x64-v1.0.0.zip`（自包含单文件，目标机不需要装 .NET）。
+产物：`dist/PadScreen-win-x64-v1.0.10.zip`（自包含单文件，目标机不需要装 .NET）。
 
 开发构建：
 

@@ -3,8 +3,14 @@ name: Build unsigned iOS IPA
 "on":
   workflow_dispatch:
   push:
-    tags:
-      - "v*"
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - 'clients/ios/**'
+
+concurrency:
+  group: publish-ios
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -159,15 +165,13 @@ jobs:
           shasum -a 256 PadScreen-unsigned.ipa
 
       - name: Publish IPA to Release
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         working-directory: clients/ios
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release view padscreen-latest >/dev/null 2>&1 || \
-            gh release create padscreen-latest --title "PadScreen latest" \
-              --notes "Latest unsigned iPadOS IPA built by GitHub Actions."
           gh release upload padscreen-latest PadScreen-unsigned.ipa --clobber
 
       - name: Upload unsigned IPA
