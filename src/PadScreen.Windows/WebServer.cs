@@ -21,8 +21,9 @@ public sealed class ServerStats
     public double EncodeMs { get; set; }
 }
 
-public sealed class WebServer : IDisposable
+public sealed partial class WebServer : IDisposable
 {
+    internal static readonly string AppVersion = typeof(WebServer).Assembly.GetName().Version?.ToString(3) ?? "";
     private TcpListener _listener;
     private Thread _acceptThread;
     private volatile bool _running;
@@ -55,7 +56,7 @@ public sealed class WebServer : IDisposable
     public InputController Input => _input;
     public MonitorInfo CurrentMonitor => _capture.Monitor;
     public int CurrentFps => Math.Max(5, Math.Min(120, _capture.TargetFps));
-    public int CurrentMaxWidth => Math.Max(640, Math.Min(2560, _capture.MaxWidth));
+    public int CurrentMaxWidth => Math.Max(640, Math.Min(4096, _capture.MaxWidth));
     public int CurrentQuality => Math.Max(35, Math.Min(90, _capture.Quality));
 
     internal string BuildHelloJson(string clientKind, string transport)
@@ -73,7 +74,7 @@ public sealed class WebServer : IDisposable
             + ",\"name\":\"" + name + "\""
             + ",\"platform\":\"windows\",\"transport\":\"" + JsonEscape(transport) + "\""
             + ",\"clientKind\":\"" + JsonEscape(clientKind) + "\""
-            + ",\"features\":{\"touch\":true,\"scroll\":true,\"keyboard\":false,\"audio\":false}"
+            + ",\"features\":{\"displayModes\":true,\"touch\":true,\"scroll\":true,\"keyboard\":false,\"audio\":false}"
             + ",\"settings\":{\"fps\":" + CurrentFps
             + ",\"maxw\":" + CurrentMaxWidth
             + ",\"quality\":" + CurrentQuality
@@ -81,24 +82,6 @@ public sealed class WebServer : IDisposable
             + ",\"monitors\":" + MonitorsJson()
             + ",\"monitor\":\"" + JsonEscape(mon != null ? mon.DeviceName : "") + "\""
             + ",\"capture\":\"" + JsonEscape(_capture.Backend) + "\"}";
-    }
-
-    public string MonitorsJson()
-    {
-        var list = MonitorService.GetMonitors();
-        var sb = new StringBuilder("[");
-        for (int i = 0; i < list.Count; i++)
-        {
-            if (i > 0) sb.Append(',');
-            var m = list[i];
-            sb.Append("{\"name\":\"").Append(JsonEscape(m.DeviceName))
-              .Append("\",\"label\":\"").Append(JsonEscape(m.Label))
-              .Append("\",\"w\":").Append(m.Bounds.Width)
-              .Append(",\"h\":").Append(m.Bounds.Height)
-              .Append(",\"primary\":").Append(m.IsPrimary ? "true" : "false")
-              .Append(",\"virtual\":").Append(m.IsVirtual ? "true" : "false").Append('}');
-        }
-        return sb.Append(']').ToString();
     }
 
     public int CurrentStreamWidth
@@ -195,6 +178,7 @@ public sealed class WebServer : IDisposable
             {
                 client = _listener.AcceptTcpClient();
                 client.NoDelay = true;
+                client.SendBufferSize = 128 * 1024;
                 client.ReceiveTimeout = 10000;
                 client.SendTimeout = 10000;
                 var session = new ClientSession(this, client);
@@ -348,63 +332,6 @@ public sealed class WebServer : IDisposable
         foreach (var c in snapshot) c.EnqueueText(text);
     }
 
-    internal string ApplyClientSettings(JsonElement root)
-    {
-        try
-        {
-            var monitors = MonitorService.GetMonitors();
-            string display = GetJsonString(root, "display");
-            string mode = GetJsonString(root, "mode");
-            int fps = GetJsonInt(root, "fps", _capture.TargetFps);
-            int maxw = GetJsonInt(root, "maxw", _capture.MaxWidth);
-            int quality = GetJsonInt(root, "quality", _capture.Quality);
-
-            MonitorInfo target = _capture.Monitor;
-            if (!string.IsNullOrEmpty(display))
-            {
-                target = MonitorService.Find(monitors, display);
-            }
-            else if (mode == "mirror")
-            {
-                target = monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors.FirstOrDefault() ?? target;
-            }
-            else if (mode == "extend")
-            {
-                target = monitors.FirstOrDefault(m => m.IsVirtual);
-                if (target == null) return "{\"t\":\"settings_ack\",\"ok\":false,\"error\":\"未检测到虚拟显示器，请先在 Windows 端安装并添加虚拟屏\"}";
-            }
-
-            if (target != null)
-            {
-                _capture.SetMonitor(target);
-                _input.Monitor = target;
-            }
-            _capture.TargetFps = Math.Max(5, Math.Min(120, fps));
-            _capture.MaxWidth = Math.Max(640, Math.Min(2560, maxw));
-            _capture.Quality = Math.Max(35, Math.Min(90, quality));
-
-            string text = "{\"t\":\"settings\",\"fps\":" + _capture.TargetFps
-                + ",\"maxw\":" + _capture.MaxWidth
-                + ",\"quality\":" + _capture.Quality
-                + ",\"mode\":\"" + (target != null && !target.IsPrimary ? "extend" : "mirror") + "\""
-                + ",\"display\":\"" + JsonEscape(target != null ? target.DeviceName : "") + "\"}";
-            ClientSession[] snapshot;
-            lock (_clientsGate) snapshot = _clients.ToArray();
-            foreach (var c in snapshot) c.EnqueueText(text);
-            EmitLog("客户端已更新设置：" + _capture.TargetFps + " FPS · " + _capture.MaxWidth + "px · 画质 " + _capture.Quality);
-            var changed = SettingsChanged;
-            if (changed != null) changed(_capture.TargetFps, _capture.MaxWidth, _capture.Quality, target != null ? target.DeviceName : "", target != null && !target.IsPrimary);
-            return "{\"t\":\"settings_ack\",\"ok\":true,\"fps\":" + _capture.TargetFps
-                + ",\"maxw\":" + _capture.MaxWidth + ",\"quality\":" + _capture.Quality
-                + ",\"mode\":\"" + (target != null && !target.IsPrimary ? "extend" : "mirror") + "\""
-                + ",\"display\":\"" + JsonEscape(target != null ? target.DeviceName : "") + "\"}";
-        }
-        catch (Exception ex)
-        {
-            return "{\"t\":\"settings_ack\",\"ok\":false,\"error\":\"" + JsonEscape(ex.Message) + "\"}";
-        }
-    }
-
     private static string GetJsonString(JsonElement root, string name)
     {
         if (root.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String) return p.GetString();
@@ -420,12 +347,12 @@ public sealed class WebServer : IDisposable
     internal string BuildInfoJson()
     {
         string transport = UsbConnected ? "usb" : (LinkMode == 1 ? "wired" : "wireless");
-        return "{\"app\":\"PadScreen\",\"version\":\"1.0.0\",\"protocol\":1,"
+        return "{\"app\":\"PadScreen\",\"version\":\"" + AppVersion + "\",\"protocol\":1,"
             + "\"server\":{\"platform\":\"windows\",\"port\":" + Port + "},"
             + "\"transport\":\"" + transport + "\","
             + "\"transports\":[\"websocket\",\"usb\"],\"codec\":\"jpeg\",\"auth\":\"pin\","
             + "\"clients\":[\"web\",\"ios\",\"android\",\"harmony\",\"desktop\"],"
-            + "\"features\":{\"touch\":true,\"scroll\":true,\"keyboard\":false,\"audio\":false,\"clipboard\":false},"
+            + "\"features\":{\"displayModes\":true,\"touch\":true,\"scroll\":true,\"keyboard\":false,\"audio\":false,\"clipboard\":false},"
             + "\"endpoints\":{\"web\":\"/\",\"health\":\"/health\",\"info\":\"/api/info\",\"websocket\":\"/ws\"}"
             + ",\"usb\":{\"ipadPort\":8765,\"hostPort\":18765,\"requires\":\"Apple Mobile Device Service\"}}";
     }
@@ -497,6 +424,7 @@ public sealed class WebServer : IDisposable
     public void Dispose()
     {
         Stop();
+        CancelDisplayTrial();
         _capture.FrameReady -= OnFrame;
     }
 }
@@ -603,7 +531,7 @@ internal sealed class ClientSession
             if (target == "/health")
             {
                 WriteHttp(200, "application/json; charset=utf-8",
-                    "{\"ok\":true,\"app\":\"PadScreen\",\"version\":\"1.0.0\",\"protocol\":1}");
+                    "{\"ok\":true,\"app\":\"PadScreen\",\"version\":\"" + WebServer.AppVersion + "\",\"protocol\":1}");
                 return;
             }
             if (target == "/api/info")
@@ -700,6 +628,7 @@ internal sealed class ClientSession
         _sender.Start();
     }
 
+    private readonly FrameWindow _flow = new();
     private void SenderLoop()
     {
         while (_running)
@@ -709,13 +638,22 @@ internal sealed class ClientSession
             {
                 while (_running && _outbox.Count == 0) Monitor.Wait(_outbox, 500);
                 if (!_running) break;
+                if (_outbox.Count > 0 && _outbox.Peek().Binary && _flow.Full)
+                {
+                    Monitor.Wait(_outbox, 20);
+                    continue;
+                }
                 if (_outbox.Count > 0) msg = _outbox.Dequeue();
             }
             if (msg == null) continue;
             try
             {
                 WriteWsMessage(msg.Binary ? (byte)2 : (byte)1, msg.Data, msg.Length);
-                if (msg.Binary) _server.AddBytes(msg.Length);
+                if (msg.Binary)
+                {
+                    _server.AddBytes(msg.Length);
+                    if (_flow.Active) WriteWsMessage(9, BitConverter.GetBytes(_flow.Sent()));
+                }
             }
             catch
             {
@@ -764,7 +702,11 @@ internal sealed class ClientSession
         lock (_outbox)
         {
             _outbox.Enqueue(new OutMessage { Data = bytes, Length = bytes.Length, Binary = false });
-            while (_outbox.Count > 16) _outbox.Dequeue();
+            while (_outbox.Count > 16)
+            {
+                var discarded = _outbox.Dequeue();
+                if (discarded.Pooled) ArrayPool<byte>.Shared.Return(discarded.Data);
+            }
             Monitor.Pulse(_outbox);
         }
     }
@@ -808,7 +750,15 @@ internal sealed class ClientSession
 
             if (opcode == 8) { TrySendClose(); break; }
             if (opcode == 9) { try { WriteWsMessage(10, payload); } catch { break; } continue; }
-            if (opcode == 10) continue;
+            if (opcode == 10)
+            {
+                if (payload.Length == 8)
+                {
+                    _flow.Ack(BitConverter.ToInt64(payload));
+                    lock (_outbox) Monitor.Pulse(_outbox);
+                }
+                continue;
+            }
 
             if (opcode == 1 || opcode == 2)
             {
@@ -871,6 +821,12 @@ internal sealed class ClientSession
                         break;
                     case "release":
                         input.ReleaseAll();
+                        break;
+                    case "get_displays":
+                        EnqueueText(_server.CatalogJson());
+                        break;
+                    case "confirm_display":
+                        EnqueueText(_server.ConfirmDisplay(root));
                         break;
                     case "settings":
                         EnqueueText(_server.ApplyClientSettings(root));

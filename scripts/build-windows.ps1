@@ -7,7 +7,7 @@
 param(
     [string]$Configuration = "Release",
     [string]$Runtime = "win-x64",
-    [string]$Version = "1.0.0"
+    [string]$Version = "1.0.10"
 )
 
 $ErrorActionPreference = "Stop"
@@ -27,6 +27,7 @@ dotnet publish $project -c $Configuration -r $Runtime --self-contained true `
     -p:EnableCompressionInSingleFile=true -p:DebugType=None -o $out
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失败" }
 
+Copy-Item (Join-Path $root "runtime\*") $out -Force
 Copy-Item (Join-Path $root "src\PadScreen.Windows\Assets\padscreen.ico") $out -Force
 $usbDir = Join-Path $root "tools\usb"
 if (Test-Path $usbDir) {

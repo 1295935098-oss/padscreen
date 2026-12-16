@@ -352,8 +352,9 @@
             <button type="button" data-maxw="1600">1600</button>
             <button type="button" data-maxw="1920">1920</button>
             <button type="button" data-maxw="2560">2560</button>
+            <button type="button" data-maxw="4096">原图</button>
           </div>
-          <p class="st-hint">数值只是最大宽度，实际按显示器比例缩放；带宽紧张时选 1280。</p>
+          <p class="st-hint">原图保留电脑输出，最高宽 4096。网络慢时可降低宽度。</p>
         </section>
         <section class="st-row">
           <div class="st-label"><span>画质</span><b id="qualityVal">72</b></div>
@@ -415,7 +416,7 @@
   const settingsNow = $('settingsNow'), modeHint = $('modeHint'), displayHint = $('displayHint');
 
   const FPS_SET = [24,30,45,60,90,120];
-  const RES_SET = [1280,1600,1920,2560];
+  const RES_SET = [1280,1600,1920,2560,4096];
 
   const state = {
     ws:null, pin:'', connected:false, manualClose:false,
@@ -429,7 +430,7 @@
     pointers:new Map(), activePointer:null, leftDown:false, longPressFired:false,
     downAt:0, downX:0, downY:0, moved:0, scrollMid:null, twoFingerMoved:0,
     lastMoveSent:0, lastRmoveSent:0,
-    stream:{fps:30,maxw:1920,quality:72,mode:'mirror',display:''},
+    stream:{fps:60,maxw:1280,quality:60,mode:'mirror',display:''},
     monitors:[], settingsOpen:false, settingsBusy:false, settingsDraft:null,
     sliderDragging:false, settingsAckTimer:null, canvasDpr:1
   };
@@ -821,7 +822,7 @@
 
   /* ---------------- render ---------------- */
   function resizeCanvas(){
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = Math.min(window.devicePixelRatio || 1, 4096 / Math.max(1,streamScreen.clientWidth,streamScreen.clientHeight), Math.sqrt(9000000 / Math.max(1,streamScreen.clientWidth*streamScreen.clientHeight)));
     const w = streamScreen.clientWidth, h = streamScreen.clientHeight;
     if (canvas.width !== Math.round(w*dpr) || canvas.height !== Math.round(h*dpr)) {
       canvas.width = Math.round(w*dpr); canvas.height = Math.round(h*dpr);
@@ -849,7 +850,7 @@
     if (!iw || !ih) return;
     const scale = Math.min(cw/iw, ch/ih);
     // 全屏/旋转后用整数设备像素对齐，避免半像素缩放产生中间接缝或边缘亮线。
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = Math.min(window.devicePixelRatio || 1, 4096 / Math.max(1,streamScreen.clientWidth,streamScreen.clientHeight), Math.sqrt(9000000 / Math.max(1,streamScreen.clientWidth*streamScreen.clientHeight)));
     const dw = Math.round(iw*scale*dpr)/dpr, dh = Math.round(ih*scale*dpr)/dpr;
     const dx = Math.round((cw-dw)/2*dpr)/dpr, dy = Math.round((ch-dh)/2*dpr)/dpr;
     state.rect = {x:dx, y:dy, w:dw, h:dh};

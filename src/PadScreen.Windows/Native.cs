@@ -5,6 +5,24 @@ namespace PadScreen;
 
 internal static class Native
 {
+    // Unicode DEVMODEW display members. Query only, never change the display mode.
+    [StructLayout(LayoutKind.Explicit, Size = 220)]
+    private struct CurrentDisplayMode
+    {
+        [FieldOffset(68)] public ushort Size;
+        [FieldOffset(184)] public uint RefreshHz;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "EnumDisplaySettingsW", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern bool EnumDisplaySettings(string device, int index, ref CurrentDisplayMode mode);
+
+    public static int ReadRefreshHz(string device)
+    {
+        var mode = new CurrentDisplayMode { Size = (ushort)Marshal.SizeOf<CurrentDisplayMode>() };
+        return EnumDisplaySettings(device, -1, ref mode) && mode.RefreshHz > 1
+            ? (int)mode.RefreshHz : 0;
+    }
+
     public const int SM_XVIRTUALSCREEN = 76;
     public const int SM_YVIRTUALSCREEN = 77;
     public const int SM_CXVIRTUALSCREEN = 78;

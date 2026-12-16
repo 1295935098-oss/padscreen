@@ -1,17 +1,23 @@
 name: Build Windows App
 
-on:
+"on":
   workflow_dispatch:
   push:
-    tags:
-      - "v*"
-
-permissions:
-  contents: read
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - 'src/PadScreen.Windows/**'
+      - 'scripts/**'
+      - 'runtime/**'
+      - 'tools/usb/**'
+      - 'tests/**'
 
 concurrency:
-  group: "windows-${{ github.ref }}"
-  cancel-in-progress: true
+  group: publish-windows
+  cancel-in-progress: false
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -22,25 +28,56 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
 
-      - name: Build self-contained zip
+      - name: Run display and streaming protocol tests
         shell: pwsh
         run: |
-          ./scripts/build-windows.ps1 -Version "1.0.0"
-          if (-not (Test-Path "dist/PadScreen-win-x64-v1.0.0.zip")) {
-            throw "zip was not produced"
+          foreach ($case in 'Display','Protocol') {
+            dotnet build tests/PadScreen.Tests.csproj -c Release -p:Scenario=$case -p:Version=1.0.10
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            dotnet tests/bin/Release/net8.0-windows/win-x64/PadScreen.Tests.dll
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          Get-ChildItem dist | Format-Table Name, Length
 
-      - name: Upload Windows zip
-        uses: actions/upload-artifact@v4
+      - name: Package Windows with USB, TurboJPEG and virtual display support
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content src/PadScreen.Windows/PadScreen.Windows.csproj -Raw)).Project.PropertyGroup.Version
+          ./scripts/build-windows.ps1 -Version $version
+          foreach ($file in "PadScreen.exe","usb/iproxy.exe","turbojpeg.dll","vdd/ParsecVDisplay-setup.exe") {
+            if (!(Test-Path "dist/PadScreen-win-x64/$file")) { throw "Missing $file" }
+          }
+          Move-Item "dist/PadScreen-win-x64-v$version.zip" dist/PadScreen-win-x64.zip
+          Get-FileHash dist/PadScreen-win-x64.zip
+
+      - uses: actions/upload-artifact@v4
         with:
           name: PadScreen-win-x64
-          path: dist/PadScreen-win-x64-v1.0.0.zip
+          path: dist/PadScreen-win-x64.zip
           if-no-files-found: error
-          retention-days: 30
+
+      - name: Publish Windows ZIP
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload padscreen-latest dist/PadScreen-win-x64.zip --clobber
+
+      - name: Publish original V10 executable after digest verification
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download padscreen-v10-ci-20261215 -p PadScreen-v10-win-x64.exe
+          echo '2f745285ca0eeb756904142595aacf9acf20e201e9f257afda18af56df69841c  PadScreen-v10-win-x64.exe' | sha256sum -c -
+          gh release upload padscreen-latest PadScreen-v10-win-x64.exe
