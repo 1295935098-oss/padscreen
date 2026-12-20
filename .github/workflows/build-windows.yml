@@ -2,12 +2,18 @@ name: Build Windows App
 
 "on":
   workflow_dispatch:
+    inputs:
+      package_setup:
+        description: Build and test the v1.0.15 installer from the published portable ZIP
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: inputs.package_setup != true
     name: Build PadScreen Windows (win-x64)
     runs-on: windows-latest
     timeout-minutes: 30
@@ -64,6 +70,74 @@ jobs:
         with:
           name: PadScreen-v15-win-x64
           path: ${{ steps.bundle.outputs.artifact_dir }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  setup:
+    name: Verify PadScreen Windows installer
+    if: inputs.package_setup == true
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download the published Windows v1.0.15 ZIP
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.0.15 --repo $env:GITHUB_REPOSITORY --pattern PadScreen-1.0.15-Windows-x64.zip --dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { throw 'Cannot download the Windows release' }
+
+      - name: Fetch and verify portable NSIS 3.13
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'nsis-3.13.zip'
+          $expected = 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
+          $flags = @('--fail', '--silent', '--show-error', '--location', '--proto', '=https', '--proto-redir', '=https', '--connect-timeout', '15', '--max-time', '60')
+          $urls = @(
+            'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip',
+            'https://master.dl.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip',
+            'https://netix.dl.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip'
+          )
+          foreach ($url in $urls) {
+            curl.exe @flags --output $dest $url
+            if (!$LASTEXITCODE -and (Get-FileHash -LiteralPath $dest).Hash -eq $expected) { break }
+          }
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $dest).Hash -ne $expected) {
+            $package = Join-Path $env:RUNNER_TEMP 'nsis.portable.nupkg'
+            curl.exe @flags --output $package 'https://community.chocolatey.org/api/v2/package/nsis.portable/3.13.0'
+            if ($LASTEXITCODE) { throw 'NSIS download failed' }
+            $archive = [IO.Compression.ZipFile]::OpenRead($package)
+            try {
+              $entry = $archive.GetEntry('tools/nsis-3.13.zip')
+              if (!$entry -or $entry.Length -gt 30000000) { throw 'NSIS ZIP not present' }
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $true)
+            } finally { $archive.Dispose() }
+          }
+          if ((Get-FileHash -LiteralPath $dest).Hash -ne $expected) { throw 'NSIS checksum mismatch' }
+
+      - name: Test, verify and package the exact release files
+        shell: pwsh
+        run: |
+          $win = Join-Path $env:RUNNER_TEMP 'PadScreen-1.0.15-Windows-x64.zip'
+          python -X utf8 -B packaging/windows/test_package.py "$win"
+          if ($LASTEXITCODE) { throw 'Package tests failed' }
+          python -X utf8 -B packaging/windows/package_setup.py --zip "$win" --nsis "$env:RUNNER_TEMP/nsis-3.13.zip" --out "$env:RUNNER_TEMP/padscreen-setup"
+          if ($LASTEXITCODE) { throw 'NSIS compilation failed' }
+
+      - name: Check install, repair, rollback, uninstall and shortcut startup
+        shell: pwsh
+        run: ./packaging/windows/test-install.ps1
+
+      - name: Return only the verified installer and its SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: PadScreen-v15-Setup-verified
+          path: ${{ runner.temp }}/padscreen-setup/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
