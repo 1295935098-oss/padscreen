@@ -1,7 +1,7 @@
 {
-  "name": "PadScreen · 全平台副屏",
+  "name": "PadScreen",
   "short_name": "PadScreen",
-  "description": "把平板变成 Windows 的第二块屏",
+  "description": "Windows 副屏 · Second display for Windows",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -9,7 +9,16 @@
   "background_color": "#060912",
   "theme_color": "#060912",
   "icons": [
-    { "src": "/icon-180.png", "sizes": "180x180", "type": "image/png" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    {
+      "src": "/icon-180.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
   ]
 }

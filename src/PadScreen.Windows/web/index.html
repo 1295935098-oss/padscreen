@@ -239,6 +239,36 @@
     .st-seg button{font-size:11.5px}
   }
   @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+  .language-choice{display:inline-flex;align-items:center;position:relative;margin-left:auto;flex-shrink:0;
+    border-radius:12px;border:1px solid var(--line);color:var(--cyan);background:rgba(15,23,42,.78)}
+  .language-choice svg{width:16px;height:16px;position:absolute;left:10px;pointer-events:none}
+  .language-choice select{color:inherit;line-height:1.3;font-family:inherit;font-size:13px;
+    font-weight:600;background:transparent;appearance:none;-webkit-appearance:none;cursor:pointer;
+    border:0;border-radius:12px;padding:10px 25px 10px 32px;min-height:40px;max-width:144px}
+  .language-choice:after{content:'';position:absolute;right:11px;top:43%;width:5px;height:5px;
+    border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);pointer-events:none}
+  .language-choice option{background:#10192b;color:#f8fafc}
+  .language-choice:focus-within{outline:2px solid var(--cyan);outline-offset:3px}
+  .sheet-head>div:first-child{min-width:0}
+  .sheet-head p{overflow-wrap:anywhere}
+  :lang(en) h1{font-size:clamp(38px,5.1vw,62px);line-height:1.09}
+  :lang(en) .lede{line-height:1.56}
+  @media(max-width:430px){
+    .brand{gap:9px}
+    .brand span{letter-spacing:.09em;font-size:9px}
+    .brand b{font-size:17px}
+    .language-choice select{font-size:12px;padding:10px 20px 10px 25px}
+    .language-choice svg{left:7px;width:14px;height:14px}
+    .sheet-head{gap:7px}
+    :lang(en) .card-top{gap:8px;flex-wrap:wrap}
+    :lang(en) .chrome.bottom{gap:5px}
+    :lang(en) #modeSeg button{gap:3px;padding:8px 7px}
+  }
+  @media(max-width:360px){
+    .brand span,:lang(en) #modeSeg button svg{display:none}
+    .sheet-head{padding-left:12px;padding-right:12px}
+    .sheet-head h3{font-size:14px}
+  }
 </style>
 </head>
 <body>
@@ -251,7 +281,13 @@
         <div class="logo">
           <svg viewBox="0 0 32 32" fill="none"><rect x="4" y="3" width="24" height="26" rx="4" stroke="#22d3ee" stroke-width="1.8"/><rect x="8" y="7" width="16" height="14" rx="1.5" fill="#22d3ee" opacity=".18"/><path d="M12 25h8" stroke="#a78bfa" stroke-width="1.8" stroke-linecap="round"/><path d="M8 11h5M8 15h9" stroke="#67e8f9" stroke-width="1.4" stroke-linecap="round"/></svg>
         </div>
-        <div><b>PadScreen</b><span>Wired + Wireless</span></div>
+        <div><b>PadScreen</b><span>有线与无线</span></div>
+        <label class="language-choice">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
+          <select id="language" aria-label="语言">
+            <option value="system">跟随系统</option><option value="zh" lang="zh-CN">简体中文</option><option value="en" lang="en">English</option>
+          </select>
+        </label>
       </div>
       <h1>把平板变成<br><em>第二块屏</em></h1>
       <p class="lede">iPad、Android、HarmonyOS 浏览器都能打开。同一 Wi-Fi，或通过 USB-C 以太网/共享接入，Windows 画面实时推到平板，触摸、拖拽、滚动反向控制电脑。</p>
@@ -285,7 +321,7 @@
       </div>
     </section>
   </div>
-  <div class="foot">PadScreen 1.0 · 仅限可信局域网 · 数据不经过云端</div>
+  <div class="foot">PadScreen 1.0.15 · 仅限可信局域网 · 数据不经过云端</div>
 </main>
 
 <section id="streamScreen" class="screen hidden">
@@ -329,6 +365,12 @@
           <h3 id="settingsTitle">画面设置</h3>
           <p id="settingsNow">当前：—</p>
         </div>
+        <label class="language-choice">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
+          <select id="settingsLanguage" aria-label="语言">
+            <option value="system">跟随系统</option><option value="zh" lang="zh-CN">简体中文</option><option value="en" lang="en">English</option>
+          </select>
+        </label>
         <button class="icon-btn" id="settingsCloseBtn" type="button" aria-label="关闭设置">
           <svg viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
@@ -415,12 +457,176 @@
   const modeSettingSeg = $('modeSettingSeg'), displaySelect = $('displaySelect');
   const settingsNow = $('settingsNow'), modeHint = $('modeHint'), displayHint = $('displayHint');
 
+  // Translate the static page once per choice. Never inspect incoming image data or device names.
+  const english = {
+    "把平板变成": "Your tablet,",
+    "第二块屏": "a second screen",
+    "iPad、Android、HarmonyOS 浏览器都能打开。同一 Wi-Fi，或通过 USB-C 以太网/共享接入，Windows 画面实时推到平板，触摸、拖拽、滚动反向控制电脑。": "Extend your Windows desktop to the browser on an iPad, Android or HarmonyOS device. Connect over Wi-Fi, USB-C Ethernet or tethering. Tap, drag and scroll to control your PC.",
+    "触控回传": "Touch controls",
+    "无需装 App": "No app required",
+    "连接这台电脑": "Connect to your PC",
+    "同一局域网": "Same network",
+    "当前 Windows 主机": "Windows host",
+    "加载中…": "Loading…",
+    "Windows 上显示的 4 位 PIN": "4-digit PIN from Windows",
+    "在 Windows 的 PadScreen 窗口顶部可以看到 PIN。首次连接请在设备弹窗中允许“本地网络”。": "Find the PIN in PadScreen on your PC. Allow Local Network access if your device asks.",
+    "连接": "Connect",
+    "Windows 端保持": "Keep",
+    "运行；平板/手机与电脑连同一个 Wi-Fi，或用 USB-C 以太网/共享。": " running on your PC. Use the same Wi-Fi network, USB-C Ethernet or tethering.",
+    "有线模式请在 Windows 端切到「有线」，输入它显示的地址和 PIN。建议用浏览器菜单「添加到主屏幕」。": "For a wired network, select Wired on Windows and enter the address and PIN. Add this page to your Home Screen for quick access.",
+    "底部可切换": "Switch between",
+    "直接触控": "Direct touch",
+    "触控板": "Trackpad",
+    "；双指滚动，双指轻点右键。": ". Scroll or right-click with two fingers.",
+    "画面设置": "Display settings",
+    "当前：—": "Current: —",
+    "帧率": "Frame rate",
+    "分辨率": "Resolution",
+    "画面最大宽度": "Max stream width",
+    "原图": "Full",
+    "原图保留电脑输出，最高宽 4096。网络慢时可降低宽度。": "Full keeps the source size up to 4096 px wide. Try a smaller width on slower connections.",
+    "画质": "Quality",
+    "35 · 省流量": "35 · Less data",
+    "90 · 高清": "90 · Sharp",
+    "模式": "Mode",
+    "镜像 / 扩展": "Mirror / Extend",
+    "镜像": "Mirror",
+    "扩展": "Extend",
+    "镜像：平板显示电脑主屏画面。": "Mirror shows your primary Windows display.",
+    "显示器": "Display",
+    "Windows 端检测到的屏幕": "Windows displays",
+    "关闭": "Close",
+    "应用": "Apply",
+    "连接已断开": "Connection lost",
+    "正在尝试重新连接…": "Trying to reconnect…",
+    "返回": "Back",
+    "立即重连": "Retry now",
+    "4 位 PIN": "4-digit PIN",
+    "断开": "Disconnect",
+    "全屏": "Full screen",
+    "关闭设置": "Close settings",
+    "请输入 Windows 上显示的 4 位数字 PIN。": "Enter the 4-digit PIN shown on your PC.",
+    "无法创建连接：": "Could not open the connection: ",
+    "连接失败：请检查 PIN、Windows 防火墙，以及两台设备是否在同一 Wi-Fi。": "Could not connect. Check the PIN, Windows Firewall and Wi-Fi settings on both devices.",
+    "连接被拒绝：PIN 可能不对，或 Windows 防火墙拦截了 8765 端口。": "Connection refused. Check the PIN and allow port 8765 through Windows Firewall.",
+    "连接已关闭（": "Connection closed (",
+    "连接已断开，设置暂不可用，正在尝试重连…": "Disconnected. Settings are unavailable while reconnecting…",
+    "连接中…": "Connecting…",
+    "触控板模式：拖动移动，轻点单击": "Trackpad • Swipe to move, tap to click",
+    "直接触控：点哪里点哪里": "Direct touch • Tap to click",
+    "设置已生效：": "Applied: ",
+    "px · 画质 ": "px · Quality ",
+    "设置失败，请稍后重试。": "Could not apply settings. Try again.",
+    " 秒后自动重连…": " s until retry…",
+    "正在重新连接…": "Reconnecting…",
+    "未获取到显示器列表": "No displays available",
+    "（当前）": " (current)",
+    "当前：": "Current: ",
+    "扩展：Windows 已检测到虚拟显示器，平板作为独立第二屏。": "Extend uses the virtual display as a separate screen.",
+    "扩展：未检测到虚拟显示器，请先在 Windows 端安装/添加虚拟屏。": "No virtual display found. Install or add one using PadScreen on your PC.",
+    "当前输出虚拟显示器（扩展屏）。": "Streaming the virtual display.",
+    "当前输出主显示器。": "Streaming the primary display.",
+    "当前输出指定物理显示器；点「镜像」可切回主屏。": "Streaming another physical display. Select Mirror to return to the primary display.",
+    "未获取到显示器列表，将保持 Windows 端当前输出。": "Display list unavailable. Windows will keep the current display.",
+    "<span class=\"spin-mini\"></span>应用中…": "<span class=\"spin-mini\"></span>Applying…",
+    "尚未连接，无法调整画面设置": "Connect to Windows before changing display settings.",
+    "连接已断开，无法应用设置。": "Disconnected. Cannot apply settings.",
+    "设置未生效：服务器无响应，请检查连接后重试。": "No response from the PC. Check the connection and try again.",
+    "触控板：拖动移动，轻点单击，双指滚动": "Trackpad • Swipe to move, tap to click, scroll with two fingers",
+    "直接触控：点哪里点哪里，长按右键": "Direct touch • Tap to click, hold to right-click",
+    "右键单击": "Right-click",
+    "服务正在退出。": "The service is shutting down.",
+    "请稍候，上一项分辨率正在验证画面。": "Wait until the previous resolution is confirmed.",
+    "无法识别的显示模式。": "Unknown display mode.",
+    "所选显示器已不可用，请刷新列表后重新选择。": "That display is no longer available. Refresh the list and choose another.",
+    "显示器主副屏状态已变化，请刷新后重试。": "Display roles changed. Refresh the list and try again.",
+    "只能更改已识别的 Parsec 虚拟副屏分辨率。": "Only a recognized secondary Parsec virtual display can be resized.",
+    "虚拟屏尺寸刚刚发生变化，请刷新列表后重新选择。": "The virtual display size changed. Refresh the list and choose again.",
+    "当前虚拟屏在此刷新率下不支持这个尺寸。": "This size is unavailable at the current refresh rate.",
+    "驱动拒绝了分辨率切换，原有设置已保留。": "The driver rejected the change. Your previous settings were kept.",
+    "未能验证屏幕分辨率，请刷新列表并检查 Windows 显示设置。": "Could not verify the resolution. Refresh the list and check Windows display settings.",
+    "未确认新画面，已恢复原分辨率。": "The new picture was not confirmed. The previous resolution was restored.",
+    "未确认新画面，请检查 Windows 显示设置。": "The new picture was not confirmed. Check Windows display settings.",
+    "跟随系统": "System",
+    "语言": "Language",
+    "）。": ").",
+    "PadScreen · 全平台副屏": "PadScreen · Second display for Windows",
+    "PadScreen 1.0.15 · 仅限可信局域网 · 数据不经过云端": "PadScreen 1.0.15 · Trusted networks only · Local streaming",
+    "有线与无线": "Wired + Wireless",
+    "主屏": "Primary",
+    "虚拟": "Virtual"
+  };
+  function readPref(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
+  function writePref(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }
+  const savedLanguage = readPref('padscreen.language');
+  let preference = ['zh','en'].includes(savedLanguage) ? savedLanguage : 'system';
+  function browserLanguage() {
+    return /^zh(?:[-_]|$)/i.test(navigator.language || 'en') ? 'zh' : 'en';
+  }
+  let language = preference === 'system' ? browserLanguage() : preference;
+  function tr(value) {
+    return language === 'en' && Object.prototype.hasOwnProperty.call(english, value)
+      ? english[value] : value;
+  }
+  const languageControls = [$('language'), $('settingsLanguage')];
+  const fixedLabels = [];
+  // Capture only known, initial text nodes. Keep icons, focus, event handlers and form values intact.
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const label = node.data.trim();
+    if (!Object.prototype.hasOwnProperty.call(english, label) ||
+        node.parentElement.closest('script,style,#hostText,#settingsNow,#connectLabel,#settingsApply,#modeHint,#overlayText')) continue;
+    const initial = node.data;
+    fixedLabels.push(() => { node.data = initial.replace(label, tr(label)); });
+  }
+  for (const el of document.querySelectorAll('[aria-label]')) {
+    const original = el.getAttribute('aria-label');
+    fixedLabels.push(() => el.setAttribute('aria-label', tr(original)));
+  }
+  function displayName(text) {
+    return String(text).split(' · ').map((value, index) => {
+      if (!index) return value;
+      if (value === '主屏' || value === 'Primary') return tr('主屏');
+      if (value === '虚拟' || value === 'Virtual') return tr('虚拟');
+      return value;
+    }).join(' · ');
+  }
+  function refreshLanguage() {
+    language = preference === 'system' ? browserLanguage() : preference;
+    document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en';
+    document.title = tr('PadScreen · 全平台副屏');
+    for (const control of languageControls) control.value = preference;
+    for (const update of fixedLabels) update();
+    setLoading(connectBtn.disabled);
+    setApplyBusy(state.settingsBusy);
+    // Only change display labels. Calling renderSettingsForm here would discard unapplied controls.
+    const selection = displaySelect.value;
+    renderDisplayOptions();
+    if (selection && Array.from(displaySelect.options).some(o=>o.value === selection)) {
+      displaySelect.value = selection;
+    }
+    updateSummary();
+    updateHints();
+    if (errorBox.classList.contains('show')) errorBox.textContent = connectionError();
+    if (settingsErr.classList.contains('show')) settingsErr.textContent = tr(settingsIssue);
+    if (overlay.classList.contains('show')) updateRetryText();
+    toast.classList.remove('show');
+  }
+  for (const control of languageControls) {
+    control.addEventListener('change', () => {
+      preference = control.value;
+      writePref('padscreen.language', preference);
+      refreshLanguage();
+    });
+  }
+  window.addEventListener('languagechange', () => { if (preference === 'system') refreshLanguage(); });
+
   const FPS_SET = [24,30,45,60,90,120];
   const RES_SET = [1280,1600,1920,2560,4096];
 
   const state = {
     ws:null, pin:'', connected:false, manualClose:false,
-    mode:localStorage.getItem('padscreen.mode') || 'direct',
+    mode:readPref('padscreen.mode') || 'direct',
     frameW:0, frameH:0, rect:{x:0,y:0,w:1,h:1},
     latest:null, dirty:false, decoding:false, pending:null,
     reconnectTimer:null, reconnectAttempt:0, reconnectAt:0,
@@ -437,10 +643,11 @@
 
   hostText.textContent = location.host || '127.0.0.1:8765';
   const qPin = new URLSearchParams(location.search).get('pin');
-  pinInput.value = (qPin && /^\d{4}$/.test(qPin)) ? qPin : (localStorage.getItem('padscreen.pin') || '');
+  pinInput.value = (qPin && /^\d{4}$/.test(qPin)) ? qPin : (readPref('padscreen.pin') || '');
   if (pinInput.value) setTimeout(()=>pinInput.select(), 250);
 
-  function showError(msg){ errorBox.textContent = msg; errorBox.classList.add('show'); }
+  let connectionError = () => '', settingsIssue = '';
+  function showError(msg){ connectionError = typeof msg === 'function' ? msg : () => tr(msg); errorBox.textContent = connectionError(); errorBox.classList.add('show'); }
   function clearError(){ errorBox.classList.remove('show'); }
   function toastMsg(msg){
     toast.textContent = msg; toast.classList.add('show');
@@ -452,13 +659,13 @@
     const pin = (pinInput.value || '').replace(/\D/g,'').slice(0,4);
     if (!/^\d{4}$/.test(pin)) { showError('请输入 Windows 上显示的 4 位数字 PIN。'); pinInput.focus(); return; }
     clearError(); state.pin = pin; state.manualClose = false;
-    localStorage.setItem('padscreen.pin', pin);
+    writePref('padscreen.pin', pin);
     closeSocket(true);
     setLoading(true);
     const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
     const url = proto + location.host + '/ws?pin=' + encodeURIComponent(pin) + '&maxw=2048&client=web';
     let ws;
-    try { ws = new WebSocket(url); } catch(e){ setLoading(false); showError('无法创建连接：' + e.message); return; }
+    try { ws = new WebSocket(url); } catch(e){ setLoading(false); showError(() => tr('无法创建连接：') + e.message); return; }
     ws.binaryType = 'arraybuffer';
     state.ws = ws;
     const openTimer = setTimeout(()=>{ if (ws.readyState !== 1) { try{ws.close();}catch(e){} } }, 8000);
@@ -476,7 +683,7 @@
       if (state.manualClose) return;
       if (!state.connected) {
         if (ev.code === 1006) showError('连接被拒绝：PIN 可能不对，或 Windows 防火墙拦截了 8765 端口。');
-        else showError('连接已关闭（' + (ev.reason || ev.code) + '）。');
+        else showError(() => tr('连接已关闭（') + (ev.reason || ev.code) + tr('）。'));
         return;
       }
       if (state.settingsOpen) {
@@ -497,7 +704,7 @@
 
   function setLoading(on){
     connectBtn.disabled = on;
-    connectLabel.textContent = on ? '连接中…' : '连接';
+    connectLabel.textContent = on ? tr('连接中…') : tr('连接');
     connectSpin.classList.toggle('hidden', !on);
   }
 
@@ -517,7 +724,7 @@
       resizeCanvas(); showChrome();
       setLoading(false);
       state.dirty = true;
-      toastMsg(state.mode === 'trackpad' ? '触控板模式：拖动移动，轻点单击' : '直接触控：点哪里点哪里');
+      toastMsg(state.mode === 'trackpad' ? tr('触控板模式：拖动移动，轻点单击') : tr('直接触控：点哪里点哪里'));
     } else if (msg.t === 'settings') {
       // 服务端广播的实际生效设置（可能来自其他客户端）
       applyServerSettings(msg, null, msg.display || null);
@@ -529,7 +736,7 @@
       if (msg.ok) {
         applyServerSettings(msg, null, null);
         clearSettingsError();
-        toastMsg('设置已生效：' + state.stream.fps + ' FPS · ' + state.stream.maxw + 'px · 画质 '
+        toastMsg(tr('设置已生效：') + state.stream.fps + ' FPS · ' + state.stream.maxw + tr('px · 画质 ')
           + state.stream.quality + ' · ' + modeLabel(state.stream.mode));
       } else {
         settingsError(msg.error || '设置失败，请稍后重试。');
@@ -540,16 +747,20 @@
     }
   }
 
+  function updateRetryText(){
+    const left = Math.max(0, Math.ceil((state.reconnectAt - Date.now())/1000));
+    $('overlayText').textContent = left > 0 ? (left + tr(' 秒后自动重连…')) : tr('正在重新连接…');
+    return left;
+  }
   function beginReconnect(){
     state.connected = false;
     overlay.classList.add('show');
     $('overlayRing').style.display = 'block';
-    $('overlayTitle').textContent = '连接已断开';
+    $('overlayTitle').textContent = tr('连接已断开');
     const delay = Math.min(8000, 1000 * Math.pow(2, Math.min(4, state.reconnectAttempt++)));
     state.reconnectAt = Date.now() + delay;
     const tick = ()=>{
-      const left = Math.max(0, Math.ceil((state.reconnectAt - Date.now())/1000));
-      $('overlayText').textContent = left > 0 ? (left + ' 秒后自动重连…') : '正在重新连接…';
+      const left = updateRetryText();
       if (left <= 0) { clearInterval(state._tick); state._tick = null; connect(true); }
     };
     clearInterval(state._tick); state._tick = setInterval(tick, 250); tick();
@@ -593,7 +804,7 @@
     for (let i=0;i<list.length;i++){ const d = Math.abs(list[i]-value); if (d < diff){ diff = d; best = list[i]; } }
     return best;
   }
-  function modeLabel(mode){ return mode === 'extend' ? '扩展' : '镜像'; }
+  function modeLabel(mode){ return mode === 'extend' ? tr('扩展') : tr('镜像'); }
   function findMonitor(name){
     if (!name) return null;
     for (let i=0;i<state.monitors.length;i++){ const m = state.monitors[i]; if (m && m.name === name) return m; }
@@ -632,20 +843,20 @@
     displaySelect.innerHTML = '';
     if (!state.monitors.length){
       const opt = document.createElement('option');
-      opt.value = ''; opt.textContent = '未获取到显示器列表'; opt.disabled = true;
+      opt.value = ''; opt.textContent = tr('未获取到显示器列表'); opt.disabled = true;
       displaySelect.appendChild(opt);
     } else {
       state.monitors.forEach(m=>{
         if (!m || !m.name) return;
         const opt = document.createElement('option');
         opt.value = m.name;
-        opt.textContent = m.label || m.name;
+        opt.textContent = m.label ? displayName(m.label) : m.name;
         displaySelect.appendChild(opt);
       });
     }
     if (current && !state.monitors.some(m=>m && m.name === current)){
       const opt = document.createElement('option');
-      opt.value = current; opt.textContent = current + '（当前）';
+      opt.value = current; opt.textContent = current + tr('（当前）');
       displaySelect.appendChild(opt);
     }
     displaySelect.value = current;
@@ -665,9 +876,13 @@
       b.classList.toggle('warn', b.dataset.smode === 'extend' && !hasVirtual());
     });
     displaySelect.value = s.display;
-    settingsNow.textContent = '当前：' + s.fps + ' FPS · ' + s.maxw + 'px · 画质 ' + s.quality + ' · ' + modeLabel(s.mode)
-      + (s.display ? ' · ' + s.display : '');
+    updateSummary();
     updateHints();
+  }
+  function updateSummary(){
+    const s = state.stream;
+    settingsNow.textContent = tr('当前：') + s.fps + ' FPS · ' + s.maxw + tr('px · 画质 ') + s.quality + ' · ' + modeLabel(s.mode)
+      + (s.display ? ' · ' + s.display : '');
   }
 
   function selectedMode(){
@@ -679,18 +894,18 @@
     const mon = findMonitor(displaySelect.value || state.stream.display);
     if (mode === 'extend'){
       modeHint.textContent = hasVirtual()
-        ? '扩展：Windows 已检测到虚拟显示器，平板作为独立第二屏。'
-        : '扩展：未检测到虚拟显示器，请先在 Windows 端安装/添加虚拟屏。';
+        ? tr('扩展：Windows 已检测到虚拟显示器，平板作为独立第二屏。')
+        : tr('扩展：未检测到虚拟显示器，请先在 Windows 端安装/添加虚拟屏。');
       modeHint.classList.toggle('warn', !hasVirtual());
     } else {
-      modeHint.textContent = '镜像：平板显示电脑主屏画面。';
+      modeHint.textContent = tr('镜像：平板显示电脑主屏画面。');
       modeHint.classList.remove('warn');
     }
-    if (mon && mon.virtual) displayHint.textContent = '当前输出虚拟显示器（扩展屏）。';
-    else if (mon && mon.primary) displayHint.textContent = '当前输出主显示器。';
-    else if (mon) displayHint.textContent = '当前输出指定物理显示器；点「镜像」可切回主屏。';
+    if (mon && mon.virtual) displayHint.textContent = tr('当前输出虚拟显示器（扩展屏）。');
+    else if (mon && mon.primary) displayHint.textContent = tr('当前输出主显示器。');
+    else if (mon) displayHint.textContent = tr('当前输出指定物理显示器；点「镜像」可切回主屏。');
     else if (state.monitors.length) displayHint.textContent = '';
-    else displayHint.textContent = '未获取到显示器列表，将保持 Windows 端当前输出。';
+    else displayHint.textContent = tr('未获取到显示器列表，将保持 Windows 端当前输出。');
   }
 
   function setModeButtons(mode){
@@ -703,12 +918,13 @@
   function setApplyBusy(on){
     state.settingsBusy = on;
     settingsApply.disabled = on;
-    settingsApply.innerHTML = on ? '<span class="spin-mini"></span>应用中…' : '应用';
+    settingsApply.innerHTML = on ? tr('<span class="spin-mini"></span>应用中…') : tr('应用');
   }
   function settingsError(msg){
-    settingsErr.textContent = msg || '设置失败，请稍后重试。';
+    settingsIssue = msg || '设置失败，请稍后重试。';
+    settingsErr.textContent = tr(settingsIssue);
     settingsErr.classList.add('show');
-    toastMsg(msg || '设置失败，请稍后重试。');
+    toastMsg(tr(settingsIssue));
   }
   function clearSettingsError(){
     settingsErr.textContent = '';
@@ -716,8 +932,10 @@
   }
 
   function openSettings(){
-    if (!state.connected){ toastMsg('尚未连接，无法调整画面设置'); return; }
+    if (!state.connected){ toastMsg(tr('尚未连接，无法调整画面设置')); return; }
     state.settingsOpen = true;
+    clearTimeout(toast._t);
+    toast.classList.remove('show');
     clearSettingsError();
     setApplyBusy(false);
     renderDisplayOptions();
@@ -910,9 +1128,9 @@
     btn.addEventListener('click', e=>{
       e.stopPropagation();
       state.mode = btn.dataset.mode;
-      localStorage.setItem('padscreen.mode', state.mode);
+      writePref('padscreen.mode', state.mode);
       document.querySelectorAll('#modeSeg button').forEach(b=>b.classList.toggle('on', b===btn));
-      toastMsg(state.mode === 'trackpad' ? '触控板：拖动移动，轻点单击，双指滚动' : '直接触控：点哪里点哪里，长按右键');
+      toastMsg(state.mode === 'trackpad' ? tr('触控板：拖动移动，轻点单击，双指滚动') : tr('直接触控：点哪里点哪里，长按右键'));
       showChrome();
     });
   });
@@ -947,7 +1165,7 @@
       state.leftDown = false; state.longPressFired = true;
       send({t:'click', x:p.x, y:p.y, button:'right'});
       try { navigator.vibrate?.(20); } catch(err){}
-      toastMsg('右键单击');
+      toastMsg(tr('右键单击'));
     }, 650);
   }
 
@@ -1051,7 +1269,7 @@
       state.scrollMid = {x:pts[0].x, y:pts[0].y};
       state.moved = 99;
       if (state.mode === 'trackpad' && state.twoFingerMoved < 9) {
-        send({t:'click', button:'right'}); state.twoFingerMoved = 99; toastMsg('右键单击');
+        send({t:'click', button:'right'}); state.twoFingerMoved = 99; toastMsg(tr('右键单击'));
       }
     }
   }
@@ -1066,6 +1284,7 @@
   window.addEventListener('beforeunload', ()=>{ state.manualClose = true; closeSocket(true); });
   window.addEventListener('blur', ()=>clearLongPress());
 
+  refreshLanguage();
   resizeCanvas();
   if (pinInput.value) {
     if (qPin && /^\d{4}$/.test(qPin)) setTimeout(()=>connect(false), 350);
