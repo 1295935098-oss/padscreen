@@ -67,5 +67,59 @@ class Test {
  Field("_connected",false);Field("_running",false);
  Console.WriteLine("USB passed enhanced="+enhanced);
  }
+ CheckLowLatency(listener,server,capture);
+ }
+ static void CheckLowLatency(TcpListener listener, WebServer server, CaptureEngine capture) {
+ var p=UsbPointer.Position(new Rectangle(-2560,200,2560,1600),-1280,1000,32,1);
+ if(!p.Pack().SequenceEqual(new byte[]{1,128,0,128,0,3,51}) ||
+    UsbPointer.Position(new Rectangle(0,0,2560,1600),2560,100,32,1).Style!=0)
+     throw new Exception("Pointer normalization or off-screen cursor");
+ if (!AmfEncoder.Supported(2560,1600,60) || AmfEncoder.Supported(2560,1599,60) ||
+     AmfEncoder.Supported(4096,4096,60) || AmfEncoder.TargetBits(2560,1600,60,66)!=39321600)
+     throw new Exception("AVC dimensions/bitrate");
+ foreach(string caps in new[]{"""{"t":"not_usb_ready"}""", """{"t":"usb_ready","avc":1}""",
+     """{"t":"usb_ready","avc":2,"frameAck":true}""", """{"t":"usb_ready","avc":1,"frameAck":true}"""}) {
+ using var tablet=new TcpClient("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port);
+ using var sock=listener.AcceptTcpClient();
+ using var transport=new UsbTransport(server,capture,null);
+ var type=transport.GetType();
+ const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+ object Invoke(string name,params object[] args)=>type.GetMethod(name,flags).Invoke(transport,args);
+ void Field(string name,object value)=>type.GetField(name,flags).SetValue(transport,value);
+ var wire=tablet.GetStream(); wire.ReadTimeout=1800;
+ Field("_stream",sock.GetStream());
+ var bytes=System.Text.Encoding.UTF8.GetBytes(caps);
+ wire.Write(new byte[]{1,0,0,0,(byte)bytes.Length});wire.Write(bytes);
+ bool ok=(bool)Invoke("WaitForUsbReady");
+ if(ok==caps.Contains("not_usb"))throw new Exception("bad handshake validation");
+ var peer=transport.Video;
+ if(peer==null){
+     if(caps.Contains("1,\"frameAck\""))throw new Exception("AVC not negotiated");
+     continue;
+ }
+ if(!caps.Contains("1,\"frameAck\""))throw new Exception("AVC negotiated without capability or ACK");
+ Field("_running",true);Field("_connected",true);
+ var sender=new Thread(()=>Invoke("SenderLoop")){IsBackground=true};sender.Start();
+ void Check(byte value, byte kind=3){
+     var buf=new byte[6]; wire.ReadExactly(buf);
+     if(buf[0]!=kind||buf[4]!=1||buf[5]!=value)throw new Exception("USB message order");
+ }
+ if(!peer.TakeKeyRequest()||peer.TakeKeyRequest())throw new Exception("initial keyframe");
+ if(!peer.Post(new byte[]{11},1))throw new Exception("AVC first");Check(11);
+ if(!peer.Post(new byte[]{12},1)||peer.CanEncode||peer.Post(new byte[]{13},1))
+     throw new Exception("AVC references must never be overwritten");
+ Invoke("EnqueueJson","x"); Check((byte)'x',1);
+ Invoke("HandleInput","""{"t":"frameAck","n":2}""");
+ Thread.Sleep(65); if(tablet.Available!=0)throw new Exception("AVC queued beyond receipt window");
+ Invoke("HandleInput","""{"t":"frameAck","n":1}""");Check(12);
+ Invoke("HandleInput","""{"t":"avcSync"}""");
+ if(!peer.TakeKeyRequest())throw new Exception("missing recovery IDR");
+ Invoke("HandleInput","""{"t":"avcOff"}""");
+ if(peer.Enabled||peer.Post(new byte[]{14},1))throw new Exception("off ignored");
+ Invoke("OnFrame",new FramePacket(new byte[]{15},1,1,1,1,0));
+ Invoke("HandleInput","""{"t":"frameAck","n":2}""");Check(15,2);
+ Field("_connected",false);Field("_running",false);sender.Join(1000);
+ Console.WriteLine("USB AVC: opt-in, bounded receipt, ordered references, control bypass, resync and JPEG fallback passed");
+ }
  }
 }

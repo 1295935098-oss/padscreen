@@ -18,4 +18,11 @@ assert 'DuplicateOutput(' not in code and 'GeneratedFeed _duplication;' in code
 (out / 'DxgiCapture.cs').write_text(code,encoding='utf-8')
 code = (src / 'CaptureEngine.cs').read_text(encoding='utf-8-sig')
 code = code.replace('Native.GetCursorInfo(ref ci)','GeneratedFeed.Cursor(ref ci)')
+start = code.index('    private static bool CaptureScreen(')
+end = code.index('    private string CursorSignature(', start)
+code = code[:start] + """    private static bool CaptureScreen(Rectangle src, DibSurface surface) =>
+        throw new InvalidOperationException("Physical capture disabled in generated fixture");
+
+""" + code[end:]
+assert 'Native.GetDC(' not in code
 (out / 'CaptureEngine.cs').write_text(code,encoding='utf-8')

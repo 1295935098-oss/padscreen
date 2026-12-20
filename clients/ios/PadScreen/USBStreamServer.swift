@@ -1,9 +1,13 @@
 import Foundation
 import Network
+import Metal
+import VideoToolbox
 
 /// One serial owner for listener, sockets, framing and per-connection acknowledgements.
 final class USBStreamServer {
     var onFrame: ((UUID, Data) -> Void)?
+    var onVideo: ((UUID, Data) -> Void)?
+    var onPointer: ((UUID, Data) -> Void)?
     var onText: ((UUID, String) -> Void)?
     var onStateChange: ((UUID?, String) -> Void)?
 
@@ -132,7 +136,10 @@ final class USBStreamServer {
                 self.received = 0
                 let token = UUID()
                 self.session = token
-                self.send(Data(#"{"t":"usb_ready","frameAck":true,"proto":1,"name":"iPad"}"#.utf8))
+                let video = self.onVideo != nil && MTLCreateSystemDefaultDevice() != nil &&
+                    VTIsHardwareDecodeSupported(kCMVideoCodecType_H264)
+                let version = video ? 1 : 0
+                self.send(Data("{\"t\":\"usb_ready\",\"frameAck\":true,\"proto\":1,\"avc\":\(version),\"name\":\"iPad\"}".utf8))
                 self.onStateChange?(token, "USB 已连接")
                 self.receive(on: candidate, token: token)
             case .failed, .cancelled:
@@ -154,10 +161,13 @@ final class USBStreamServer {
             guard let self, let socket, self.connection === socket, self.session == token else { return }
             if let data, !data.isEmpty {
                 let valid = self.reader.consume(data) { type, payload in
-                    if type == 2 {
+                    if type == 2 || type == 3 {
                         self.received &+= 1
                         self.send(Data("{\"t\":\"frameAck\",\"n\":\(self.received)}".utf8))
-                        self.onFrame?(token, payload)
+                        if type == 3 { self.onVideo?(token, payload) }
+                        else { self.onFrame?(token, payload) }
+                    } else if type == 4 {
+                        self.onPointer?(token, payload)
                     } else if let text = String(data: payload, encoding: .utf8) {
                         self.onText?(token, text)
                     }

@@ -12,7 +12,16 @@ internal sealed class FrameWindow
     private readonly double[] durations = new double[256];
     private int count;
     public bool Negotiated { get; }
-    public FrameWindow(bool enabled = true) { Negotiated = active = enabled; }
+    private readonly bool _lowLatency;
+    public FrameWindow(bool enabled = true, bool lowLatency = false)
+    {
+        Negotiated = active = enabled;
+        _lowLatency = enabled && lowLatency;
+    }
+    public bool TimedOut
+    {
+        get { lock (gate) return _lowLatency && sent != acked && Environment.TickCount64 - lastProgress >= 2000; }
+    }
     public bool Active => active;
     public long Sent()
     {
@@ -55,6 +64,9 @@ internal sealed class FrameWindow
         {
             lock (gate)
             {
+                // Never roll over to unlimited output on an AVC session.
+                // SenderLoop reconnects a dead receipt window instead.
+                if (_lowLatency) return sent != acked;
                 if (!active || sent - acked < 2) return false;
                 if (Environment.TickCount64 - lastProgress < 500) return true;
                 active = false;

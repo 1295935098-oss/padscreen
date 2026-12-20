@@ -3,58 +3,7 @@ import Foundation
 import SwiftUI
 import UIKit
 
-// MARK: - JPEG 帧视图（直接更新 UIImageView，避免整棵 SwiftUI 视图树按帧刷新）
-
-struct FrameImageView: UIViewRepresentable {
-    let store: FrameStore
-
-    func makeUIView(context: Context) -> UIImageView {
-        let imageView = UIImageView(frame: .zero)
-        imageView.contentMode = .scaleAspectFit
-        imageView.backgroundColor = .black
-        imageView.clipsToBounds = true
-        imageView.isUserInteractionEnabled = false
-        // 关键：让 UIImageView 跟随 SwiftUI 给它的容器伸缩，而不是按图片 intrinsic size
-        // 反向撑大布局（否则会出现画面被裁切、只显示局部或比例异常）。
-        imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        imageView.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        imageView.setContentHuggingPriority(.defaultLow, for: .vertical)
-        imageView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        imageView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-        context.coordinator.bind(to: imageView, store: store)
-        return imageView
-    }
-
-    func updateUIView(_ uiView: UIImageView, context: Context) {
-        // SwiftUI 重排时保持等比缩放（letterbox），不裁切、不按 intrinsic size 布局。
-        if uiView.contentMode != .scaleAspectFit {
-            uiView.contentMode = .scaleAspectFit
-        }
-    }
-
-    static func dismantleUIView(_ uiView: UIImageView, coordinator: Coordinator) {
-        coordinator.unbind()
-        uiView.image = nil
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
-
-    final class Coordinator: NSObject {
-        private var cancellable: AnyCancellable?
-        func unbind() { cancellable?.cancel(); cancellable = nil }
-        func bind(to imageView: UIImageView, store: FrameStore) {
-            imageView.image = store.current
-            // FrameStore already coalesces updates on the main thread.
-            cancellable = store.images.sink { [weak imageView] image in
-                imageView?.image = image
-            }
-        }
-    }
-}
-
-/// 单独观察 1Hz stats，避免 StreamView 整棵视图树每秒重绘。
+/// Keep the statistics view independent of the frame delivery path.
 private struct StatsBadge: View {
     @ObservedObject var store: StatsStore
 
@@ -62,7 +11,7 @@ private struct StatsBadge: View {
         VStack(alignment: .trailing, spacing: 2) {
             Text(String(format: "%.0f FPS", store.value.fps))
                 .foregroundStyle(Color.white.opacity(0.9))
-            Text(String(format: "%.1f Mbps", store.value.mbps))
+            Text(String(format: "%@ · %.1f Mbps", store.value.avc ? "H.264" : "JPEG", store.value.mbps))
                 .foregroundStyle(Theme.textSecondary)
         }
         .font(.system(size: 10.5, weight: .medium, design: .monospaced))

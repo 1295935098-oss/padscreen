@@ -9,7 +9,7 @@ namespace PadScreen;
 /// <summary>
 /// USB 数据线直连：Windows 启动 iproxy（libimobiledevice），把本机 18765 转发到
 /// iPad 应用的 8765 TCP 端口。iPad 端是 TCP 服务端，Windows 主动连接后发送
-/// 带长度前缀的 JSON/JPEG 消息；iPad 通过同一连接回传输入 JSON。
+/// 带长度前缀的 JSON、JPEG 或协商后的 H.264 和指针消息；iPad 通过同一连接回传输入 JSON。
 /// 这样不依赖“USB 网络共享”，也不需要同一 Wi-Fi。
 /// </summary>
 public sealed class UsbTransport : IDisposable
@@ -18,6 +18,11 @@ public sealed class UsbTransport : IDisposable
     private const int DevicePort = 8765;
     private const byte TypeJson = 1;
     private const byte TypeJpeg = 2;
+    private const byte TypeAvc = 3;
+    private const byte TypePointer = 4;
+    private volatile UsbVideoPeer _video;
+    internal UsbVideoPeer Video => _video;
+    private OutMessage _nextFrame;
 
     private readonly WebServer _server;
     private readonly CaptureEngine _capture;
@@ -141,10 +146,11 @@ public sealed class UsbTransport : IDisposable
                         + " maxWrite=" + maxWrite.ToString("0.0") + "ms dropped=" + Interlocked.Read(ref _droppedFrames)
                         + " size=" + _capture.CurrentWidth + "x" + _capture.CurrentHeight
                         + " fps=" + _capture.CurrentFps.ToString("0.0")
-                        + " codec=" + _capture.EncoderName + " encodeMs=" + _capture.CurrentEncodeMs.ToString("0.0")
+                    + " codec=" + _capture.EncoderName + " encodeMs=" + _capture.CurrentEncodeMs.ToString("0.0")
+                    + (_capture.VideoError == "" ? "" : " videoFallback=" + _capture.VideoError)
                         + " sentFps=" + txFps.ToString("0.0") + " " + _capture.Timing
                         + " " + cadence + " " + ackTiming + " oversize=" + Interlocked.Read(ref _oversize)
-                        + " ack=" + _flow.Active + " queue=" + _queue.Count + "\r\n");
+                    + " ack=" + _flow.Active + " queue=" + (_nextFrame == null ? 0 : 1) + "\r\n");
                 }
                 catch { }
                 string text = "{\"t\":\"stats\",\"fps\":" + txFps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
@@ -152,7 +158,7 @@ public sealed class UsbTransport : IDisposable
                     + ",\"clients\":1,\"quality\":" + _capture.Quality
                     + ",\"ms\":" + _capture.CurrentEncodeMs.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
                     + ",\"w\":" + _capture.CurrentWidth + ",\"h\":" + _capture.CurrentHeight
-                    + ",\"capture\":\"" + _capture.Backend + "\"}";
+                + ",\"capture\":\"" + _capture.Backend + "\",\"avc\":" + (_capture.VideoActive ? "true" : "false") + "}";
                 EnqueueJson(text);
             }, null, 1000, 1000);
             SetStatus("USB 等待设备：请打开 iPad 端并插上数据线");
@@ -245,8 +251,9 @@ public sealed class UsbTransport : IDisposable
                     Volatile.Write(ref _sentFps, 0);
                     _connected = true;
                 }
-                _capture.AddClient();
                 EnqueueJson(_server.BuildHelloJson("ios", "usb"));
+                _capture.AddClient();
+                _capture.VideoPeer = _video;
                 SetStatus("USB 已连接");
                 var h = ConnectedChanged; if (h != null) h(true);
                 var stream = _stream;
@@ -275,8 +282,14 @@ public sealed class UsbTransport : IDisposable
             if (payload == null) return false;
             string text = Encoding.UTF8.GetString(payload);
             using var ready = JsonDocument.Parse(text);
-            _flow = new FrameWindow(ready.RootElement.TryGetProperty("frameAck", out var flag) && flag.ValueKind == JsonValueKind.True);
-            return text.IndexOf("usb_ready", StringComparison.OrdinalIgnoreCase) >= 0;
+            var obj = ready.RootElement;
+            if (!obj.TryGetProperty("t", out var kind) || kind.GetString() != "usb_ready") return false;
+            bool ack = obj.TryGetProperty("frameAck", out var flag) && flag.ValueKind == JsonValueKind.True;
+            bool avc = ack && obj.TryGetProperty("avc", out var version) && version.ValueKind == JsonValueKind.Number
+                && version.TryGetInt32(out int n) && n == 1;
+            _flow = new FrameWindow(ack, avc);
+            _video = avc ? new UsbVideoPeer(PostAvc, VideoSpace) : null;
+            return true;
         }
         catch
         {
@@ -302,7 +315,7 @@ public sealed class UsbTransport : IDisposable
                 if (payload == null) break;
                 if (head[0] == TypeJson)
                 {
-                    HandleInput(Encoding.UTF8.GetString(payload));
+                if (_connected && generation == _generation) HandleInput(Encoding.UTF8.GetString(payload));
                 }
             }
         }
@@ -325,6 +338,8 @@ public sealed class UsbTransport : IDisposable
                 switch (t)
                 {
                     case "frameAck": _flow.Ack(root.GetProperty("n").GetInt64()); _queueSignal.Set(); break;
+                    case "avcSync": _video?.RequestKey(); break;
+                    case "avcOff": _video?.Disable(); break;
                     case "diag": _server.ReportDiag("usb", text); break;
                     case "move": _input.MoveAbsolute(GetDouble(root, "x"), GetDouble(root, "y")); break;
                     case "down":
@@ -351,32 +366,46 @@ public sealed class UsbTransport : IDisposable
         catch { }
     }
 
-    private void OnFrame(FramePacket packet)
+    private bool VideoSpace(UsbVideoPeer peer)
     {
-        if (!_connected) return;
-        if (packet.Length > 4194304) { Interlocked.Increment(ref _oversize); return; }
-        byte[] copy = ArrayPool<byte>.Shared.Rent(packet.Length);
-        Buffer.BlockCopy(packet.Jpeg, 0, copy, 0, packet.Length);
+        lock (_outbox) return _connected && peer == _video && _nextFrame == null;
+    }
+
+    private bool PostAvc(UsbVideoPeer peer, byte[] data, int length)
+    {
         lock (_outbox)
         {
-            if (!_connected)
+            if (!_connected || peer != _video || !peer.Enabled || _nextFrame != null ||
+                length <= 0 || length > 4194304 || length > data.Length) return false;
+            _nextFrame = PackFrame(TypeAvc, data, length);
+            _queueSignal.Set();
+            return true;
+        }
+    }
+
+    // The encoder reuses its buffer. Copy once, reserving space for the
+    // length header, so the sender can write it without another allocation.
+    private static OutMessage PackFrame(byte type, byte[] data, int length)
+    {
+        var copy = ArrayPool<byte>.Shared.Rent(5 + length);
+        Buffer.BlockCopy(data, 0, copy, 5, length);
+        return new OutMessage { Type = type, Data = copy, Length = length, Pooled = true };
+    }
+
+    private void OnFrame(FramePacket packet)
+    {
+        if (!_connected || _capture.VideoActive) return;
+        if (packet.Length > 4194304) { Interlocked.Increment(ref _oversize); return; }
+        lock (_outbox)
+        {
+            if (!_connected || _capture.VideoActive) return;
+            if (_nextFrame != null)
             {
-                ArrayPool<byte>.Shared.Return(copy);
-                return;
+                if (_nextFrame.Type == TypeAvc) _video?.RequestKey();
+                Interlocked.Increment(ref _droppedFrames);
+                ArrayPool<byte>.Shared.Return(_nextFrame.Data);
             }
-            for (int i = _queue.Count; i > 0; i--)
-            {
-                var m = _queue.Dequeue();
-                if (m.Type != TypeJpeg) _queue.Enqueue(m);
-                else
-                {
-                    Interlocked.Increment(ref _droppedFrames);
-                    if (m.Pooled) ArrayPool<byte>.Shared.Return(m.Data);
-                }
-            }
-            _queue.Enqueue(new OutMessage { Type = TypeJpeg, Data = copy, Length = packet.Length, Pooled = true });
-            // This queue already holds at most one JPEG. Control messages have
-            // their own bound in EnqueueJson. Never evict an ACK to add a frame.
+            _nextFrame = PackFrame(TypeJpeg, packet.Jpeg, packet.Length);
             _queueSignal.Set();
         }
     }
@@ -387,71 +416,84 @@ public sealed class UsbTransport : IDisposable
         {
             var bytes = Encoding.UTF8.GetBytes(json ?? "");
             _queue.Enqueue(new OutMessage { Type = TypeJson, Data = bytes, Length = bytes.Length });
-            while (_queue.Count > 16)
-            {
-                var drop = _queue.Dequeue();
-                if (drop.Pooled) ArrayPool<byte>.Shared.Return(drop.Data);
-            }
+            while (_queue.Count > 16) _queue.Dequeue();
             _queueSignal.Set();
         }
     }
 
     private void SenderLoop()
     {
+        UsbPointer? previous = null;
+        UsbVideoPeer previousPeer = null;
+        long nextRefresh = 0;
         while (_running)
         {
-            _queueSignal.WaitOne(500);
+            _queueSignal.WaitOne(_connected && _capture.VideoActive ? 5 : 250);
             while (_connected)
             {
                 OutMessage msg = null;
-                var window = _flow;
+                var currentPeer = _video;
+                bool cursor = currentPeer?.Enabled == true && _capture.VideoActive;
+                if (!cursor || previousPeer != currentPeer) previous = null;
+                previousPeer = currentPeer;
+                UsbPointer point = default;
+                if (cursor)
+                {
+                    try { point = UsbPointer.Read(_capture); }
+                    catch { cursor = false; }
+                }
+                int generation;
+                FrameWindow window;
                 lock (_outbox)
                 {
-                    if (_queue.Count > 0 && (_queue.Peek().Type != TypeJpeg || !window.Full))
-                        msg = _queue.Dequeue();
+                    generation = _generation;
+                    window = _flow;
+                    if (_queue.Count > 0) msg = _queue.Dequeue();
+                    else if (cursor && currentPeer == _video && (point != previous || Environment.TickCount64 >= nextRefresh))
+                    {
+                        previous = point;
+                        nextRefresh = Environment.TickCount64 + 500;
+                        msg = new OutMessage { Type = TypePointer, Data = point.Pack(), Length = 7 };
+                    }
+                    else if (_nextFrame != null && !window.Full)
+                    {
+                        msg = _nextFrame;
+                        _nextFrame = null;
+                    }
                 }
-                if (msg?.Type == TypeJpeg && window.Negotiated) window.Sent();
-                if (msg == null) break;
-                bool ok = WriteMessage(msg.Type, msg.Data, msg.Length);
-                if (msg.Pooled) ArrayPool<byte>.Shared.Return(msg.Data);
-                if (!ok)
+                if (msg == null)
                 {
-                    // 写入超时/对端关闭：主动断开，让 ConnectLoop 重新建立连接。
-                    Disconnect();
+                    if (window.TimedOut) Disconnect(generation);
                     break;
                 }
+                if (msg.Pooled && window.Negotiated) window.Sent();
+                bool ok = WriteMessage(msg, generation);
+                if (msg.Pooled) ArrayPool<byte>.Shared.Return(msg.Data);
+                if (!ok) { Disconnect(generation); break; }
             }
         }
     }
 
-    private bool WriteMessage(byte type, byte[] data, int length)
+    private bool WriteMessage(OutMessage msg, int generation)
     {
-        NetworkStream stream;
         lock (_writeGate)
         {
-            stream = _stream;
-            if (stream == null || !_connected) return false;
-            byte[] frame = null;
+            var stream = _stream;
+            if (stream == null || !_connected || generation != _generation) return false;
+            int len = msg.Length;
+            byte[] frame = msg.Pooled ? msg.Data : ArrayPool<byte>.Shared.Rent(5 + len);
             try
             {
-                int len = length;
-                // 帧头+负载合并成一次 write：之前分两次写会让 5 字节帧头单独成包，
-                // 在 usbmuxd/NoDelay 下增加一次调度和延迟。
-                frame = ArrayPool<byte>.Shared.Rent(5 + len);
-                frame[0] = type;
-                frame[1] = (byte)(len >> 24);
-                frame[2] = (byte)(len >> 16);
-                frame[3] = (byte)(len >> 8);
-                frame[4] = (byte)len;
-                if (len > 0) Buffer.BlockCopy(data, 0, frame, 5, len);
+                frame[0] = msg.Type;
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(frame.AsSpan(1, 4), len);
+                if (!msg.Pooled) Buffer.BlockCopy(msg.Data, 0, frame, 5, len);
                 long sw = Stopwatch.GetTimestamp();
                 stream.Write(frame, 0, 5 + len);
-                stream.Flush();
-                double writeMs = (Stopwatch.GetTimestamp() - sw) * 1000.0 / Stopwatch.Frequency;
+                double writeMs = Stopwatch.GetElapsedTime(sw).TotalMilliseconds;
                 lock (_statsGate)
                 {
                     if (writeMs > _maxWriteMs) _maxWriteMs = writeMs;
-                    if (type == TypeJpeg)
+                    if (msg.Pooled)
                     {
                         ++_writtenFrames;
                         long finish = Stopwatch.GetTimestamp();
@@ -464,13 +506,10 @@ public sealed class UsbTransport : IDisposable
                 _server.AddBytes(len);
                 return true;
             }
-            catch
-            {
-                return false;
-            }
+            catch { return false; }
             finally
             {
-                if (frame != null) ArrayPool<byte>.Shared.Return(frame);
+                if (!msg.Pooled) ArrayPool<byte>.Shared.Return(frame);
             }
         }
     }
@@ -501,7 +540,11 @@ public sealed class UsbTransport : IDisposable
         {
             lock (_outbox)
             {
-                foreach (var m in _queue) if (m.Pooled) ArrayPool<byte>.Shared.Return(m.Data);
+                _video?.Disable();
+                if (_capture.VideoPeer == _video) _capture.VideoPeer = null;
+                _video = null;
+                if (_nextFrame != null) ArrayPool<byte>.Shared.Return(_nextFrame.Data);
+                _nextFrame = null;
                 _queue.Clear();
             }
         }

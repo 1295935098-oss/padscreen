@@ -4,7 +4,7 @@ name: Build unsigned iOS IPA
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -173,9 +173,11 @@ jobs:
           echo "app: $APP_PATH"
           test -f "$APP_PATH/PadScreen"
           test -f "$APP_PATH/Info.plist"
+          test -s "$APP_PATH/default.metallib"
+          test ! -e "$APP_PATH/AMF-2560x1600.bin"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist")" = com.padscreen.app
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist")" = 1.0.10
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist")" = 10
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist")" = 1.0.12
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist")" = 12
           xcrun lipo "$APP_PATH/PadScreen" -verify_arch arm64
 
           mkdir Payload
@@ -192,18 +194,22 @@ jobs:
           SYM_ID=$(xcrun dwarfdump --uuid "$DSYM" | awk 'NR==1{print $2}')
           test -n "$BIN_ID" && test "$BIN_ID" = "$SYM_ID"
           echo "Verified IPA/dSYM UUID $BIN_ID"
-          (cd "$(dirname "$DSYM")" && zip -qry "$GITHUB_WORKSPACE/PadScreen-v10-iOS-symbols.zip" PadScreen.app.dSYM)
+          (cd "$(dirname "$DSYM")" && zip -qry "$GITHUB_WORKSPACE/PadScreen-v12-iOS-symbols.zip" PadScreen.app.dSYM)
 
-      - name: Store build in private v10 draft
+      - name: Stage IPA and print hashes
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DRAFT_TAG: padscreen-v10-ci-20261215
         run: |
           set -euo pipefail
-          test "$(gh repo view "$GITHUB_REPOSITORY" --json isPrivate --jq .isPrivate)" = true
-          test "$(gh release view "$DRAFT_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
-          cp "clients/ios/PadScreen-unsigned.ipa" "PadScreen-v10-unsigned.ipa"
-          test -s "PadScreen-v10-unsigned.ipa"
-          python3 -c "import hashlib;print(hashlib.sha256(open('PadScreen-v10-unsigned.ipa','rb').read()).hexdigest(), 'PadScreen-v10-unsigned.ipa')"
-          gh release upload "$DRAFT_TAG" "PadScreen-v10-unsigned.ipa" "PadScreen-v10-iOS-symbols.zip" --repo "$GITHUB_REPOSITORY"
+          cp clients/ios/PadScreen-unsigned.ipa PadScreen-v12-unsigned.ipa
+          shasum -a 256 PadScreen-v12-unsigned.ipa PadScreen-v12-iOS-symbols.zip
+
+      - name: Upload unsigned IPA and matching symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: PadScreen-v12-iPad
+          path: |
+            PadScreen-v12-unsigned.ipa
+            PadScreen-v12-iOS-symbols.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

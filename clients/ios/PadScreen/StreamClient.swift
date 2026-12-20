@@ -21,6 +21,7 @@ struct StreamStats: Equatable {
     var mbps: Double = 0
     var quality: Int = 0
     var latencyMs: Int = 0
+    var avc = false
     var clients: Int = 0
 }
 
@@ -238,6 +239,11 @@ final class StreamClient: NSObject, ObservableObject {
         super.init()
         frames.onPresented = { [weak self] size in self?.presented(size) }
         let inbox = frames
+        frames.onAVCControl = { [weak usbServer] token, command in
+            usbServer?.sendText("{\"t\":\"\(command)\"}", session: token)
+        }
+        usbServer.onVideo = { token, frame in inbox.enqueueVideo(frame, from: token) }
+        usbServer.onPointer = { token, pointer in inbox.enqueuePointer(pointer, from: token) }
         usbServer.onFrame = { token, frame in
             inbox.enqueue(frame, from: token)
         }
@@ -652,13 +658,15 @@ func connect(address: ServerAddress, pin: String) {
     private func checkVideo() {
         guard canApply else { return }
         let m = frames.metrics()
-        diagStore.value = String(format: "解码 %.1f ms · 显示间隔 %.0f ms · 解码丢弃 %ld · 无效帧 %ld · 重连 %ld",
-                                 m.decodeMs, m.displayAge * 1000, m.dropped, m.invalid, usbReconnects)
+        let stage = m.video ? String(format: "H.264 · 收帧到显示 %.1f ms", m.receiveToPresentMs) : "JPEG"
+        diagStore.value = String(format: "%@ · 解码 %.1f ms · 丢弃 %ld · 无效帧 %ld · 重连 %ld",
+                                 stage, m.decodeMs, m.dropped, m.invalid, usbReconnects)
         if FrameStore.clock - lastDiagSent >= 2 || warningCount != receivedWarnings {
             lastDiagSent = FrameStore.clock
             receivedWarnings = warningCount
             send(["t": "diag", "gapP95": m.gapP95, "gapMax": m.gapMax, "decode": m.decodeMs,
-                  "present": m.presentMs, "dropped": m.dropped, "reconnects": usbReconnects,
+                  "present": m.presentMs, "rxToDisplay": m.receiveToPresentMs,
+                  "dropped": m.dropped, "reconnects": usbReconnects,
                   "shown": m.shown, "invalid": m.invalid, "displayAgeMs": Int(m.displayAge * 1000),
                   "memoryWarnings": warningCount, "decoderRestarts": m.restarts])
         }
@@ -743,6 +751,7 @@ func connect(address: ServerAddress, pin: String) {
             value.mbps = StreamWire.number(dict["mbps"]) ?? 0
             value.quality = StreamWire.integer(dict["quality"]) ?? 0
             value.latencyMs = StreamWire.integer(dict["ms"]) ?? 0
+            value.avc = StreamWire.flag(dict["avc"])
             value.clients = StreamWire.integer(dict["clients"]) ?? 0
             statsStore.value = value
         case "settings":

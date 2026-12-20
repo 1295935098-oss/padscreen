@@ -129,7 +129,7 @@ public sealed class MainForm : Form
     private void BuildUi()
     {
         SuspendLayout();
-        Text = "PadScreen v10 · 全平台副屏";
+        Text = "PadScreen v12 · 全平台副屏";
         BackColor = Palette.Bg;
         ForeColor = Palette.Text;
         Font = new Font("Microsoft YaHei UI", 9F);
@@ -188,7 +188,7 @@ public sealed class MainForm : Form
         _tray = new NotifyIcon
         {
             Icon = Icon ?? SystemIcons.Application,
-            Text = "PadScreen v10 · 全平台副屏",
+            Text = "PadScreen v12 · 全平台副屏",
             Visible = true,
             ContextMenuStrip = menu
         };
@@ -244,7 +244,7 @@ public sealed class MainForm : Form
         };
         var version = new Label
         {
-            Text = "v10 · 扩展屏",
+            Text = "v12 · 低延迟",
             Font = new Font("Microsoft YaHei UI", 8F),
             ForeColor = Palette.Dim,
             AutoSize = true,
@@ -717,7 +717,7 @@ public sealed class MainForm : Form
             var stats = _lastStats;
             if (clients > 0 && stats != null && stats.Width > 0 && stats.Height > 0)
                 _headerSub.Text = channel + " · " + original + " · 推流 " + stats.Width + "×" + stats.Height
-                    + " · " + _capture.Backend + " · 编码 " + Fmt(stats.EncodeMs, 1) + " ms";
+                    + " · " + (_capture.VideoActive ? "H.264" : _capture.Backend) + " · 编码 " + Fmt(stats.EncodeMs, 1) + " ms";
             else
                 _headerSub.Text = channel + " · " + original + " · 预计 " + _server.ExpectedStreamWidth + "×"
                     + _server.ExpectedStreamHeight + " · " + _capture.TargetFps + " FPS";

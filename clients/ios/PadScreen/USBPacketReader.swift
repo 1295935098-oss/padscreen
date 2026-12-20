@@ -26,15 +26,16 @@ final class USBPacketReader {
                 while headerBytes < 5 && cursor < bytes.count {
                     if headerBytes == 0 {
                         type = bytes[cursor]
-                        guard type == 1 || type == 2 else { reset(); return false }
+                        guard (1...4).contains(type) else { reset(); return false }
                     } else {
                         length = (length << 8) | Int(bytes[cursor])
                     }
                     cursor += 1
                     headerBytes += 1
                     if headerBytes == 5 {
-                        let limit = type == 2 ? Self.maxJPEG : Self.maxJSON
-                        guard length > 0 && length <= limit else { reset(); return false }
+                        let limit = type == 1 ? Self.maxJSON : Self.maxJPEG
+                        guard length > 0 && length <= limit && (type != 4 || length == 7)
+                        else { reset(); return false }
                         body = Data(capacity: length)
                     }
                 }

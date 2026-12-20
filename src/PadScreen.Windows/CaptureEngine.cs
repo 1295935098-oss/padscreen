@@ -145,13 +145,15 @@ public static class MonitorService
     }
 }
 
-public sealed class CaptureEngine : IDisposable
+public sealed partial class CaptureEngine : IDisposable
 {
     private readonly object _lifecycle = new object();
     private Thread _thread;
     private volatile bool _running;
     private volatile MonitorInfo _monitor;
     private int _clients;
+    internal volatile UsbVideoPeer VideoPeer;
+    internal volatile bool VideoActive;
     private long _sequence;
     private ImageCodecInfo _jpegCodec;
     private EncoderParameters _encoderParams;
@@ -300,6 +302,7 @@ public sealed class CaptureEngine : IDisposable
                 if ((PauseWhenIdle && Volatile.Read(ref _clients) == 0) || m == null ||
                     m.Bounds.Width <= 0 || m.Bounds.Height <= 0)
                 {
+                    EndVideo();
                     _needRefresh = true;
                     Thread.Sleep(60);
                     next = Stopwatch.GetTimestamp();
@@ -310,24 +313,35 @@ public sealed class CaptureEngine : IDisposable
                 long interval = Stopwatch.Frequency / fps;
                 try
                 {
-                    Slot slot;
-                    lock (_gate)
+                    if (StreamVideo(m, fps, out bool eventPaced))
                     {
-                        slot = slots[0];
-                        if (slot == _reading || slot == _pending) slot = slots[1];
-                        if (slot == _reading || slot == _pending) slot = slots[2];
+                        if (eventPaced)
+                        {
+                            next = Stopwatch.GetTimestamp();
+                            continue;
+                        }
                     }
-                    if (Grab(m, slot, fps))
+                    else
                     {
-                        slot.Epoch = Interlocked.Read(ref _sourceEpoch);
-                        slot.Device = m.DeviceName;
-                        slot.Ready = Stopwatch.GetTimestamp();
-                        Interlocked.Exchange(ref _lastChange, Environment.TickCount64);
+                        Slot slot;
                         lock (_gate)
                         {
-                            if (_pending != null) Interlocked.Increment(ref _replaced);
-                            _pending = slot;
-                            System.Threading.Monitor.Pulse(_gate);
+                            slot = slots[0];
+                            if (slot == _reading || slot == _pending) slot = slots[1];
+                            if (slot == _reading || slot == _pending) slot = slots[2];
+                        }
+                        if (Grab(m, slot, fps))
+                        {
+                            slot.Epoch = Interlocked.Read(ref _sourceEpoch);
+                            slot.Device = m.DeviceName;
+                            slot.Ready = Stopwatch.GetTimestamp();
+                            Interlocked.Exchange(ref _lastChange, Environment.TickCount64);
+                            lock (_gate)
+                            {
+                                if (_pending != null) Interlocked.Increment(ref _replaced);
+                                _pending = slot;
+                                System.Threading.Monitor.Pulse(_gate);
+                            }
                         }
                     }
                 }
@@ -341,6 +355,7 @@ public sealed class CaptureEngine : IDisposable
         finally
         {
             lock (_gate) { _finished = true; System.Threading.Monitor.PulseAll(_gate); }
+            EndVideo();
             encoder.Join();
             _fast.Dispose();
             try { TimeEndPeriod(1); } catch { }
@@ -365,6 +380,14 @@ public sealed class CaptureEngine : IDisposable
                 if (_finished) return;
                 item = _reading = _pending;
                 _pending = null;
+            }
+            if (VideoActive)
+            {
+                _lastPacket = null;
+                fresh = repeats = slow = 0;
+                copy = cursor = wait = jpeg = maxWork = 0;
+                watch.Restart();
+                continue;
             }
             if (PauseWhenIdle && Volatile.Read(ref _clients) == 0)
             {
@@ -411,7 +434,7 @@ public sealed class CaptureEngine : IDisposable
                 }
             }
             catch (Exception ex) { _needRefresh = true; Error?.Invoke(ex.Message); }
-            if (watch.ElapsedMilliseconds >= 1000)
+            if (!VideoActive && watch.ElapsedMilliseconds >= 1000)
             {
                 double seconds = watch.Elapsed.TotalSeconds;
                 CurrentFps = (fresh + repeats) / seconds;

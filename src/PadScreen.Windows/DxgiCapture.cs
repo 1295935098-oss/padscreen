@@ -94,17 +94,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             }
             else
             {
-                EnsureScaled(outW, outH);
-                using (var srv = new ShaderResourceView(_device, texture))
-                {
-                    _context.ComputeShader.Set(_scaleShader);
-                    _context.ComputeShader.SetShaderResource(0, srv);
-                    _context.ComputeShader.SetSampler(0, _sampler);
-                    _context.ComputeShader.SetUnorderedAccessView(0, _scaledUav);
-                    _context.Dispatch((outW + 7) / 8, (outH + 7) / 8, 1);
-                    _context.ComputeShader.SetUnorderedAccessView(0, null);
-                    _context.ComputeShader.SetShaderResource(0, null);
-                }
+                Scale(texture, outW, outH);
                 _context.CopyResource(_scaled, _stagingFrame);
             }
 
@@ -220,6 +210,81 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         _frameH = height;
     }
 
+    private void Scale(Texture2D texture, int width, int height)
+    {
+        EnsureScaled(width, height);
+        using var srv = new ShaderResourceView(_device, texture);
+        _context.ComputeShader.Set(_scaleShader);
+        _context.ComputeShader.SetShaderResource(0, srv);
+        _context.ComputeShader.SetSampler(0, _sampler);
+        _context.ComputeShader.SetUnorderedAccessView(0, _scaledUav);
+        _context.Dispatch((width + 7) / 8, (height + 7) / 8, 1);
+        _context.ComputeShader.SetUnorderedAccessView(0, null);
+        _context.ComputeShader.SetShaderResource(0, null);
+    }
+
+    private Texture2D _videoFrame;
+    internal Texture2D VideoFrame => _videoFrame;
+    internal bool HasVideoFrame { get; private set; }
+    internal bool? SeparatePointer { get; private set; }
+
+    internal AmfEncoder StartVideo(MonitorInfo monitor, int width, int height, int fps, int quality)
+    {
+        Reset();
+        _initFailed = false;
+        if (!TryInit(monitor)) throw new InvalidOperationException("DXGI init");
+        using var dxgi = _device.QueryInterface<SharpDX.DXGI.Device>();
+        using var adapter = dxgi.Adapter;
+        if (adapter.Description.VendorId != 0x1002) throw new NotSupportedException("Not AMD");
+        _videoFrame = new Texture2D(_device, new Texture2DDescription {
+            Width = width, Height = height, MipLevels = 1, ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm, SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource
+        });
+        return new AmfEncoder(_device, width, height, fps, quality);
+    }
+
+    // Retain a GPU-owned clean frame for static desktop refreshes. Release
+    // each duplication surface once, before waiting for AMF or USB.
+    internal bool CaptureVideo(int width, int height, int waitMs, out double copyMs, out double ageMs)
+    {
+        copyMs = ageMs = 0;
+        var result = _duplication.TryAcquireNextFrame(waitMs, out var info, out var resource);
+        if (!result.Success)
+        {
+            resource?.Dispose();
+            if (result.Code == SharpDX.DXGI.ResultCode.WaitTimeout.Code) return false;
+            throw new InvalidOperationException("DXGI acquire " + result.Code);
+        }
+        try
+        {
+            Accumulated = info.AccumulatedFrames;
+            if (info.LastMouseUpdateTime != 0) SeparatePointer = info.PointerPosition.Visible;
+            if (HasVideoFrame && info.LastPresentTime == 0 && Accumulated == 0) return false;
+            long start = Stopwatch.GetTimestamp();
+            if (info.LastPresentTime > 0 && info.LastPresentTime <= start)
+                ageMs = Stopwatch.GetElapsedTime(info.LastPresentTime, start).TotalMilliseconds;
+            using var source = resource.QueryInterface<Texture2D>();
+            var desc = source.Description;
+            if (desc.Format != Format.B8G8R8A8_UNorm) throw new NotSupportedException("DXGI BGRA");
+            if (desc.Width == width && desc.Height == height)
+                _context.CopyResource(source, _videoFrame);
+            else
+            {
+                Scale(source, width, height);
+                _context.CopyResource(_scaled, _videoFrame);
+            }
+            copyMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            HasVideoFrame = true;
+            return true;
+        }
+        finally
+        {
+            resource?.Dispose();
+            _duplication.ReleaseFrame();
+        }
+    }
+
     private void EnsureScaled(int width, int height)
     {
         if (_scaled != null && _scaledW == width && _scaledH == height) return;
@@ -262,6 +327,10 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 
     public void Reset()
     {
+        HasVideoFrame = false;
+        SeparatePointer = null;
+        _videoFrame?.Dispose();
+        _videoFrame = null;
         try { _stagingFrame?.Dispose(); } catch { }
         _stagingFrame = null;
         try { _scaledUav?.Dispose(); } catch { }

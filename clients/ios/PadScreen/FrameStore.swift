@@ -1,7 +1,18 @@
 import Combine
 import Foundation
 import ImageIO
+import CoreVideo
 import UIKit
+
+struct VideoPicture {
+    let pixels: CVPixelBuffer
+    let generation: UInt64
+    let received: TimeInterval
+    let decoded: TimeInterval
+    var size: CGSize {
+        CGSize(width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels))
+    }
+}
 
 // One active decode, one replaceable compressed frame and the presented image.
 // A stalled decoder may be isolated once, never one per timeout or connection.
@@ -17,9 +28,16 @@ final class FrameStore {
         var invalid = 0
         var shown = 0
         var restarts = 0
+        var video = false
+        var receiveToPresentMs: Double = 0
     }
 
     let images = PassthroughSubject<UIImage?, Never>()
+    let videos = PassthroughSubject<VideoPicture?, Never>()
+    let pointers = PassthroughSubject<RemotePointer?, Never>()
+    private(set) var currentVideo: VideoPicture?
+    private(set) var currentPointer: RemotePointer?
+    var onAVCControl: ((UUID, String) -> Void)?
     private(set) var current: UIImage?
     var onPresented: ((CGSize) -> Void)?
     private var queue = FrameStore.makeQueue()
@@ -32,6 +50,16 @@ final class FrameStore {
     private var token: UUID?
     private var epoch: UInt64 = 0
     private var pending: Data?
+    private var pendingAt: TimeInterval = 0
+    private var videoDecoder: AVCDecoder?
+    private var awaitingDisplay: VideoPicture?
+    private var deliveryQueued = false
+    private var pendingPointer: RemotePointer?
+    private var pointerQueued = false
+    private var videoDisabled = false
+    private var lastRequest: TimeInterval = -.infinity
+    private var videoErrors = 0
+    private var lastPresentedDecode: TimeInterval = 0
     private var busy = false
     private var stats = Metrics()
     private var lastReceived = ProcessInfo.processInfo.systemUptime
@@ -71,6 +99,9 @@ final class FrameStore {
         token = connection
         epoch &+= 1
         pending = nil
+        clearVideoLocked()
+        videoDisabled = false
+        pendingPointer = nil
         stats = Metrics()
         if connection != nil { recoverLocked() }
         gaps.removeAll(keepingCapacity: true)
@@ -79,6 +110,7 @@ final class FrameStore {
         lastShown = lastReceived
         lock.unlock()
         current = nil
+        clearPresentation()
         images.send(nil)
     }
 
@@ -87,18 +119,34 @@ final class FrameStore {
         lock.lock()
         epoch &+= 1
         pending = nil
+        let wasVideo = videoDecoder != nil
+        clearVideoLocked()
+        if wasVideo {
+            if recoverDecoder { videoDisabled = true }
+            requestLocked(recoverDecoder ? "avcOff" : "avcSync")
+        }
         if recoverDecoder { recoverLocked() }
         lastShown = Self.clock
         lock.unlock()
         if clearImage {
             current = nil
+            clearPresentation()
             images.send(nil)
         }
     }
 
     func enqueue(_ data: Data, from connection: UUID) {
+        receive(data, from: connection, video: false)
+    }
+
+    func enqueueVideo(_ data: Data, from connection: UUID) {
+        receive(data, from: connection, video: true)
+    }
+
+    private func receive(_ data: Data, from connection: UUID, video: Bool) {
         lock.lock()
         guard connection == token else { lock.unlock(); return }
+        if video && videoDisabled { lock.unlock(); return }
         let now = Self.clock
         let gap = (now - lastReceived) * 1000
         if gap > 0 && gap < 5000 {
@@ -111,7 +159,25 @@ final class FrameStore {
             lock.unlock()
             return
         }
-        if pending != nil { stats.dropped &+= 1 }
+        if video != (videoDecoder != nil) {
+            epoch &+= 1
+            pending = nil
+            clearVideoLocked()
+            if video { videoDecoder = AVCDecoder() }
+            stats.video = video
+        }
+        if pending != nil {
+            stats.dropped &+= 1
+            // JPEG is independent. AVC pictures may reference a lost picture:
+            // invalidate the chain before accepting another compressed frame.
+            if video {
+                epoch &+= 1
+                videoDecoder = AVCDecoder()
+                awaitingDisplay = nil
+                requestLocked("avcSync")
+            }
+        }
+        pendingAt = now
         pending = data
         if !busy { scheduleLocked() }
         lock.unlock()
@@ -129,9 +195,16 @@ final class FrameStore {
         guard let data = pending else { busy = false; lock.unlock(); return }
         pending = nil
         let sequence = epoch
+        let received = pendingAt
+        let hardware = videoDecoder
         let start = Self.clock
         decodingSince = start
         lock.unlock()
+        if let hardware {
+            let result = autoreleasepool { Result { try hardware.decode(data) } }
+            finishVideo(result, id: id, sequence: sequence, received: received, started: start)
+            return
+        }
         let image = autoreleasepool { decoder(data) }
         let end = Self.clock
         lock.lock()
@@ -161,10 +234,150 @@ final class FrameStore {
             else { self.busy = false }
             self.lock.unlock()
             if valid, let image {
+                if self.currentVideo != nil || self.currentPointer != nil { self.clearPresentation() }
                 self.current = image
                 self.images.send(image)
                 self.onPresented?(image.size)
             }
+        }
+    }
+
+    private func clearPresentation() {
+        currentVideo = nil
+        currentPointer = nil
+        videos.send(nil)
+        pointers.send(nil)
+    }
+
+    // All receiver state is bounded by one active decode, one compressed
+    // input, and one replaceable decoded image. A late presentation callback
+    // from another mode, USB session or display cannot confirm a resize.
+    private func clearVideoLocked() {
+        videoDecoder = nil
+        awaitingDisplay = nil
+        videoErrors = 0
+        lastRequest = -.infinity
+        lastPresentedDecode = 0
+        stats.video = false
+        stats.receiveToPresentMs = 0
+    }
+
+    private func requestLocked(_ command: String) {
+        guard let token else { return }
+        if command == "avcSync" {
+            let now = Self.clock
+            guard now - lastRequest >= 0.35 else { return }
+            lastRequest = now
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.token == token else { return }
+            self.onAVCControl?(token, command)
+        }
+    }
+
+    private func finishVideo(_ result: Result<CVPixelBuffer, Error>, id: UInt64, sequence: UInt64,
+                             received: TimeInterval, started: TimeInterval) {
+        let end = Self.clock
+        lock.lock()
+        defer { lock.unlock() }
+        guard id == worker else {
+            if stalledWorker == id { stalledWorker = nil }
+            return
+        }
+        decodingSince = nil
+        if epoch == sequence && token != nil {
+            switch result {
+            case .success(let pixels):
+                videoErrors = 0
+                stats.decodeMs = (end - started) * 1000
+                if awaitingDisplay != nil { stats.dropped &+= 1 }
+                awaitingDisplay = VideoPicture(pixels: pixels, generation: sequence,
+                                               received: received, decoded: end)
+                if !deliveryQueued {
+                    deliveryQueued = true
+                    DispatchQueue.main.async { [weak self] in self?.publishVideo() }
+                }
+            case .failure(let error):
+                if let cause = error as? AVCDecoder.Failure {
+                    switch cause {
+                    case .needIDR: break
+                    case .unsupported: videoErrors = 3
+                    default: videoErrors += 1
+                    }
+                } else { videoErrors += 1 }
+                stats.invalid &+= 1
+                videoDecoder = AVCDecoder()
+                if videoErrors >= 3 {
+                    disableVideoLocked()
+                } else {
+                    requestLocked("avcSync")
+                }
+            }
+        }
+        if pending != nil { scheduleLocked() }
+        else { busy = false }
+    }
+
+    private func disableVideoLocked() {
+        guard !videoDisabled else { return }
+        videoDisabled = true
+        pending = nil
+        epoch &+= 1
+        clearVideoLocked()
+        requestLocked("avcOff")
+    }
+
+    private func publishVideo() {
+        lock.lock()
+        let frame = awaitingDisplay
+        awaitingDisplay = nil
+        deliveryQueued = false
+        let valid = frame?.generation == epoch && token != nil && videoDecoder != nil
+        lock.unlock()
+        guard valid, let frame else { return }
+        current = nil
+        currentVideo = frame
+        videos.send(frame)
+    }
+
+    func videoFailed(_ picture: VideoPicture) {
+        lock.lock()
+        if picture.generation == epoch && token != nil { disableVideoLocked() }
+        lock.unlock()
+    }
+
+    func videoPresented(_ picture: VideoPicture, at time: TimeInterval) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        lock.lock()
+        guard picture.generation == epoch, token != nil, picture.decoded > lastPresentedDecode,
+              videoDecoder != nil else { lock.unlock(); return }
+        lastPresentedDecode = picture.decoded
+        lastShown = time
+        stats.presentMs = max(0, time - picture.decoded) * 1000
+        stats.receiveToPresentMs = max(0, time - picture.received) * 1000
+        stats.shown &+= 1
+        lock.unlock()
+        onPresented?(picture.size)
+    }
+
+    func enqueuePointer(_ data: Data, from connection: UUID) {
+        guard let pointer = RemotePointer(data) else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        guard connection == token, !videoDisabled else { return }
+        pendingPointer = pointer
+        if pointerQueued { return }
+        pointerQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let latest = self.pendingPointer
+            self.pendingPointer = nil
+            self.pointerQueued = false
+            self.lock.unlock()
+            guard let latest else { return }
+            self.currentPointer = latest
+            self.pointers.send(latest)
         }
     }
 

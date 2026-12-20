@@ -1,0 +1,168 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using PadScreen;
+using SharpDX.Direct3D11;
+using Resource = SharpDX.DXGI.Resource;
+using DXGI = SharpDX.DXGI;
+
+// This test MUST be compiled using prepare.py, which replaces desktop
+// duplication. The resulting program has no physical display as a source.
+internal sealed class GeneratedFeed : IDisposable
+{
+    private readonly Texture2D[] _textures;
+    private long _start;
+    private int _index;
+    public static volatile bool StaticScene;
+    public static int Missed;
+    public static long LastAcquire;
+    public static bool Cursor(ref Native.CURSORINFO ci) => false;
+
+    public GeneratedFeed(Device device)
+    {
+        _textures = Enumerable.Range(0, 8).Select(i => Create(device, i)).ToArray();
+    }
+    private static Texture2D Create(Device device, int index)
+    {
+        using var bitmap = new Bitmap(2560, 1600, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bitmap))
+        {
+            g.Clear(Color.White);
+            for (int y = 0; y < 1600; y += 42)
+                for (int x = 0; x < 2560; x += 380)
+                    g.DrawString($"Document   # {x} / {y}  PadScreen", SystemFonts.DefaultFont, Brushes.Black, x, y);
+            g.FillRectangle(Brushes.Blue, 40 * index, 64, 360, 400);
+            g.FillRectangle(Brushes.Black, 1000 + index * 44, 0, 38, 1600);
+        }
+        var bits = bitmap.LockBits(new Rectangle(0, 0, 2560, 1600), System.Drawing.Imaging.ImageLockMode.ReadOnly, bitmap.PixelFormat);
+        try {
+            return new Texture2D(device, new Texture2DDescription {
+                Width = 2560, Height = 1600, MipLevels = 1, ArraySize = 1,
+                Format = DXGI.Format.B8G8R8A8_UNorm, SampleDescription = new DXGI.SampleDescription(1, 0),
+                Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource
+            }, new SharpDX.DataRectangle(bits.Scan0, bits.Stride));
+        } finally { bitmap.UnlockBits(bits); }
+    }
+    public SharpDX.Result TryAcquireNextFrame(int wait, out DXGI.OutputDuplicateFrameInformation info, out Resource resource)
+    {
+        info = default; resource = null;
+        if (_start == 0) _start = Stopwatch.GetTimestamp();
+        if (StaticScene && _index > 0) { Thread.Sleep(wait); return DXGI.ResultCode.WaitTimeout; }
+        long target = _start + _index * Stopwatch.Frequency / 60;
+        double delta = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), target).TotalMilliseconds;
+        if (delta > wait) { Thread.Sleep(wait); return DXGI.ResultCode.WaitTimeout; }
+        if (delta > 1) Thread.Sleep((int)delta);
+        while (Stopwatch.GetTimestamp() < target) Thread.SpinWait(100);
+        var now = Stopwatch.GetTimestamp();
+        int actual = (int)((now - _start) * 60 / Stopwatch.Frequency);
+        info.AccumulatedFrames = Math.Max(1, 1 + actual - _index);
+        Interlocked.Add(ref Missed, info.AccumulatedFrames - 1);
+        _index += info.AccumulatedFrames;
+        resource = _textures[_index % _textures.Length].QueryInterface<Resource>();
+        info.LastPresentTime = now;
+        Interlocked.Exchange(ref LastAcquire, now);
+        return SharpDX.Result.Ok;
+    }
+    public void ReleaseFrame() {}
+    public void Dispose() { foreach (var t in _textures) t.Dispose(); }
+}
+
+class Test
+{
+    static void Main(string[] args)
+    {
+        bool legacy = args.Contains("jpeg");
+        int seconds = args.Length == 0 ? 10 : int.Parse(args[0]);
+        using var engine = new CaptureEngine { MaxWidth = 2560, TargetFps = 60, Quality = 66, AdaptiveQuality = false, DrawCursor = false };
+        var server = new WebServer(engine, null);
+        using var usb = new UsbTransport(server, engine, null);
+        engine.SetMonitor(new MonitorInfo { DeviceName = "synthetic-only", RefreshHz = 60, Bounds = new Rectangle(0, 0, 2560, 1600) });
+        engine.Error += msg => Console.WriteLine("Capture: " + msg);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var tablet = new TcpClient("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port);
+        using var pc = listener.AcceptTcpClient();
+        tablet.NoDelay = pc.NoDelay = true;
+        var link = pc.GetStream(); var stream = tablet.GetStream(); stream.ReadTimeout = 6000;
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        object Call(string name, params object[] values) => typeof(UsbTransport).GetMethod(name, flags).Invoke(usb, values);
+        void Set(string name, object value) => typeof(UsbTransport).GetField(name, flags).SetValue(usb, value);
+        void Json(string json) {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+            var msg = new byte[5 + bytes.Length]; msg[0] = 1;
+            BinaryPrimitives.WriteInt32BigEndian(msg.AsSpan(1), bytes.Length);
+            bytes.CopyTo(msg, 5); stream.Write(msg);
+        }
+        Set("_stream", link);
+        Json(legacy ? """{"t":"usb_ready","frameAck":true}""" : """{"t":"usb_ready","frameAck":true,"avc":1}""");
+        if (!(bool)Call("WaitForUsbReady")) throw new Exception("Handshake");
+        Set("_running", true); Set("_connected", true);
+        var sender = new Thread(() => Call("SenderLoop")) { IsBackground = true };
+        var reader = new Thread(() => Call("ReadLoop", link, 0)) { IsBackground = true };
+        sender.Start(); reader.Start();
+        engine.VideoPeer = usb.Video;
+        engine.AddClient(); engine.Start();
+        int n = 0, counted = 0;
+        byte[] header = new byte[5], body = new byte[4 * 1024 * 1024];
+        long last = 0, sum = 0;
+        var gaps = new List<double>(); var delays = new List<double>(); var encodes = new List<double>();
+        (byte kind, int length, bool key) Read() {
+            while (true) {
+                stream.ReadExactly(header);
+                int size = BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(1));
+                stream.ReadExactly(body.AsSpan(0,size));
+                if (header[0] is 1 or 4) continue;
+                Json("{\"t\":\"frameAck\",\"n\":" + (++n) + "}");
+                bool idr = false;
+                if (header[0] == 3) {
+                    for (int j = 2; j < size - 1; ++j)
+                        if (body[j] == 1 && body[j-1] == 0 && body[j-2] == 0 && (body[j+1] & 31) == 5) { idr = true; break; }
+                } else if (header[0] != 2 || body[0] != 255 || body[1] != 216) throw new Exception("Invalid frame");
+                return (header[0], size, idr);
+            }
+        }
+        void Until(Func<byte, bool, bool> condition) {
+            for (int i = 0; i < 12; ++i) {
+                var result = Read();
+                if (condition(result.kind, result.key)) return;
+            }
+            throw new Exception("Transition failed: " + engine.Timing);
+        }
+        try
+        {
+            var clock = Stopwatch.StartNew();
+            while (clock.Elapsed.TotalSeconds < seconds + 2) {
+                var msg = Read();
+                long now = Stopwatch.GetTimestamp();
+                if (msg.kind != (legacy ? 2 : 3) || (!legacy && n == 1 && !msg.key))
+                    throw new Exception("Unexpected video type " + msg.kind + " " + engine.Timing);
+                if (clock.ElapsedMilliseconds < 2000) { GeneratedFeed.Missed = 0; continue; }
+                if (last != 0) gaps.Add(Stopwatch.GetElapsedTime(last, now).TotalMilliseconds);
+                last = now; ++counted; sum += msg.length;
+                delays.Add(Stopwatch.GetElapsedTime(Interlocked.Read(ref GeneratedFeed.LastAcquire), now).TotalMilliseconds);
+                encodes.Add(engine.CurrentEncodeMs);
+            }
+            double P(List<double> a, double f) => a.Order().ElementAt((int)((a.Count-1)*f));
+            Console.WriteLine(engine.Timing);
+            Console.WriteLine($"codec={engine.EncoderName} frames={counted} fps={1000*gaps.Count/gaps.Sum():F2} gap95={P(gaps,.95):F2} gap99={P(gaps,.99):F2} over25ms={gaps.Count(g=>g>25)} enc50={P(encodes,.5):F2} enc95={P(encodes,.95):F2} acquireToLocal50={P(delays,.5):F2} acquireToLocal95={P(delays,.95):F2} mbps={sum*8e-6/seconds:F2} merged={GeneratedFeed.Missed} drops={usb.DroppedFrames}");
+            if (engine.CurrentWidth != 2560 || engine.CurrentHeight != 1600 || engine.Quality != 66) throw new Exception("Format changed");
+            if (legacy) return;
+            GeneratedFeed.StaticScene = true;
+            Json("""{"t":"avcSync"}"""); Until((kind, key) => kind == 3 && key);
+            GeneratedFeed.StaticScene = false;
+            engine.AddClient(); Until((kind, key) => kind == 2);
+            engine.RemoveClient(); Until((kind, key) => kind == 3 && key);
+            engine.MaxWidth = 1920; Until((kind, key) => kind == 3 && key && engine.CurrentWidth == 1920);
+            engine.MaxWidth = 2560; Until((kind, key) => kind == 3 && key && engine.CurrentWidth == 2560);
+            Json("""{"t":"avcOff"}"""); Until((kind, key) => kind == 2);
+            Console.WriteLine("Passed static refresh, second viewer, reconnect IDR, resize and JPEG recovery");
+        }
+        finally
+        {
+            engine.Stop(); Set("_running", false); Set("_connected", false);
+            tablet.Close(); reader.Join(1500); sender.Join(1200);
+        }
+    }
+}
