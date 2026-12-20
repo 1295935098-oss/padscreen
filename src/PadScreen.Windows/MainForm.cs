@@ -129,7 +129,7 @@ public sealed class MainForm : Form
     private void BuildUi()
     {
         SuspendLayout();
-        Text = "PadScreen v10 · 全平台副屏";
+        Text = "PadScreen v14 · 全平台副屏";
         BackColor = Palette.Bg;
         ForeColor = Palette.Text;
         Font = new Font("Microsoft YaHei UI", 9F);
@@ -188,7 +188,7 @@ public sealed class MainForm : Form
         _tray = new NotifyIcon
         {
             Icon = Icon ?? SystemIcons.Application,
-            Text = "PadScreen v10 · 全平台副屏",
+            Text = "PadScreen v14 · 全平台副屏",
             Visible = true,
             ContextMenuStrip = menu
         };
@@ -244,7 +244,7 @@ public sealed class MainForm : Form
         };
         var version = new Label
         {
-            Text = "v10 · 扩展屏",
+            Text = "v14 · 低延迟",
             Font = new Font("Microsoft YaHei UI", 8F),
             ForeColor = Palette.Dim,
             AutoSize = true,
@@ -478,7 +478,7 @@ public sealed class MainForm : Form
         grid.Controls.Add(_fpsCombo, 3, 1);
         grid.Controls.Add(MakeFieldLabel("推流上限"), 0, 2);
         grid.Controls.Add(_widthCombo, 1, 2);
-        grid.Controls.Add(MakeFieldLabel("JPEG 画质"), 2, 2);
+        grid.Controls.Add(MakeFieldLabel("推流画质"), 2, 2);
         grid.Controls.Add(qualityPanel, 3, 2);
         grid.Controls.Add(MakeFieldLabel("远程控制"), 0, 3);
         var inputPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, BackColor = Palette.Card, WrapContents = false };
@@ -717,7 +717,8 @@ public sealed class MainForm : Form
             var stats = _lastStats;
             if (clients > 0 && stats != null && stats.Width > 0 && stats.Height > 0)
                 _headerSub.Text = channel + " · " + original + " · 推流 " + stats.Width + "×" + stats.Height
-                    + " · " + _capture.Backend + " · 编码 " + Fmt(stats.EncodeMs, 1) + " ms";
+                    + " · " + (_capture.VideoActive ? "H.264" : _capture.Backend) + " · 编码 " + Fmt(stats.EncodeMs, 1) + " ms"
+                    + EffectiveLimit(source.RefreshHz);
             else
                 _headerSub.Text = channel + " · " + original + " · 预计 " + _server.ExpectedStreamWidth + "×"
                     + _server.ExpectedStreamHeight + " · " + _capture.TargetFps + " FPS";
@@ -747,12 +748,23 @@ public sealed class MainForm : Form
         _removeVddButton.Enabled = !_vddBusy && _vdd != null && _vdd.Installed;
     }
 
+    private string EffectiveLimit(int screenHz)
+    {
+        if (!_capture.VideoActive) return "";
+        int requested = _capture.TargetFps;
+        int limit = VideoCadence.Limit(requested, screenHz, _usb?.Video?.PanelHz ?? 0);
+        return limit < requested ? " · 当前上限 " + limit + " FPS" : "";
+    }
+
     private string RateLabel()
     {
-        if (_capture.StaticDesktop) return "静止保活";
         if (_usb != null && _usb.IsConnected)
-            return "USB " + Fmt(_usb.SentFps,0) + " FPS";
-        return Fmt(_capture.CurrentFps,0) + " FPS";
+        {
+            string sent = "发送 " + Fmt(_usb.SentFps, 0);
+            string shown = _usb.DisplayFps is double rate ? " · 显示 " + Fmt(rate, 0) : "";
+            return (_capture.StaticDesktop ? "静止 · " : "") + sent + shown + " FPS";
+        }
+        return _capture.StaticDesktop ? "静止保活" : Fmt(_capture.CurrentFps, 0) + " FPS";
     }
 
     private void TickUi()

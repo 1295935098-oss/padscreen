@@ -148,6 +148,7 @@ class StreamActivity : AppCompatActivity(), StreamClient.Listener {
     override fun onStart() {
         super.onStart()
         client.listener = this
+        client.setViewerVisible(true)
         client.frameListener = { bitmap -> streamView.setFrame(bitmap) }
         streamView.setVideoSize(client.videoWidth, client.videoHeight)
         bindState()
@@ -166,6 +167,7 @@ class StreamActivity : AppCompatActivity(), StreamClient.Listener {
     }
 
     override fun onStop() {
+        client.setViewerVisible(false)
         if (client.listener === this) client.listener = null
         client.frameListener = null
         super.onStop()
@@ -188,7 +190,7 @@ class StreamActivity : AppCompatActivity(), StreamClient.Listener {
         client.frameListener = null
         if (client.listener === this) client.listener = null
         streamView.releaseFrame()
-        if (isFinishing) client.disconnect()
+        if (isFinishing && !exiting) client.disconnect()
         super.onDestroy()
     }
 
@@ -322,6 +324,10 @@ class StreamActivity : AppCompatActivity(), StreamClient.Listener {
                 handler.postDelayed(overlayTicker, OVERLAY_TICK_MS)
             }
             is ConnectionState.Failed -> {
+                if (client.rejectedPin) {
+                    finishStream(state.reason)
+                    return
+                }
                 showOverlay(getString(R.string.overlay_failed), state.reason, false, true)
             }
             else -> Unit
@@ -376,6 +382,8 @@ class StreamActivity : AppCompatActivity(), StreamClient.Listener {
     private fun finishStream(error: String?) {
         if (exiting) return
         exiting = true
+        if (client.listener === this) client.listener = null
+        client.disconnect()
         if (!error.isNullOrBlank()) {
             setResult(RESULT_OK, Intent().putExtra(EXTRA_ERROR, error))
         } else {
@@ -385,7 +393,8 @@ class StreamActivity : AppCompatActivity(), StreamClient.Listener {
     }
 
     private fun updateHeader() {
-        tvHost.text = client.serverName.ifBlank { getString(R.string.stream_host_fallback) }
+        val host = client.serverName.ifBlank { getString(R.string.stream_host_fallback) }
+        tvHost.text = client.wire?.let { it.label() + " · " + host } ?: host
         updateResolution()
         updateStats(client.stats)
     }

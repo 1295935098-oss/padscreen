@@ -1,214 +1,197 @@
 import Foundation
 import Network
+import Metal
+import VideoToolbox
 
-/// USB 数据线直连的 iPad 侧 TCP 服务端。
-///
-/// Windows 端通过 iproxy 把本机 18765 转发到本机 8765；本类监听 8765。
-/// 帧格式（大端）：
-///   1 byte type (1 = JSON, 2 = JPEG) + 4 byte length + payload
+/// One serial owner for listener, sockets, framing and per-connection acknowledgements.
 final class USBStreamServer {
-    var onFrame: ((Data) -> Void)?
-    var onText: ((String) -> Void)?
-    var onStateChange: ((Bool, String) -> Void)?
+    var onFrame: ((UUID, Data) -> Void)?
+    var onVideo: ((UUID, Data, Bool, UInt64, TimeInterval) -> Void)?
+    var onPointer: ((UUID, Data) -> Void)?
+    var onText: ((UUID, String) -> Void)?
+    var onStateChange: ((UUID?, String) -> Void)?
 
     private let port: UInt16
-    private let queue = DispatchQueue(label: "com.padscreen.usb.server")
+    private var panelHz = 0
+    private let queue = DispatchQueue(label: "com.padscreen.usb.server", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private var listener: NWListener?
     private var connection: NWConnection?
+    private var pending: NWConnection?
+    private var session: UUID?
     private var received: UInt64 = 0
-    private var buffer = Data()
-    private var running = false
-    private var shouldRun = false
+    private let reader = USBPacketReader()
+    private var enabled = false
     private var retryWork: DispatchWorkItem?
 
-    init(port: UInt16 = 8765) {
-        self.port = port
-    }
+    init(port: UInt16 = 8765) { self.port = port }
 
-    func start() {
+    func start(panelHz: Int = 0) {
         queue.async { [weak self] in
-            guard let self else { return }
-            self.shouldRun = true
-            guard !self.running else { return }
-            self.retryWork?.cancel()
-            self.retryWork = nil
-            self.running = true
-            do {
-                let tcp = NWProtocolTCP.Options()
-                tcp.noDelay = true
-                tcp.connectionTimeout = 5
-                let parameters = NWParameters(tls: nil, tcp: tcp)
-                parameters.allowLocalEndpointReuse = true
-                let listener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: self.port)!)
-                listener.stateUpdateHandler = { [weak self] state in
-                    guard let self else { return }
-                    switch state {
-                    case .ready:
-                        self.onStateChange?(false, "USB 已就绪，插上数据线后电脑会自动连接")
-                    case .failed(let error):
-                        self.running = false
-                        self.listener?.cancel()
-                        self.listener = nil
-                        self.onStateChange?(false, "USB 监听失败：\(error.localizedDescription)")
-                        self.scheduleRetry()
-                    default:
-                        break
-                    }
-                }
-                listener.newConnectionHandler = { [weak self] connection in
-                    self?.accept(connection)
-                }
-                self.listener = listener
-                listener.start(queue: self.queue)
-            } catch {
-                self.running = false
-                self.onStateChange?(false, "USB 监听启动失败：\(error.localizedDescription)")
-                self.scheduleRetry()
-            }
+            self?.panelHz = (24...240).contains(panelHz) ? panelHz : 0
+            self?.enabled = true
+            self?.listen()
         }
     }
 
-    private func scheduleRetry() {
-        guard shouldRun else { return }
+    private func listen() {
+        guard enabled, listener == nil, let endpoint = NWEndpoint.Port(rawValue: port) else { return }
         retryWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.shouldRun, !self.running else { return }
-            self.start()
+        retryWork = nil
+        do {
+            let tcp = NWProtocolTCP.Options()
+            tcp.noDelay = true
+            tcp.connectionTimeout = 5
+            let parameters = NWParameters(tls: nil, tcp: tcp)
+            parameters.allowLocalEndpointReuse = true
+            // iproxy tunnels the USB session to the device's loopback interface.
+            let newListener = try NWListener(using: parameters, on: endpoint)
+            listener = newListener
+            newListener.stateUpdateHandler = { [weak self, weak newListener] state in
+                guard let self, let newListener, self.listener === newListener, self.enabled else { return }
+                switch state {
+                case .ready:
+                    if self.session == nil { self.onStateChange?(nil, "USB 已就绪，插上数据线后电脑会自动连接") }
+                case .failed, .cancelled:
+                    self.listener = nil
+                    newListener.cancel()
+                    self.retryListener()
+                default: break
+                }
+            }
+            newListener.newConnectionHandler = { [weak self, weak newListener] candidate in
+                guard let self, let newListener, self.listener === newListener, self.enabled else {
+                    candidate.cancel()
+                    return
+                }
+                self.accept(candidate)
+            }
+            newListener.start(queue: queue)
+        } catch {
+            retryListener()
         }
+    }
+
+    private func retryListener() {
+        guard enabled else { return }
+        if session == nil { onStateChange?(nil, "正在恢复 USB 监听…") }
+        retryWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.listen() }
         retryWork = work
         queue.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
     func stop() {
-        queue.async { [weak self] in
-            guard let self else { return }
-            self.shouldRun = false
-            self.retryWork?.cancel()
-            self.retryWork = nil
-            self.running = false
-            let old = self.connection
-            self.connection = nil
-            old?.stateUpdateHandler = nil
-            old?.cancel()
-            self.listener?.stateUpdateHandler = nil
-            self.listener?.cancel()
-            self.listener = nil
-            self.buffer.removeAll()
-            self.onStateChange?(false, "USB 已停止")
+        queue.async { [self] in
+            enabled = false
+            retryWork?.cancel()
+            retryWork = nil
+            listener?.stateUpdateHandler = nil
+            listener?.newConnectionHandler = nil
+            listener?.cancel()
+            listener = nil
+            pending?.stateUpdateHandler = nil
+            pending?.cancel()
+            pending = nil
+            close("USB 已停止")
         }
     }
 
-    /// 当前 TCP 连接僵死（有连接但无帧）时主动断开，让 Windows 的 ConnectLoop 重连。
-    func reconnect() {
-        queue.async { [weak self] in
-            guard let self else { return }
-            guard let old = self.connection else { return }
-            self.connection = nil
-            self.buffer.removeAll()
-            old.stateUpdateHandler = nil
-            old.cancel()
-            self.onStateChange?(false, "USB 正在恢复…")
-        }
-    }
-
-    func sendText(_ text: String) {
-        guard let data = text.data(using: .utf8) else { return }
-        queue.async { [weak self] in
-            self?.send(type: 1, payload: data)
-        }
-    }
-
-    private func accept(_ newConnection: NWConnection) {
-        // 旧连接的 cancelled 回调可能在新连接 ready 之后才到；所有回调都必须校验身份，
-        // 绝不能无条件把 self.connection 置 nil，否则新连接会“显示已连接但发不出帧/输入”。
+    private func close(_ status: String) {
         let old = connection
-        connection = newConnection
-        buffer.removeAll()
+        connection = nil
+        session = nil
         old?.stateUpdateHandler = nil
         old?.cancel()
+        reader.reset()
+        onStateChange?(nil, status)
+    }
 
-        newConnection.stateUpdateHandler = { [weak self, weak newConnection] state in
-            guard let self, let newConnection, self.connection === newConnection else { return }
+    func reconnect(session: UUID) {
+        queue.async { [weak self] in
+            guard let self, self.session == session else { return }
+            self.close("USB 正在恢复…")
+        }
+    }
+
+    func sendText(_ text: String, session: UUID) {
+        let message = Data(text.utf8)
+        queue.async { [weak self] in
+            guard let self, self.session == session else { return }
+            self.send(message)
+        }
+    }
+
+    private func accept(_ candidate: NWConnection) {
+        pending?.stateUpdateHandler = nil
+        pending?.cancel()
+        pending = candidate
+        candidate.stateUpdateHandler = { [weak self, weak candidate] state in
+            guard let self, let candidate, self.enabled else { return }
             switch state {
             case .ready:
-                self.buffer.removeAll()
+                guard self.pending === candidate else { return }
+                self.pending = nil
+                self.connection?.stateUpdateHandler = nil
+                self.connection?.cancel()
+                self.connection = candidate
+                self.reader.reset()
                 self.received = 0
-                let ready = "{\"t\":\"usb_ready\",\"frameAck\":true,\"proto\":1,\"name\":\"iPad\"}"
-                if let data = ready.data(using: .utf8) {
-                    self.send(type: 1, payload: data)
-                }
-                self.onStateChange?(true, "USB 已连接")
-                self.receive(on: newConnection)
-            case .failed(let error):
-                self.onStateChange?(false, "USB 连接失败：\(error.localizedDescription)")
-                self.connection = nil
-            case .cancelled:
-                self.onStateChange?(false, "USB 已断开，等待重新插线")
-                self.connection = nil
-            default:
-                break
+                let token = UUID()
+                self.session = token
+                let video = self.onVideo != nil && MTLCreateSystemDefaultDevice() != nil &&
+                    VTIsHardwareDecodeSupported(kCMVideoCodecType_H264)
+                let version = video ? 1 : 0
+                self.send(Data("{\"t\":\"usb_ready\",\"frameAck\":true,\"proto\":1,\"avc\":\(version),\"patch\":\(version),\"panelHz\":\(self.panelHz),\"name\":\"iPad\"}".utf8))
+                self.onStateChange?(token, "USB 已连接")
+                self.receive(on: candidate, token: token)
+            case .failed, .cancelled:
+                if self.pending === candidate { self.pending = nil }
+                if self.connection === candidate { self.close("USB 已断开，等待重新连接") }
+            default: break
             }
         }
-        newConnection.start(queue: queue)
+        candidate.start(queue: queue)
+        queue.asyncAfter(deadline: .now() + 6) { [weak self, weak candidate] in
+            guard let self, let candidate, self.pending === candidate else { return }
+            self.pending = nil
+            candidate.cancel()
+        }
     }
 
-    private func receive(on connection: NWConnection) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 1024 * 1024) { [weak self, weak connection] data, _, isComplete, error in
-            guard let self, let connection, self.connection === connection else { return }
+    private func receive(on socket: NWConnection, token: UUID) {
+        socket.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self, weak socket] data, _, done, error in
+            guard let self, let socket, self.connection === socket, self.session == token else { return }
             if let data, !data.isEmpty {
-                self.buffer.append(data)
-                self.parseBuffer()
+                let valid = self.reader.consume(data) { type, payload in
+                    if type == 2 || type == 3 || type == 5 {
+                        let arrival = FrameStore.clock
+                        self.received &+= 1
+                        self.send(Data("{\"t\":\"frameAck\",\"n\":\(self.received)}".utf8))
+                        if type != 2 { self.onVideo?(token, payload, type == 5, self.received, arrival) }
+                        else { self.onFrame?(token, payload) }
+                    } else if type == 4 {
+                        self.onPointer?(token, payload)
+                    } else if let text = String(data: payload, encoding: .utf8) {
+                        self.onText?(token, text)
+                    }
+                }
+                if !valid { self.close("USB 帧格式错误，正在恢复…"); return }
             }
-            if error != nil || isComplete {
-                connection.cancel()
-                return
-            }
-            self.receive(on: connection)
+            if done || error != nil { self.close("USB 已断开，等待重新连接"); return }
+            self.receive(on: socket, token: token)
         }
     }
 
-    private func parseBuffer() {
-        while buffer.count >= 5 {
-            let type = buffer[buffer.startIndex]
-            let b1 = UInt32(buffer[buffer.startIndex + 1])
-            let b2 = UInt32(buffer[buffer.startIndex + 2])
-            let b3 = UInt32(buffer[buffer.startIndex + 3])
-            let b4 = UInt32(buffer[buffer.startIndex + 4])
-            let length = Int((b1 << 24) | (b2 << 16) | (b3 << 8) | b4)
-            guard length >= 0, length <= 4 * 1024 * 1024 else {
-                buffer.removeAll()
-                connection?.cancel()
-                return
-            }
-            guard buffer.count >= 5 + length else { return }
-            let payload = buffer.subdata(in: (buffer.startIndex + 5)..<(buffer.startIndex + 5 + length))
-            buffer.removeFirst(5 + length)
-            if type == 1, let text = String(data: payload, encoding: .utf8) {
-                onText?(text)
-            } else if type == 2 {
-                received &+= 1
-                send(type: 1, payload: Data("{\"t\":\"frameAck\",\"n\":\(received)}".utf8))
-                onFrame?(payload)
-            }
-        }
-    }
-
-    private func send(type: UInt8, payload: Data) {
-        guard let connection else { return }
-        switch connection.state {
-        case .ready:
-            break
-        default:
-            return
-        }
-        var packet = Data()
-        packet.append(type)
-        let length = UInt32(payload.count)
-        packet.append(UInt8((length >> 24) & 0xFF))
-        packet.append(UInt8((length >> 16) & 0xFF))
-        packet.append(UInt8((length >> 8) & 0xFF))
-        packet.append(UInt8(length & 0xFF))
+    private func send(_ payload: Data) {
+        guard let socket = connection, payload.count <= USBPacketReader.maxJSON else { return }
+        var packet = Data(capacity: 5 + payload.count)
+        packet.append(1)
+        var length = UInt32(payload.count).bigEndian
+        withUnsafeBytes(of: &length) { packet.append(contentsOf: $0) }
         packet.append(payload)
-        connection.send(content: packet, completion: .contentProcessed { _ in })
+        socket.send(content: packet, completion: .contentProcessed { [weak self, weak socket] error in
+            guard error != nil, let self, let socket, self.connection === socket else { return }
+            self.close("USB 写入中断，正在恢复…")
+        })
     }
 }

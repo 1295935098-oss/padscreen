@@ -84,6 +84,21 @@ PIN 错误返回 HTTP `401`，并延迟 600ms；同一 IP 连续失败 5 次会�
 
 成功：`{"t":"settings_ack","ok":true,"fps":30,"maxw":1920,"quality":72}`；失败带 `error`。设置变化后服务端向所有客户端广播 `{"t":"settings",...}`。`display` 优先于 `mode`。
 
+### v10 的虚拟副屏与画面确认
+
+当 `hello.features.displayModes` 为真时，USB 与 WebSocket 客户端都可发送 `{"t":"get_displays"}`。返回的 `displays` 包含当前 `monitor`、`settings`、`monitors`。每个显示器的 `modes` 列出可选择的尺寸。主屏、实体屏或驱动未能识别的设备不提供尺寸切换。
+
+调整虚拟屏时，发送递增的正整数 `rid`、明确的副屏名及原尺寸。下例从 1920×1080 切换到 2560×1600。
+
+```json
+{"t":"settings","rid":15,"mode":"extend","display":"\\\\.\\DISPLAY6","fps":60,"quality":70,"maxw":2560,"virtualMode":{"fromW":1920,"fromH":1080,"w":2560,"h":1600}}
+```
+
+1. Windows 核对当前连接的非主屏 Parsec 设备、原尺寸与驱动提供的同刷新率模式，先试验，再临时切换。只传 `maxw` 只会限制推流宽度，不改变屏幕尺寸。
+2. `settings_ack` 带相同的 `rid`。成功回复中 `sw/sh` 是源屏尺寸，`w/h` 是预期的推流尺寸。iPad 只接受本次请求的回复，并等尺寸匹配的新画面到达。
+3. 若返回非空 `confirm`，在新尺寸画面解码并交给视图后回传 `{"t":"confirm_display","rid":15,"confirm":"原样返回的值","w":2560,"h":1600}`。Windows 再核对设备与尺寸并返回 `display_confirmed`。同一时间只允许一次试切换。
+4. 若 15 秒内未收到有效确认，或程序在试切换时正常退出，Windows 会尝试恢复原尺寸。若已换屏、变为主屏或用户又调整了显示模式，不覆盖后续选择。客户端收到 `display_reverted` 后应刷新列表。旧客户端无需发送上述新字段。
+
 USB 数据线直连使用独立 TCP 帧格式（1 字节 type + 4 字节长度 + payload，type 1=JSON、2=JPEG），消息内容与 WebSocket 相同；详见 [`platforms.md`](platforms.md)。
 - 服务器约每秒发送一条文本 `stats`：
 

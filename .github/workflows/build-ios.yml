@@ -2,18 +2,9 @@ name: Build unsigned iOS IPA
 
 "on":
   workflow_dispatch:
-  push:
-    branches: [main]
-    tags: ['v*']
-    paths:
-      - 'clients/ios/**'
-
-concurrency:
-  group: publish-ios
-  cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -24,6 +15,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Preflight
         shell: bash
@@ -106,6 +99,14 @@ jobs:
           brew install xcodegen
           xcodegen --version
 
+      - name: Exercise fragmented USB packets beyond 6 GiB
+        working-directory: clients/ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun swiftc -O -swift-version 5 PadScreen/USBPacketReader.swift ToolsTests/PacketSoak.swift -o "$RUNNER_TEMP/packet-soak"
+          "$RUNNER_TEMP/packet-soak"
+
       - name: Generate Xcode project
         working-directory: clients/ios
         shell: bash
@@ -138,6 +139,26 @@ jobs:
             COMPILER_INDEX_STORE_ENABLE=NO \
             build | tee build.log
 
+      - name: Test on an iPad simulator
+        working-directory: clients/ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+          DEVICE=$(python3 - "$RUNNER_TEMP/devices.json" <<'PY'
+          import json, sys
+          entries = json.load(open(sys.argv[1]))['devices']
+          versions = sorted((v for v in entries if '.iOS-' in v), key=lambda x: tuple(int(s) for s in x.split('iOS-')[-1].split('-') if s.isdigit()), reverse=True)
+          print(next(d['udid'] for v in versions for d in entries[v] if d['name'].startswith('iPad') and d['isAvailable']))
+          PY
+          )
+          xcrun simctl boot "$DEVICE" || true
+          xcodebuild test -project PadScreen.xcodeproj -scheme PadScreen -configuration Debug \
+            -destination "platform=iOS Simulator,id=$DEVICE" -destination-timeout 150 \
+            -parallel-testing-enabled NO -derivedDataPath sim-build \
+            COMPILER_INDEX_STORE_ENABLE=NO | tee "$RUNNER_TEMP/test.log"
+          grep -F "TEST SUCCEEDED" "$RUNNER_TEMP/test.log"
+
       - name: Package unsigned IPA
         working-directory: clients/ios
         shell: bash
@@ -152,10 +173,15 @@ jobs:
           echo "app: $APP_PATH"
           test -f "$APP_PATH/PadScreen"
           test -f "$APP_PATH/Info.plist"
-          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist"
+          test -s "$APP_PATH/default.metallib"
+          test ! -e "$APP_PATH/AMF-2560x1600.bin"
+          test ! -e "$APP_PATH/Region.bin"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist")" = com.padscreen.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist")" = 1.0.14
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist")" = 14
+          xcrun lipo "$APP_PATH/PadScreen" -verify_arch arm64
 
-          rm -rf Payload PadScreen-unsigned.ipa
-          mkdir -p Payload
+          mkdir Payload
           cp -R "$APP_PATH" Payload/PadScreen.app
           /usr/bin/zip -qry PadScreen-unsigned.ipa Payload
           test -s PadScreen-unsigned.ipa
@@ -163,31 +189,28 @@ jobs:
           unzip -l PadScreen-unsigned.ipa > /tmp/ipa-list.txt
           head -n 25 /tmp/ipa-list.txt
           shasum -a 256 PadScreen-unsigned.ipa
+          DSYM="$APP_PATH.dSYM"
+          test -d "$DSYM"
+          BIN_ID=$(xcrun dwarfdump --uuid "$APP_PATH/PadScreen" | awk 'NR==1{print $2}')
+          SYM_ID=$(xcrun dwarfdump --uuid "$DSYM" | awk 'NR==1{print $2}')
+          test -n "$BIN_ID" && test "$BIN_ID" = "$SYM_ID"
+          echo "Verified IPA/dSYM UUID $BIN_ID"
+          (cd "$(dirname "$DSYM")" && zip -qry "$GITHUB_WORKSPACE/PadScreen-v14-iOS-symbols.zip" PadScreen.app.dSYM)
 
-      - name: Publish IPA to Release
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-        working-directory: clients/ios
+      - name: Stage IPA and print hashes
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release upload padscreen-latest PadScreen-unsigned.ipa --clobber
+          cp clients/ios/PadScreen-unsigned.ipa PadScreen-v14-unsigned.ipa
+          shasum -a 256 PadScreen-v14-unsigned.ipa PadScreen-v14-iOS-symbols.zip
 
-      - name: Upload unsigned IPA
+      - name: Upload unsigned IPA and matching symbols
         uses: actions/upload-artifact@v4
-        continue-on-error: true
         with:
-          name: PadScreen-unsigned-ipa
-          path: clients/ios/PadScreen-unsigned.ipa
+          name: PadScreen-v14-iPad
+          path: |
+            PadScreen-v14-unsigned.ipa
+            PadScreen-v14-iOS-symbols.zip
           if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload build log on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: PadScreen-build-log
-          path: clients/ios/build.log
-          if-no-files-found: ignore
+          compression-level: 0
           retention-days: 7

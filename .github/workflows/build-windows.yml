@@ -2,22 +2,9 @@ name: Build Windows App
 
 "on":
   workflow_dispatch:
-  push:
-    branches: [main]
-    tags: ['v*']
-    paths:
-      - 'src/PadScreen.Windows/**'
-      - 'scripts/**'
-      - 'runtime/**'
-      - 'tools/usb/**'
-      - 'tests/**'
-
-concurrency:
-  group: publish-windows
-  cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -31,6 +18,25 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Fetch pinned AMD public headers
+        uses: actions/checkout@v4
+        with:
+          repository: GPUOpen-LibrariesAndSDKs/AMF
+          ref: 57ee0cfb0e1a08d9041f77435653794c1b012be0
+          path: amd-sdk
+          sparse-checkout: amf/public/include
+          persist-credentials: false
+
+      - name: Compile D3D11 hardware encoder bridge
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%I in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%I"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -no_logo -arch=x64 -host_arch=x64
+          if errorlevel 1 exit /b 1
+          cl /nologo /EHsc /std:c++17 /O2 /MT /DNDEBUG /LD /Iamd-sdk\amf\public\include src\PadScreen.Amf\Encoder.cpp ole32.lib /link /out:PadScreen.Amf.dll
+          if errorlevel 1 exit /b 1
+
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4
         with:
@@ -39,36 +45,25 @@ jobs:
       - name: Run display and streaming protocol tests
         shell: pwsh
         run: |
-          $version = ([xml](Get-Content src/PadScreen.Windows/PadScreen.Windows.csproj -Raw)).Project.PropertyGroup.Version
+          node tests/LatencyPageTests.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($case in 'Display','Protocol') {
-            dotnet build tests/PadScreen.Tests.csproj -c Release -p:Scenario=$case -p:Version=$version
+            dotnet build tests/PadScreen.Tests.csproj -c Release -p:Scenario=$case -p:Version=1.0.14
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             dotnet tests/bin/Release/net8.0-windows/win-x64/PadScreen.Tests.dll
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
-      - name: Package Windows with USB, TurboJPEG and virtual display support
+      - name: Publish self-contained Windows executable and checked dependencies
+        id: bundle
         shell: pwsh
-        run: |
-          $version = ([xml](Get-Content src/PadScreen.Windows/PadScreen.Windows.csproj -Raw)).Project.PropertyGroup.Version
-          ./scripts/build-windows.ps1 -Version $version
-          foreach ($file in "PadScreen.exe","usb/iproxy.exe","turbojpeg.dll","vdd/ParsecVDisplay-setup.exe") {
-            if (!(Test-Path "dist/PadScreen-win-x64/$file")) { throw "Missing $file" }
-          }
-          Move-Item "dist/PadScreen-win-x64-v$version.zip" dist/PadScreen-win-x64.zip
-          Get-FileHash dist/PadScreen-win-x64.zip
+        run: ./scripts/build-windows.ps1 -RequireAmf -SkipZip
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload the Windows build
+        uses: actions/upload-artifact@v4
         with:
-          name: PadScreen-win-x64
-          path: dist/PadScreen-win-x64.zip
+          name: PadScreen-v14-win-x64
+          path: ${{ steps.bundle.outputs.artifact_dir }}
           if-no-files-found: error
-
-      - name: Publish Windows ZIP
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release upload padscreen-latest dist/PadScreen-win-x64.zip --clobber
+          compression-level: 0
+          retention-days: 7

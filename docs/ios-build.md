@@ -169,15 +169,10 @@ USB 数据线通常延迟最低；Wi-Fi 和以太网协议、PIN、本地网络�
 3. 左侧选择 **Build unsigned iOS IPA**。
 4. 右侧点 **Run workflow** → 选择分支 → **Run workflow**。
 5. 等待 job 变绿。首次需要 `brew install xcodegen`，通常 1–3 分钟。
-6. 进入这次 run，页面底部 **Artifacts** → 下载 **PadScreen-unsigned-ipa**。
-7. 解压下载的 zip，得到 `PadScreen-unsigned.ipa`。
+6. 进入这次 run，页面底部 **Artifacts** → 下载 **PadScreen-v14-iPad**。
+7. 解压下载的 zip，得到 `PadScreen-v14-unsigned.ipa`。
 
-打 tag 也可以触发：
-
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
+此工作流仅手动触发，推送标签不会覆盖已发布的 IPA。
 
 ### 5.3 CI 具体做了什么
 
@@ -225,7 +220,7 @@ zip -qry PadScreen-unsigned.ipa Payload
 ### 5.4 构建失败怎么查
 
 1. 先看 Preflight 哪一行 `::error::`；常见是图标不是 1024、JSON 写坏、Info.plist 语法错误。
-2. 再看 **Build unsigned app** 的日志尾部；CI 会把 `clients/ios/build.log` 作为 `PadScreen-build-log` artifact 上传。
+2. 再看 **Build unsigned app** 的日志尾部。请在这次运行里直接查看日志。
 3. 如果是 `xcodegen: command not found`，说明 `brew install xcodegen` 失败，重跑即可。
 4. 如果是签名相关，确认命令行的 `CODE_SIGNING_ALLOWED=NO` 没被 project.yml 覆盖。
 5. 如果是 “Building for iOS, but the linked framework …”，通常是误加了第三方库；本项目无依赖。

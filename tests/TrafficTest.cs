@@ -49,6 +49,8 @@ internal sealed class GeneratedFeed : IDisposable
         resource=textures[index++%2].QueryInterface<Resource>();
         return Result.Ok;
     }
+    public void GetFrameMoveRects(int n, SharpDX.DXGI.OutputDuplicateMoveRectangle[] a, out int count) { count = 0; }
+    public void GetFrameDirtyRects(int n, SharpDX.Mathematics.Interop.RawRectangle[] a, out int count) { count = 0; }
     public void ReleaseFrame(){}
     public void Dispose(){foreach(var t in textures)t?.Dispose();}
 }
@@ -89,7 +91,7 @@ class Test
             Json("""{"t":"usb_ready","frameAck":true}""");
             if(!(bool)Call("WaitForUsbReady"))throw new Exception("handshake");
             Set("_running",true);Set("_connected",true);
-            var sender=new Thread(()=>Call("SenderLoop")){IsBackground=true};
+            var sender=new Thread(()=>Call("SenderLoop",0)){IsBackground=true};
             var reader=new Thread(()=>Call("ReadLoop",link,0)){IsBackground=true};
             sender.Start();reader.Start();
             int num=0;int count=0;long sum=0;var header=new byte[5];var data=new byte[4*1024*1024];

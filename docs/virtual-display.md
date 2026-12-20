@@ -1,12 +1,12 @@
 # 扩展模式与虚拟显示器
 
-PadScreen 的“镜像”模式不需要任何驱动；“扩展”模式需要 Windows 认识一块**虚拟显示器**。
+镜像主屏无需虚拟显示器驱动。扩展模式可以选用现有副屏。如果电脑只有一块屏幕，可以按以下步骤新建虚拟屏。
 
 ## 为什么需要驱动
 
-Windows 的桌面只能铺在真实或虚拟的显示设备上。平板/手机不是 Windows 的显示设备，所以要让 Windows 把它当成“第二块屏”，必须先创建一块虚拟显示器，再把这块虚拟屏的画面投给平板/手机。
+Windows 的桌面只能铺在真实或虚拟的显示设备上。PadScreen 将选定屏幕的画面传到平板或手机。要保留独立桌面，可以先创建虚拟屏。
 
-PadScreen 使用开源的 [Parsec Virtual Display Driver](https://github.com/nomi-san/parsec-vdd)（MIT License），它提供微软 IddCx 虚拟显示驱动和已签名的安装包。
+PadScreen 使用 [ParsecVDisplay](https://github.com/nomi-san/parsec-vdd) 管理虚拟屏。第三方工具和驱动的来源见[第三方说明](third-party.md)。
 
 ## 安装步骤
 

@@ -79,7 +79,7 @@ clients/ios/
 触发方式：
 
 1. GitHub 页面 → Actions → **Build unsigned iOS IPA** → Run workflow。
-2. 或推送 tag：`git tag v1.0.0 && git push origin v1.0.0`。
+2. 选择分支并确认运行。推送标签不会自动发布安装包。
 
 流程：
 
@@ -88,9 +88,9 @@ clients/ios/
 3. `brew install xcodegen`，`xcodegen generate --spec project.yml`。
 4. `xcodebuild` 以 `CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""` 构建 Release arm64。
 5. 把 `PadScreen.app` 放进 `Payload/`，`zip` 成 `PadScreen-unsigned.ipa`，打印 SHA-256。
-6. 用 `actions/upload-artifact@v4` 上传 artifact：**PadScreen-unsigned-ipa**（保留 30 天）。构建失败时额外上传 `build.log`。
+6. 用 `actions/upload-artifact@v4` 上传 artifact：**PadScreen-v14-iPad**（含未签名 IPA 和调试符号，保留 7 天）。
 
-下载 artifact 后解压，得到 `PadScreen-unsigned.ipa`。这是**未签名**包，必须用下面的方式自签后才能装到真机。
+[从正式版下载 IPA](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.14/PadScreen-1.0.14-iPad-unsigned.ipa)，或下载本次构建的 artifact 后解压，得到 `PadScreen-v14-unsigned.ipa`。这是**未签名**包，必须用下面的方式自签后才能装到真机。
 
 ## 4. 自签安装
 
@@ -100,7 +100,7 @@ clients/ios/
 
 1. 从 <https://sideloadly.io> 下载安装 Sideloadly；Windows 需要 iTunes 或 Apple Devices 提供驱动。
 2. iPad 用数据线连接电脑，iPad 上点「信任此电脑」。
-3. 打开 Sideloadly，把 `PadScreen-unsigned.ipa` 拖进去。
+3. 打开 Sideloadly，把已下载的 IPA 拖进去。
 4. 填写 Apple ID；如果开了双重认证，按提示输入验证码（部分版本需要 App 专用密码）。
 5. 点 Start。Sideloadly 会自动创建开发证书、注册设备、签名并安装。
 6. iPad 上：设置 → 通用 → VPN 与设备管理 → 开发者 App → 信任你的 Apple ID。
@@ -111,7 +111,7 @@ clients/ios/
 1. Windows 安装 AltServer（<https://altstore.io>），同时安装 iTunes / iCloud。
 2. iPad 连接同一 Wi-Fi 或用数据线，AltServer 菜单选择 Install AltStore → 选择你的 iPad。
 3. iPad 上信任 AltStore 的开发者证书。
-4. 把 `PadScreen-unsigned.ipa` 传到 iPad（AirDrop / 文件 App / iCloud Drive），在 AltStore 的 My Apps 里点 + 选择该 IPA。
+4. 把已下载的 IPA 传到 iPad（AirDrop / 文件 App / iCloud Drive），在 AltStore 的 My Apps 里点 + 选择该 IPA。
 5. 保持 AltServer 在 Windows 上运行、iPad 与电脑同一 Wi-Fi，AltStore 会在后台续签。
 
 ### 免费 Apple ID 的限制

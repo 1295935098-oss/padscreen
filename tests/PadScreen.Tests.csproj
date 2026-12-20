@@ -18,10 +18,12 @@
     <PackageReference Include="SharpDX.DXGI" Version="4.2.0" />
     <None Include="../runtime/turbojpeg.dll" Link="turbojpeg.dll" CopyToOutputDirectory="Always"/>
     <Compile Include="../src/PadScreen.Windows/*.cs" Exclude="../src/PadScreen.Windows/DxgiCapture.cs;../src/PadScreen.Windows/CaptureEngine.cs"/>
-    <Compile Include="../src/PadScreen.Windows/DxgiCapture.cs;../src/PadScreen.Windows/CaptureEngine.cs" Condition="'$(Scenario)' != 'Traffic'"/>
+    <Compile Include="../src/PadScreen.Windows/DxgiCapture.cs;../src/PadScreen.Windows/CaptureEngine.cs" Condition="'$(Scenario)' != 'Traffic' and '$(Scenario)' != 'VideoTraffic'"/>
     <Compile Include="ProtocolTests.cs" Condition="'$(Scenario)' == 'Protocol'"/>
     <Compile Include="DisplayTests.cs" Condition="'$(Scenario)' == 'Display'"/>
     <Compile Include="HardwareTests.cs" Condition="'$(Scenario)' == 'Hardware'"/>
+    <Compile Include="EncoderTests.cs" Condition="'$(Scenario)' == 'Encoder'"/>
     <Compile Include="TrafficTest.cs;obj/fixtures/CaptureEngine.cs;obj/fixtures/DxgiCapture.cs" Condition="'$(Scenario)' == 'Traffic'"/>
+    <Compile Include="VideoTrafficTests.cs;obj/fixtures/CaptureEngine.cs;obj/fixtures/DxgiCapture.cs" Condition="'$(Scenario)' == 'VideoTraffic'"/>
   </ItemGroup>
 </Project>

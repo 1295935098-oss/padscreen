@@ -81,6 +81,7 @@ class SettingsSheet(
         maxwButtons.add(findViewById<TextView>(R.id.btnMaxw1600) to 1600)
         maxwButtons.add(findViewById<TextView>(R.id.btnMaxw1920) to 1920)
         maxwButtons.add(findViewById<TextView>(R.id.btnMaxw2560) to 2560)
+        maxwButtons.add(findViewById<TextView>(R.id.btnMaxw4096) to 4096)
 
         btnModeMirror = findViewById(R.id.btnModeMirror)
         btnModeExtend = findViewById(R.id.btnModeExtend)

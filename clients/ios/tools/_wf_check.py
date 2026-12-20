@@ -6,7 +6,7 @@ import yaml
 
 root = Path(__file__).resolve().parents[3]
 
-for rel in (".github/workflows/build-ios.yml", ".github/workflows/build-windows.yml", "clients/ios/project.yml"):
+for rel in (".github/workflows/build-ios.yml", ".github/workflows/build-android.yml", ".github/workflows/build-windows.yml", "clients/ios/project.yml"):
     try:
         doc = yaml.safe_load((root / rel).read_text(encoding="utf-8"))
         print(f"[parse ok] {rel} -> {type(doc).__name__}")

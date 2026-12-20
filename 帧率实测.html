@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';img-src data:;connect-src 'none'">
+<title>PadScreen · 30 秒帧率测试</title>
+<style>
+*{box-sizing:border-box}body{background:#0c141e;color:#eff6ff;font:15px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;margin:0}main{max-width:1480px;margin:auto;padding:clamp(16px,3vw,48px)}header,.heading,.bar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}header{color:#85a2b9;font-size:13px;border-bottom:1px solid #243345;padding-bottom:16px}b{color:#5ae4c2}h1{font-size:clamp(23px,3vw,36px);margin:18px 0 4px;letter-spacing:-.5px}p{margin:4px 0 16px;color:#adbed2}button,.btn{display:inline-flex;cursor:pointer;align-items:center;justify-content:center;min-height:44px;padding:0 19px;border:none;border-radius:9px;background:#5ae4c2;font:inherit;font-weight:650;color:#092d29;transition:background .2s}button:hover{background:#89f4da}.btn{background:#233549;color:#ecf5ff;border:1px solid #354a61}.btn:hover{background:#304963}.btn input{width:1px;height:1px;position:absolute;opacity:0}.btn:focus-within,button:focus-visible{outline:3px solid #9dd1ff;outline-offset:3px}.bar{margin:12px 0;font-variant-numeric:tabular-nums}.bar span{color:#a6b7ce}.bar strong{color:#f2f7ff;font-size:19px;margin-left:9px}canvas{display:block;width:100%;height:clamp(210px,43vh,600px);background:#152334;border:1px solid #2c4056;border-radius:14px}progress{width:100%;height:6px;accent-color:#5ae4c2;margin:8px 0}section{margin-top:14px;border:1px solid #2b3e53;border-radius:14px;background:#132030;padding:20px}section p{margin:3px 0;font-size:14px}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:14px}.grid div{border-left:2px solid #36617c;padding:3px 14px;font-size:13px;color:#a8bbce}.grid output{display:block;color:white;font:600 clamp(18px,2vw,27px)/1.6 Consolas,monospace}#advice{margin-top:15px;color:#cee4fe}#clock{font:700 21px Consolas,monospace;color:#5ae4c2}small{color:#8fa7bc}body.drop section{border-color:#5ae4c2} @media(max-width:670px){.grid{grid-template-columns:1fr 1fr}h1{margin-top:10px}section{padding:15px}.bar{gap:5px}.bar strong{font-size:16px}}
+</style>
+<main>
+<header><b>PadScreen　/　稳帧测试</b><span>本地运行　·　文件不会上传</span></header>
+<div class="heading"><div><h1>测试连续运动下的帧率</h1><p>在 Windows 上把本页移至正在推流的屏幕，最大化后开始测试。保持页面可见，期间不要改动设置。</p></div><button id="run">开始 30 秒测试</button></div>
+<div class="bar"><span>电脑浏览器绘制<strong id="fps">—</strong></span><span id="status">就绪</span><span id="clock">30.0 s</span></div>
+<canvas id="scene" aria-label="持续滚动的阅读文本和移动标尺"></canvas>
+<progress max="30" value="0" id="meter"></progress>
+<small>上方数字只表示电脑浏览器的绘制速度。平板端实际显示还会受到传输、解码和屏幕刷新率影响。</small>
+<section>
+<div class="heading"><div><strong>查看 USB 发送结果</strong><p id="summary">测试结束后，拖入当前 Windows 程序目录中的 usbdiag.log。直接打开日志可查看最近 30 条记录。</p></div><label class="btn"><input id="log" type="file" accept=".log,.txt">选择 usbdiag.log</label></div>
+<div class="grid"><div>发送 FPS 中位数<output id="typical">—</output></div><div>发送 FPS 第 10 百分位<output id="low">—</output></div><div>每秒发送间隔 P95 的中位数<output id="gap">—</output></div><div>每秒收帧确认 P95 的中位数<output id="ack">—</output></div></div>
+<p id="advice" aria-live="polite">默认建议从 60 FPS、原图、画质 70 开始。Windows 端的发送速度与平板实际显示速度有区别。</p>
+</section>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),cv=$('scene'),ctx=cv.getContext('2d');
+let W,H,active=false,started=0,testStart=null,testEnd=null,frameTimes=[],sourceFPS=null;
+const day=86400000;
+function localMs(){const d=new Date();return ((d.getHours()*60+d.getMinutes())*60+d.getSeconds())*1000+d.getMilliseconds();}
+function resize(){
+ const dpr=Math.min(3,window.devicePixelRatio||1);
+ W=cv.clientWidth;H=cv.clientHeight;
+ cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
+ ctx.setTransform(dpr,0,0,dpr,0,0);paint(active?(performance.now()-started)/1000:0);
+}
+function paint(t){
+ ctx.fillStyle='#142337';ctx.fillRect(0,0,W,H);
+ const margin=Math.min(34,W*.04),cols=Math.max(1,Math.floor(W/350)),width=(W-margin*2)/cols;
+ const row=32, dist=t*164,base=Math.floor(dist/row);
+ ctx.font='14px Consolas, "Microsoft YaHei", monospace';ctx.textBaseline='middle';
+ for(let col=0;col<cols;col++){
+  ctx.save();ctx.beginPath();ctx.rect(margin+col*width,0,width-10,H);ctx.clip();
+  for(let y=-1;y*row<H+row;y++){
+   let n=y+base+1000+col*120,j=y*row-(dist%row)+row/2;
+   let l=margin+col*width;
+   if(n%5===0){ctx.fillStyle='#203d50';ctx.fillRect(l,j-row/2,width-10,row);}
+   ctx.fillStyle=n%5===0?'#79eed5':'#7a99b8';ctx.fillText(String(n),l+7,j);
+   ctx.fillStyle=n%5===0?'#f6fffd':'#c6d2e3';
+   ctx.fillText(['文字滚动 · 检查笔画与边缘','Frame timing   01   02   03','拖动窗口时观察标尺的位置','PadScreen   1234567890','持续运动 · 对比两块屏幕'][n%5],l+62,j);
+  }
+  ctx.restore();
+ }
+ const x=margin+(W-2*margin)*(.5-.5*Math.cos(t*Math.PI*1.15));
+ ctx.fillStyle='#52f5cb';ctx.fillRect(x-2,0,4,H);ctx.beginPath();ctx.arc(x,H*.5,12,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#08131e';ctx.fillRect(W/2-96,H/2-31,192,62);
+ ctx.strokeStyle='#52f5cb';ctx.strokeRect(W/2-96,H/2-31,192,62);
+ ctx.font='bold 29px Consolas,monospace';ctx.fillStyle='#f4fffe';ctx.textAlign='center';ctx.fillText(String(Math.round(t*1000)).padStart(5,'0')+' ms',W/2,H/2);ctx.textAlign='left';
+}
+function metric(values,f=.5){
+ const a=values.filter(Number.isFinite).sort((a,b)=>a-b);if(!a.length)return null;
+ if(f===.5 && a.length%2===0)return (a[a.length/2-1]+a[a.length/2])/2;
+ return a[Math.max(0,Math.ceil(a.length*f)-1)];
+}
+function label(n,suffix=''){return n==null?'—':n.toFixed(1)+suffix;}
+function resetResults(){for(const id of ['typical','low','gap','ack'])$(id).textContent='—';}
+function finish(done){
+ active=false;$('run').textContent='重新测试';
+ if(!done){testStart=testEnd=null;$('status').textContent='已中止，请保持前台重新测试';return;}
+ testEnd=localMs();sourceFPS=(frameTimes.length-1)*1000/(frameTimes.at(-1)-frameTimes[0]);
+ $('fps').textContent=label(sourceFPS,' FPS');$('status').textContent='测试完成，可载入日志';$('clock').textContent='0.0 s';$('meter').value=30;
+ $('advice').textContent='保持同一分辨率、画质和显示器模式对比不同版本。导入日志将自动选择测试中段。';
+}
+function step(t){
+ if(!active)return;
+ const elapsed=Math.max(0,(t-started)/1000);
+ frameTimes.push(t);paint(elapsed);
+ if(frameTimes.length%6===0){
+  const i=Math.max(0,frameTimes.length-61);
+  $('fps').textContent=label(1000*(frameTimes.length-1-i)/(t-frameTimes[i]),' FPS');
+  $('clock').textContent=Math.max(0,30-elapsed).toFixed(1)+' s';$('meter').value=elapsed;
+ }
+ if(elapsed>=30)finish(true);else requestAnimationFrame(step);
+}
+$('run').onclick=()=>{
+ if(active){finish(false);return;}
+ active=true;started=performance.now();testStart=localMs();testEnd=null;sourceFPS=null;frameTimes=[];resetResults();
+ $('run').textContent='停止测试';$('status').textContent='连续滚动中';$('fps').textContent='—';$('meter').value=0;
+ $('summary').textContent='稍后载入本次测试对应的 usbdiag.log。';$('advice').textContent='请观察平板上文字的移动是否均匀。';requestAnimationFrame(step);
+};
+document.addEventListener('visibilitychange',()=>{if(active&&document.hidden)finish(false);});
+function parseLog(txt){
+ let list=[];
+ for(const line of txt.split(/\r?\n/)){
+  const m=line.match(/^(\d\d):(\d\d):(\d\d)\.(\d{3})/);if(!m)continue;
+  const row=Object.create(null);row.at=((+m[1]*60 + +m[2])*60 + +m[3])*1000 + +m[4];
+  for (const pair of line.matchAll(/\b([a-zA-Z]\w*)=([^\s]+)/g))row[pair[1]]=pair[2];
+  if(row.size && row.size!=='0x0' && row.fps!==undefined && row.mbps!==undefined)list.push(row);
+ }
+ if(testEnd===null)return list.slice(-30);
+ let rows=[];
+ const duration=(testEnd-testStart+day)%day;
+ for(let i=list.length-1;i>=0;i--){
+  const t=(list[i].at-testStart+day)%day;
+  if(t>=2500 && t<duration-500){
+   if(rows.length && (rows[0].at-list[i].at+day)%day>4000)break;
+   rows.unshift(list[i]);
+  }else if(rows.length)break;
+ }
+ return rows;
+}
+function analyze(txt){
+ resetResults();const rows=parseLog(txt);
+ if(rows.length<3){$('summary').textContent='未找到足够的匹配记录。';$('advice').textContent='请检查 USB 是否连接并选择本次运行的 usbdiag.log。Wi-Fi 与网页连接没有这份 USB 日志。';return;}
+ const num=(r,k)=>r[k]===undefined?NaN:Number(String(r[k]).replace(',','.'));
+ const m=(k,f=.5)=>metric(rows.map(r=>num(r,k)),f);
+ const diff=k=>rows.reduce((a,r,i)=>a+(i?Math.max(0,(num(r,k)-num(rows[i-1],k))||0):0),0);
+ const last=rows.at(-1), modern=m('sentFps')!==null, measured=modern?'sentFps':'fps';
+ const rate=m(measured),low=m(measured,.1),g=m('sendP95'),ack=m('ackP95'),hz=m('screenHz'),target=m('target');
+ $('typical').textContent=label(rate);$('low').textContent=label(low);$('gap').textContent=label(g,' ms');$('ack').textContent=label(ack,' ms');
+ const modes=[...new Set(rows.map(r=>r.size))].join('、');
+ $('summary').textContent=(testEnd===null?'最近记录':'本次测试中段')+' · '+rows.length+' 条 · '+modes+' · '+(last.backend||'采集方式未知')+(hz?' · '+hz+' Hz':'')+(target?' · 目标 '+target+' FPS':'');
+ let notes=[];
+ if(!modern)notes.push('旧日志未记录 USB 实际发送速度，前两项仅显示 Windows 生成帧率。');
+ if(testEnd===null)notes.push('未经连续运动校验，静止保活会拉低这些数字。');
+ if(hz && target>hz+1)notes.push('目标高于电脑输出刷新率，可先改为 '+hz+' FPS 或最接近的档位。');
+ if(sourceFPS && target && sourceFPS<target*.9)notes.push('电脑浏览器绘制速度低于目标，请先确认刷新率和浏览器状态。');
+ if(new Set(rows.map(r=>r.size)).size>1)notes.push('分辨率有变化，建议固定后重测。');
+ if(diff('oversize'))notes.push('出现超大 JPEG，请降低画质。');
+ if(diff('dropped')>1)notes.push('发送队列替换了 '+diff('dropped')+' 帧。请先降低画质或检查 USB 连接。');
+ if(diff('replaced')>1)notes.push('编码前替换了 '+diff('replaced')+' 帧。建议先试画质 70，再比较 1920 宽。');
+ if(last.backend==='GDI')notes.push('当前使用 GDI 抓屏。可重新选取目标屏，确认是否能切回 DXGI。');
+ if(target && m('jpegAvg')>900/target)notes.push('编码耗时接近一帧的预算，建议降低画质。');
+ if(target && m('copyAvg')>1000/target)notes.push('采集与等待耗时较长，请检查该屏幕刷新率与驱动。');
+ if(target && ack!=null && ack>2000/target)notes.push('收帧确认耗时超过两帧，留意 USB 链路的积压。');
+ if(testEnd!==null && modern && target && low>=.94*target && g!=null && g<=1300/target)
+    notes.push('Windows 发送节奏接近目标。若仍有卡顿，下一步检查平板解码和显示。');
+ if(!notes.length)notes.push('单凭这段日志无法确定瓶颈。可在相同分辨率下用画质 70 再测一次。');
+ $('advice').textContent=notes.join(' ');
+}
+async function load(file){
+ if(!file||active)return;
+ if(file.size>67108864){$('advice').textContent='文件超过 64 MB，请选用较短的本次日志。';return;}
+ try{analyze(await file.text());}catch(e){$('advice').textContent='无法读取，请选择 usbdiag.log。';}
+}
+$('log').onchange=e=>{load(e.target.files[0]);e.target.value='';};
+window.ondragover=e=>{e.preventDefault();document.body.classList.add('drop');};
+window.ondragleave=()=>document.body.classList.remove('drop');
+window.ondrop=e=>{e.preventDefault();document.body.classList.remove('drop');load(e.dataTransfer.files[0]);};
+window.addEventListener('resize',resize);resize();
+</script>
+</html>

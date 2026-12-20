@@ -57,7 +57,16 @@ final class TouchSurfaceView: UIView {
     weak var delegate: TouchSurfaceDelegate?
 
     /// 服务端 hello 里的推流尺寸；用于计算 aspect-fit 后的实际矩形。
-    var videoSize: CGSize = .zero
+    var videoSize: CGSize = .zero {
+        willSet {
+            if videoSize != newValue { resetAllTouches() }
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { resetAllTouches() }
+    }
 
     var mode: TouchMode = .direct {
         didSet {
@@ -106,7 +115,7 @@ final class TouchSurfaceView: UIView {
     // 只让视频实际显示区域接收触摸，letterbox 区域不产生任何坐标。
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard bounds.contains(point) else { return false }
-        guard videoSize.width > 0, videoSize.height > 0 else { return true }
+        guard videoSize.width > 0, videoSize.height > 0 else { return false }
         return videoRect.contains(point)
     }
 
@@ -127,6 +136,7 @@ final class TouchSurfaceView: UIView {
     }
 
     private func normalizedPoint(_ point: CGPoint) -> CGPoint {
+        guard point.x.isFinite, point.y.isFinite else { return CGPoint(x: 0.5, y: 0.5) }
         let rect = videoRect
         guard rect.width > 0, rect.height > 0 else {
             return CGPoint(x: 0.5, y: 0.5)

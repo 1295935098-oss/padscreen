@@ -8,21 +8,24 @@ struct SettingsView: View {
     @ObservedObject var client: StreamClient
     @Environment(\.dismiss) private var dismiss
 
-    @State private var fps: Int
-    @State private var maxw: Int
-    @State private var quality: Double
-    @State private var mode: CaptureMode
-    @State private var display: String
+    @AppStorage(VideoDelivery.preferenceKey) private var preferDirect = true
+    @State private var draft: DisplayDraft
 
     init(client: StreamClient) {
         self.client = client
+        _draft = State(initialValue: DisplayDraft(client.captureSettings, monitors: client.monitors))
+    }
 
-        let settings = client.captureSettings
-        _fps = State(initialValue: CaptureSettings.nearestFps(settings.fps))
-        _maxw = State(initialValue: CaptureSettings.nearestMaxw(settings.maxw))
-        _quality = State(initialValue: Double(CaptureSettings.clampQuality(settings.quality)))
-        _mode = State(initialValue: settings.mode)
-        _display = State(initialValue: settings.display)
+    private var fps: Binding<Int> {
+        Binding(get: { CaptureSettings.nearestFps(draft.settings.fps) },
+                set: { value in edit { $0.changeFps(value) } })
+    }
+    private var quality: Binding<Double> {
+        Binding(get: { Double(draft.settings.quality) },
+                set: { value in
+                    guard value.isFinite, (35...90).contains(value) else { return }
+                    edit { $0.changeQuality(Int(value.rounded())) }
+                })
     }
 
     var body: some View {
@@ -35,11 +38,15 @@ struct SettingsView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 16) {
-                        fpsCard
-                        resolutionCard
-                        qualityCard
-                        modeCard
-                        displayCard
+                        Group {
+                            modeCard
+                            displayCard
+                            if client.isWired { presetCard }
+                            resolutionCard
+                            fpsCard
+                            qualityCard
+                        }
+                        .disabled(isApplying)
                         statusCard
                         diagCard
                     }
@@ -55,36 +62,19 @@ struct SettingsView: View {
         .preferredColorScheme(.dark)
         .statusBar(hidden: true)
         .onAppear {
-            // 上一轮应用成功的结果不必带到新面板；失败结果保留，
-            // 这样即使 ack 在面板关闭后才回来，下次打开也能看到错误原因。
-            if case .succeeded = client.settingsApplyState {
-                client.clearSettingsFeedback()
-            }
-            normalizeDisplay()
+            if client.settingsApplyState == .succeeded { client.clearSettingsFeedback() }
+            client.refreshDisplays()
         }
-        .onChange(of: mode) { _ in
-            normalizeDisplay()
-        }
-        .onChange(of: display) { _ in
-            if let m = client.monitors.first(where: { $0.name == display }) {
-                let derived: CaptureMode = m.isPrimary ? .mirror : .extend
-                if mode != derived { mode = derived }
-            }
-        }
-        .onChange(of: client.monitors) { _ in
-            normalizeDisplay()
+        .onChange(of: client.monitors) { monitors in
+            draft.synchronize(client.captureSettings, monitors: monitors)
         }
         .onChange(of: client.captureSettings) { settings in
-            // hello / Windows 本地设置变化时刷新面板，避免面板拿着默认值把服务端设置覆盖回去。
-            guard !isApplying else { return }
-            fps = CaptureSettings.nearestFps(settings.fps)
-            maxw = CaptureSettings.nearestMaxw(settings.maxw)
-            quality = Double(CaptureSettings.clampQuality(settings.quality))
-            mode = settings.mode
-            if client.monitors.contains(where: { $0.name == settings.display }) {
-                display = settings.display
+            draft.synchronize(settings, monitors: client.monitors)
+        }
+        .onChange(of: client.settingsApplyState) { result in
+            if result == .succeeded {
+                draft = DisplayDraft(client.captureSettings, monitors: client.monitors)
             }
-            normalizeDisplay()
         }
     }
 
@@ -97,7 +87,7 @@ struct SettingsView: View {
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(Color.white)
 
-                Text("与 Windows 端使用同一套推流参数")
+                Text("当前画面 " + realFrame)
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.textSecondary)
             }
@@ -176,9 +166,30 @@ struct SettingsView: View {
 
     // MARK: 设置卡片
 
+    private var presetCard: some View {
+        let target = draft.presetSize(in: client.monitors)?.id ?? "宽度上限 2560"
+        return card(title: "USB 低延迟预设", subtitle: target + " · 60 FPS · 画质 66") {
+            Button {
+                edit { $0.lowLatencyPreset(monitors: client.monitors) }
+            } label: {
+                Label("填入", systemImage: "bolt.fill")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .buttonStyle(.bordered)
+            .tint(Theme.accent)
+            .disabled(applyDisabled)
+            .accessibilityHint("填入预设后，轻点应用设置生效")
+        }
+    }
+
     private var fpsCard: some View {
-        card(title: "帧率", subtitle: "越高越流畅，也更占带宽") {
-            Picker("帧率", selection: $fps) {
+        let source = draft.selected(in: client.monitors)?.hz ?? 0
+        let panel = UIScreen.main.maximumFramesPerSecond
+        let limit = VideoRefreshPolicy.limit(target: draft.settings.fps, source: source, screen: panel)
+        let sourceLabel = source > 0 ? "源屏 \(source) Hz · " : ""
+        let subtitle = client.isWired ? "\(sourceLabel)本机 \(panel) Hz · 最高 \(limit) FPS" : "实际帧率取决于画面变化和网络速度"
+        return card(title: "帧率上限", subtitle: subtitle) {
+            Picker("帧率", selection: fps) {
                 ForEach(CaptureSettings.fpsOptions, id: \.self) { value in
                     Text("\(value)")
                         .tag(value)
@@ -186,19 +197,12 @@ struct SettingsView: View {
             }
             .pickerStyle(.menu)
             .labelsHidden()
-        }
-    }
-
-    private var resolutionCard: some View {
-        card(title: "分辨率", subtitle: "推流画面的最大宽度（像素）") {
-            Picker("分辨率", selection: $maxw) {
-                ForEach(CaptureSettings.maxwOptions, id: \.self) { value in
-                    Text(value == 4096 ? "原图" : "\(value)")
-                        .tag(value)
-                }
+            if client.isWired && limit < draft.settings.fps {
+                Text("已选择 \(draft.settings.fps) FPS。受屏幕刷新率限制，每秒最多显示 \(limit) 帧。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
         }
     }
 
@@ -206,13 +210,13 @@ struct SettingsView: View {
         card(title: "画质", subtitle: "35 – 90，越高越清晰") {
             HStack(spacing: 14) {
                 Slider(
-                    value: $quality,
+                    value: quality,
                     in: Double(CaptureSettings.qualityRange.lowerBound)...Double(CaptureSettings.qualityRange.upperBound),
                     step: 1
                 )
                 .tint(Theme.accent)
 
-                Text("\(Int(quality.rounded()))")
+                Text("\(draft.settings.quality)")
                     .font(.system(size: 14, weight: .semibold, design: .monospaced))
                     .foregroundStyle(Theme.accent)
                     .monospacedDigit()
@@ -221,88 +225,219 @@ struct SettingsView: View {
         }
     }
 
+    private var selected: MonitorOption? { draft.selected(in: client.monitors) }
+    private var isApplying: Bool { client.settingsApplyState == .applying }
+    private var applyDisabled: Bool {
+        !client.canApply || isApplying || draft.unavailable || selected == nil
+    }
+    private var realFrame: String {
+        let size = client.videoSize
+        return size.width > 0 && size.height > 0 ? "\(Int(size.width))×\(Int(size.height))" : "等待画面"
+    }
+    private var limitLabel: String {
+        draft.settings.maxw == 4096 ? "原图" : "\(draft.settings.maxw) px"
+    }
+
+    private func edit(_ update: (inout DisplayDraft) -> Void) {
+        guard !isApplying else { return }
+        var next = draft
+        update(&next)
+        draft = next
+        client.clearSettingsFeedback()
+    }
+
     private var modeCard: some View {
-        card(title: "模式", subtitle: mode.hint) {
-            Picker("模式", selection: $mode) {
+        card(title: "显示模式", subtitle: draft.settings.mode.hint) {
+            Picker("模式", selection: Binding(
+                get: { draft.settings.mode },
+                set: { next in edit { $0.changeMode(next, monitors: client.monitors) } }
+            )) {
                 ForEach(CaptureMode.allCases) { item in
-                    Text(item.title)
-                        .tag(item)
+                    Text(item.title).tag(item)
                 }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-
-            if extendUnavailable {
-                banner(
-                    "未检测到第二块屏。扩展模式需要先在 Windows 端安装并添加虚拟屏，然后重新连接或重新打开本面板。",
-                    color: Theme.warning,
-                    icon: "exclamationmark.triangle.fill"
-                )
+            if draft.settings.mode == .extend && !client.monitors.contains(where: { !$0.isPrimary }) {
+                banner("没有检测到副屏。在 Windows 添加虚拟屏后，轻点下方“刷新”。",
+                       color: Theme.warning, icon: "exclamationmark.triangle.fill")
             }
         }
     }
 
     private var displayCard: some View {
-        card(title: "显示器", subtitle: displaySubtitle) {
-            if client.monitors.isEmpty {
-                HStack(spacing: 10) {
-                    Image(systemName: "display")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 20)
-
-                    Text(displayFallbackText)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Theme.textSecondary)
-                        .lineLimit(2)
-
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.black.opacity(0.28))
-                )
-            } else {
-                HStack(spacing: 10) {
-                    Image(systemName: "display")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Theme.accent)
-                        .frame(width: 20)
-
-                    Picker("显示器", selection: $display) {
-                        ForEach(client.monitors) { monitor in
-                            Text(monitor.title)
-                                .tag(monitor.name)
+        card(title: "显示器") {
+            HStack(spacing: 12) {
+                Menu {
+                    ForEach(client.monitors) { monitor in
+                        Button {
+                            edit { $0.choose(monitor) }
+                        } label: {
+                            Label("\(monitor.shortName) · \(monitor.title)", systemImage: monitor.name == selected?.name ? "checkmark" : "display")
                         }
                     }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-
-                    Spacer(minLength: 0)
+                } label: {
+                    HStack {
+                        Image(systemName: "display")
+                        Text(selected?.shortName ?? "请选择显示器")
+                        Image(systemName: "chevron.down").font(.caption)
+                    }
+                    .font(.system(size: 15, weight: .semibold))
+                    .padding(.vertical, 8)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.black.opacity(0.28))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
-                )
-                // display 是唯一真相：选主屏=镜像，选非主屏=扩展，不再因为切模式把选择器禁用。
-                .opacity(1)
+                .disabled(client.monitors.isEmpty)
+                Spacer()
+                Button { client.refreshDisplays(reconnectLegacy: true) } label: {
+                    Label("刷新", systemImage: "arrow.clockwise")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .disabled(!client.canApply)
+                .accessibilityLabel("刷新显示器列表")
+            }
+            .foregroundStyle(Theme.accent)
+            if let monitor = selected {
+                Text(monitor.title)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if draft.unavailable && !client.monitors.isEmpty {
+                banner("当前选择不可用，请重新选择显示器。", color: Theme.warning, icon: "display")
             }
         }
     }
+
+    private var resolutionCard: some View {
+        card(title: "分辨率") {
+            if let screen = selected, !screen.modes.isEmpty {
+                let current = PixelSize(screen.width, screen.height)
+                let chosen = draft.virtualSize ?? current
+                Menu {
+                    ForEach(screen.modes.sorted {
+                        if $0.width != $1.width { return $0.width > $1.width }
+                        return $0.height > $1.height
+                    }) { option in
+                        Button {
+                            edit { $0.chooseModeSize(option, monitors: client.monitors) }
+                        } label: {
+                            Label(option.id + (option == current ? " · 当前" : ""),
+                                  systemImage: option == chosen ? "checkmark" : "display")
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Text("虚拟屏尺寸")
+                        Spacer()
+                        Text(chosen.id).monospacedDigit()
+                        Image(systemName: "chevron.down").font(.caption)
+                    }
+                    .font(.system(size: 15, weight: .semibold))
+                    .padding(12)
+                    .foregroundStyle(Theme.accent)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.accent.opacity(0.08)))
+                }
+                let common = screen.modes.filter { [PixelSize(1920,1080), PixelSize(2560,1440), PixelSize(2560,1600)].contains($0) }
+                if !common.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(common) { size in
+                            Button {
+                                edit { $0.chooseModeSize(size, monitors: client.monitors) }
+                            } label: {
+                                Text(size.id)
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .minimumScaleFactor(0.65).lineLimit(1)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 10)
+                                    .foregroundStyle(chosen == size ? Color.black : Color.white)
+                                    .background(RoundedRectangle(cornerRadius: 9).fill(chosen == size ? Theme.accent : Color.white.opacity(0.08)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                Text(chosen != current
+                     ? "应用后将更改这块虚拟副屏。15 秒内未确认新画面，电脑会尝试恢复原尺寸。"
+                     : "选择尺寸并应用即可更改虚拟副屏。主屏分辨率不变。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if draft.virtualSize == nil {
+                HStack {
+                    Text("推流宽度上限").font(.system(size: 13))
+                    Spacer()
+                    Menu {
+                        ForEach(CaptureSettings.maxwOptions, id: \.self) { width in
+                            Button {
+                                edit { $0.changeLimit(width) }
+                            } label: {
+                                Label(width == 4096 ? "原图（最高 4096）" : "\(width) px",
+                                      systemImage: width == draft.settings.maxw ? "checkmark" : "arrow.left.and.right")
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Text(limitLabel).monospacedDigit()
+                            Image(systemName: "chevron.down").font(.caption)
+                        }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                        .padding(.vertical, 8)
+                    }
+                }
+                if let screen = selected, screen.width > 0, screen.width < draft.settings.maxw, draft.settings.maxw != 4096 {
+                    banner("这块屏幕当前宽 \(screen.width) 像素。提高推流上限不会放大画面。" +
+                           (screen.modes.isEmpty ? "请在 Windows 调整屏幕尺寸。" : "要提高实际分辨率，请选择上方的虚拟屏尺寸。"),
+                           color: Theme.warning, icon: "info.circle")
+                } else if let screen = selected, screen.width > draft.settings.maxw, screen.width <= 4096 {
+                    Button("当前上限会缩小画面。点此使用屏幕原尺寸") {
+                        edit { $0.changeLimit(CaptureSettings.maxwOptions.contains(screen.width) ? screen.width : 4096) }
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("上限只控制传输宽度，画面不会超过源屏尺寸。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            } else {
+                Button("仅调整推流上限，保留当前屏幕尺寸") {
+                    edit { $0.changeLimit(client.captureSettings.maxw) }
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.accent)
+            }
+            Divider().background(Color.white.opacity(0.18))
+            if let preview = draft.projectedSize(in: client.monitors) {
+                HStack {
+                    Text("应用后预计画面")
+                    Spacer()
+                    Text(preview.id).monospacedDigit()
+                }
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Theme.textSecondary)
+            }
+            HStack {
+                Text("实际收到的画面")
+                Spacer()
+                Text(realFrame).monospacedDigit().foregroundStyle(Theme.accent)
+            }
+            .font(.system(size: 13, weight: .medium))
+        }
+    }
+
+    private func apply() {
+        guard !applyDisabled else { return }
+        client.applySettings(draft)
+    }
+
+    private func dismissSheet() { dismiss() }
 
     @ViewBuilder
     private var statusCard: some View {
         switch client.settingsApplyState {
         case .applying:
-            banner("正在等待 Windows 端确认…", color: Theme.accent, icon: "arrow.triangle.2.circlepath")
+            banner(client.waitingForPicture ? "正在核对实际收到的画面尺寸…" : "正在等待 Windows 确认…", color: Theme.accent, icon: "arrow.triangle.2.circlepath")
 
         case .succeeded:
             banner("设置已应用。分辨率变化后画面会自动重新适配。", color: Theme.success, icon: "checkmark.circle.fill")
@@ -313,7 +448,7 @@ struct SettingsView: View {
         case .idle:
             if !client.state.isConnected {
                 banner("当前未连接 Windows，设置暂不可用。", color: Theme.warning, icon: "wifi.exclamationmark")
-            } else if mode == .extend && extendUnavailable {
+            } else if draft.unavailable {
                 EmptyView()
             } else {
                 banner("应用后 Windows 端会立即按新参数推流，可随时修改。", color: Theme.textSecondary, icon: "info.circle")
@@ -322,104 +457,35 @@ struct SettingsView: View {
     }
 
     private var diagCard: some View {
-        card(title: "诊断（USB 卡顿定位）", subtitle: "解码耗时 / 掉帧 / 重连次数，实时统计") {
+        card(title: "画面诊断", subtitle: "解码耗时 / 掉帧 / 重连次数，实时统计") {
             VStack(alignment: .leading, spacing: 10) {
-                Text(client.diagStore.value)
+                LiveDiagnostics(store: client.diagStore)
                     .font(.system(size: 12.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(Theme.accent)
 
+                if client.isWired {
+                    Toggle(isOn: $preferDirect) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("优先即时显示")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color.white)
+                            Text("仅对 USB H.264 生效。关闭后按刷新信号送帧，可随时切换对比。")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .toggleStyle(.switch)
+                    .tint(Theme.accent)
+                }
                 Toggle(isOn: $client.autoHideToolbar) {
-                    Text("工具栏 3 秒自动收起（关闭可排查周期性卡顿）")
+                    Text("工具栏 3 秒后自动收起")
                         .font(.system(size: 12.5))
                         .foregroundStyle(Color.white.opacity(0.85))
                 }
                 .toggleStyle(.switch)
                 .tint(Theme.accent)
             }
-        }
-    }
-
-    // MARK: 逻辑
-
-    private var isApplying: Bool {
-        client.settingsApplyState == .applying
-    }
-
-    private var hasExtendTarget: Bool {
-        client.monitors.contains(where: { !$0.isPrimary })
-    }
-
-    private var extendUnavailable: Bool {
-        mode == .extend && !hasExtendTarget
-    }
-
-    private var applyDisabled: Bool {
-        if !client.state.isConnected { return true }
-        if isApplying { return true }
-        if extendUnavailable { return true }
-        return false
-    }
-
-    private var displaySubtitle: String {
-        if mode == .extend {
-            return "扩展模式会自动使用虚拟显示器"
-        }
-        return "Windows 端上报的显示器（display name）"
-    }
-
-    private var displayFallbackText: String {
-        if !display.isEmpty {
-            return display.replacingOccurrences(of: "\\\\.\\", with: "")
-        }
-        return "Windows 端尚未上报显示器列表"
-    }
-
-    private func apply() {
-        guard !applyDisabled else { return }
-
-        let resolvedDisplay: String
-        if mode == .extend {
-            // 优先保留用户当前选中的非主屏；没有选中时才回退到任意非主屏。
-            if let chosen = client.monitors.first(where: { $0.name == display && !$0.isPrimary }) {
-                resolvedDisplay = chosen.name
-            } else {
-                resolvedDisplay = client.monitors.first(where: { !$0.isPrimary })?.name ?? display
-            }
-        } else {
-            resolvedDisplay = display
-        }
-
-        client.applySettings(
-            fps: fps,
-            maxw: maxw,
-            quality: Int(quality.rounded()),
-            mode: mode,
-            display: resolvedDisplay
-        )
-    }
-
-    private func dismissSheet() {
-        dismiss()
-    }
-
-    /// 让当前选中的 display 始终落在 monitors 里：
-    /// 扩展模式自动指向虚拟屏，镜像模式缺省指向主屏。
-    private func normalizeDisplay() {
-        guard !client.monitors.isEmpty else { return }
-
-        if mode == .extend {
-            let target = client.monitors.first(where: { $0.name == display && !$0.isPrimary })
-                ?? client.monitors.first(where: { $0.isVirtual })
-                ?? client.monitors.first(where: { !$0.isPrimary })
-            if let target { display = target.name }
-            return
-        }
-
-        if client.monitors.contains(where: { $0.name == display }) {
-            return
-        }
-        if let fallback = client.monitors.first(where: { $0.isPrimary }) ?? client.monitors.first {
-            display = fallback.name
         }
     }
 
@@ -482,4 +548,9 @@ struct SettingsView: View {
                 .stroke(color.opacity(0.22), lineWidth: 1)
         )
     }
+}
+
+private struct LiveDiagnostics: View {
+    @ObservedObject var store: DiagStore
+    var body: some View { Text(store.value) }
 }

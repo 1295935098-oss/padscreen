@@ -3,6 +3,7 @@ using SharpDX;
 using SharpDX.D3DCompiler;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
+using RawRect = SharpDX.Mathematics.Interop.RawRectangle;
 using Device = SharpDX.Direct3D11.Device;
 using MapFlags = SharpDX.Direct3D11.MapFlags;
 using Resource = SharpDX.DXGI.Resource;
@@ -56,6 +57,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     /// <summary>无新画面或采集失败时返回 false。仅在 HasBase 为真时重用上一次底图。</summary>
     internal bool TryGrabFrame(MonitorInfo monitor, int outW, int outH, DibSurface target, int waitMs, out double copyMs)
     {
+        SourceTick = 0;
         copyMs = 0;
         Accumulated = 0;
         if (monitor == null || outW <= 0 || outH <= 0) return false;
@@ -83,6 +85,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 
             acquired = true;
             Accumulated = frameInfo.AccumulatedFrames;
+            SourceTick = frameInfo.LastPresentTime;
             texture = resource.QueryInterface<Texture2D>();
             var desc = texture.Description;
             var sw = Stopwatch.StartNew();
@@ -94,17 +97,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             }
             else
             {
-                EnsureScaled(outW, outH);
-                using (var srv = new ShaderResourceView(_device, texture))
-                {
-                    _context.ComputeShader.Set(_scaleShader);
-                    _context.ComputeShader.SetShaderResource(0, srv);
-                    _context.ComputeShader.SetSampler(0, _sampler);
-                    _context.ComputeShader.SetUnorderedAccessView(0, _scaledUav);
-                    _context.Dispatch((outW + 7) / 8, (outH + 7) / 8, 1);
-                    _context.ComputeShader.SetUnorderedAccessView(0, null);
-                    _context.ComputeShader.SetShaderResource(0, null);
-                }
+                Scale(texture, outW, outH);
                 _context.CopyResource(_scaled, _stagingFrame);
             }
 
@@ -220,6 +213,158 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         _frameH = height;
     }
 
+    private void Scale(Texture2D texture, int width, int height)
+    {
+        EnsureScaled(width, height);
+        using var srv = new ShaderResourceView(_device, texture);
+        _context.ComputeShader.Set(_scaleShader);
+        _context.ComputeShader.SetShaderResource(0, srv);
+        _context.ComputeShader.SetSampler(0, _sampler);
+        _context.ComputeShader.SetUnorderedAccessView(0, _scaledUav);
+        _context.Dispatch((width + 7) / 8, (height + 7) / 8, 1);
+        _context.ComputeShader.SetUnorderedAccessView(0, null);
+        _context.ComputeShader.SetShaderResource(0, null);
+    }
+
+    private Texture2D _videoFrame;
+    private readonly RawRect[] _dirty = new RawRect[128];
+    private readonly OutputDuplicateMoveRectangle[] _moves = new OutputDuplicateMoveRectangle[128];
+    private int _dirtyCount;
+    internal Texture2D VideoFrame => _videoFrame;
+    internal long SourceTick { get; private set; }
+    internal bool HasVideoFrame { get; private set; }
+    internal bool? SeparatePointer { get; private set; }
+
+    internal AmfEncoder StartVideo(MonitorInfo monitor, int width, int height, int fps, int quality)
+    {
+        Reset();
+        _initFailed = false;
+        if (!TryInit(monitor)) throw new InvalidOperationException("DXGI init");
+        using var dxgi = _device.QueryInterface<SharpDX.DXGI.Device>();
+        using var adapter = dxgi.Adapter;
+        if (adapter.Description.VendorId != 0x1002) throw new NotSupportedException("Not AMD");
+        _videoFrame = new Texture2D(_device, new Texture2DDescription {
+            Width = width, Height = height, MipLevels = 1, ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm, SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource
+        });
+        return new AmfEncoder(_device, width, height, fps, quality);
+    }
+
+    // Retain a GPU-owned clean frame for static desktop refreshes. Release
+    // each duplication surface once, before waiting for AMF or USB.
+    internal bool CaptureVideo(int width, int height, int waitMs, bool inspectDamage, out double copyMs, out double ageMs)
+    {
+        SourceTick = 0;
+        _dirtyCount = 0;
+        copyMs = ageMs = 0;
+        var result = _duplication.TryAcquireNextFrame(waitMs, out var info, out var resource);
+        if (!result.Success)
+        {
+            resource?.Dispose();
+            if (result.Code == SharpDX.DXGI.ResultCode.WaitTimeout.Code) return false;
+            throw new InvalidOperationException("DXGI acquire " + result.Code);
+        }
+        try
+        {
+            Accumulated = info.AccumulatedFrames;
+            if (info.LastMouseUpdateTime != 0) SeparatePointer = info.PointerPosition.Visible;
+            if (HasVideoFrame && info.LastPresentTime == 0 && Accumulated == 0) return false;
+            long start = Stopwatch.GetTimestamp();
+            if (info.LastPresentTime > 0 && info.LastPresentTime <= start)
+            {
+                SourceTick = info.LastPresentTime;
+                ageMs = Stopwatch.GetElapsedTime(info.LastPresentTime, start).TotalMilliseconds;
+            }
+            using var source = resource.QueryInterface<Texture2D>();
+            var desc = source.Description;
+            if (desc.Format != Format.B8G8R8A8_UNorm) throw new NotSupportedException("DXGI BGRA");
+            if (desc.Width == width && desc.Height == height)
+            {
+                if (inspectDamage && info.TotalMetadataBufferSize is > 0 and <= 2048)
+                {
+                    try
+                    {
+                        _duplication.GetFrameMoveRects(_moves.Length * 24, _moves, out int moves);
+                        if (moves == 0)
+                        {
+                            _duplication.GetFrameDirtyRects(_dirty.Length * 16, _dirty, out int bytes);
+                            if (bytes > 0 && (bytes % 16) == 0 && bytes <= _dirty.Length * 16)
+                                _dirtyCount = bytes / 16;
+                        }
+                    }
+                    catch (SharpDXException) { _dirtyCount = 0; }
+                }
+                // The surface owned by this session already contains the last
+                // desktop. With complete dirty metadata and no moves, a single
+                // GPU region copy preserves its exact current contents.
+                if (HasVideoFrame && TryDamageBounds(width, height, out var region))
+                    _context.CopySubresourceRegion(source, 0, region, _videoFrame, 0, region.Left, region.Top, 0);
+                else
+                    _context.CopyResource(source, _videoFrame);
+            }
+            else
+            {
+                Scale(source, width, height);
+                _context.CopyResource(_scaled, _videoFrame);
+            }
+            copyMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            HasVideoFrame = true;
+            return true;
+        }
+        finally
+        {
+            resource?.Dispose();
+            _duplication.ReleaseFrame();
+        }
+    }
+
+    private bool TryDamageBounds(int width, int height, out ResourceRegion region)
+    {
+        region = default;
+        if (_dirtyCount <= 0) return false;
+        int left = width, top = height, right = 0, bottom = 0;
+        for (int i = 0; i < _dirtyCount; i++)
+        {
+            var r = _dirty[i];
+            if (r.Left < 0 || r.Top < 0 || r.Right > width || r.Bottom > height ||
+                r.Right <= r.Left || r.Bottom <= r.Top) return false;
+            left = Math.Min(left, r.Left);
+            top = Math.Min(top, r.Top);
+            right = Math.Max(right, r.Right);
+            bottom = Math.Max(bottom, r.Bottom);
+        }
+        if ((right - left) * (bottom - top) > width * height / 8) return false;
+        region = new ResourceRegion(left, top, 0, right, bottom, 1);
+        return true;
+    }
+
+    internal bool ReadDelta(DeltaRegion delta, int width, int height)
+    {
+        if (_dirtyCount == 0) return false;
+        for (int i = 0; i < _dirtyCount; ++i)
+        {
+            var r = _dirty[i];
+            if (r.Left < 0 || r.Top < 0 || r.Right > width || r.Bottom > height ||
+                r.Right <= r.Left || r.Bottom <= r.Top ||
+                !delta.Include(System.Drawing.Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom))) return false;
+        }
+        var area = delta.Area;
+        // Avoid mapping a full 16 MB desktop for a few updated glyphs.
+        // Reuse this staging surface until the cumulative rectangle grows.
+        if (_stagingFrame == null || _frameW < area.Width || _frameH < area.Height)
+            EnsureStaging((area.Width + 63) & ~63, (area.Height + 15) & ~15);
+        var box = new ResourceRegion(area.Left, area.Top, 0, area.Right, area.Bottom, 1);
+        _context.CopySubresourceRegion(_videoFrame, 0, box, _stagingFrame, 0, 0, 0, 0);
+        // Submit the small staging copy before the CPU needs its result.
+        // Keep this explicit flush off the full-frame video path.
+        _context.Flush();
+        var mapped = _context.MapSubresource(_stagingFrame, 0, MapMode.Read, MapFlags.None);
+        try { delta.ReadPixels(mapped.DataPointer, mapped.RowPitch); }
+        finally { _context.UnmapSubresource(_stagingFrame, 0); }
+        return delta.Compress();
+    }
+
     private void EnsureScaled(int width, int height)
     {
         if (_scaled != null && _scaledW == width && _scaledH == height) return;
@@ -262,6 +407,10 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 
     public void Reset()
     {
+        HasVideoFrame = false;
+        SeparatePointer = null;
+        _videoFrame?.Dispose();
+        _videoFrame = null;
         try { _stagingFrame?.Dispose(); } catch { }
         _stagingFrame = null;
         try { _scaledUav?.Dispose(); } catch { }

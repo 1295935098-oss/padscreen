@@ -1,6 +1,6 @@
 # iPad 客户端构建与安装说明（文字版图文步骤）
 
-本文档面向需要修改或重新出包 PadScreen iOS 客户端的开发者，补充 [`../ipad/README.md`](../ipad/README.md) 之外的实现细节、CI 流程和验收清单。
+本文档面向需要修改或重新出包 PadScreen iOS 客户端的开发者，补充 [`../clients/ios/README.md`](../clients/ios/README.md) 之外的实现细节、CI 流程和验收清单。
 
 ## 1. 范围与约束
 
@@ -16,13 +16,13 @@ padscreen/
 ├── docs/
 │   ├── protocol.md                   # 已有协议
 │   └── ipad-build.md                 # 本文档
-└── ipad/
+└── clients/ios/
     ├── project.yml                   # XcodeGen 输入
     ├── PadScreen/                    # 源码 + Info.plist + Assets
     └── tools/make_icon.py            # 图标再生成脚本
 ```
 
-`xcodegen generate --spec ipad/project.yml` 会生成 `ipad/PadScreen.xcodeproj`。工程中：
+`xcodegen generate --spec clients/ios/project.yml` 会生成 `clients/ios/PadScreen.xcodeproj`。工程中：
 
 - `sources: PadScreen` 自动收录 `.swift` 与 `Assets.xcassets`；
 - `Info.plist` 被 `excludes` 排除，只通过 `INFOPLIST_FILE` 使用；
@@ -152,26 +152,21 @@ iPad 端的连接协议只认 `ws://<Windows IP>:8765`，不区分物理链路�
 
 ### 5.1 前置条件
 
-- 仓库根目录是 `padscreen/`，即 `.github/workflows/build-ios.yml` 与 `ipad/` 同级。
+- 仓库根目录是 `padscreen/`，即 `.github/workflows/build-ios.yml` 与 `clients/ios/` 同级。
 - 只需要 GitHub 账号；不需要 Apple 开发者账号，也不需要 Mac。
 - 工作流只做**未签名** IPA，签名留给 Sideloadly/AltStore。
 
 ### 5.2 操作步骤（文字版截图对应）
 
-1. 把代码推到 GitHub（确认 `ipad/project.yml`、`ipad/PadScreen/**`、`.github/workflows/build-ios.yml` 都在仓库里）。
+1. 把代码推到 GitHub（确认 `clients/ios/project.yml`、`clients/ios/PadScreen/**`、`.github/workflows/build-ios.yml` 都在仓库里）。
 2. 打开仓库 → **Actions** 标签。
 3. 左侧选择 **Build unsigned iOS IPA**。
 4. 右侧点 **Run workflow** → 选择分支 → **Run workflow**。
 5. 等待 job 变绿。首次需要 `brew install xcodegen`，通常 1–3 分钟。
-6. 进入这次 run，页面底部 **Artifacts** → 下载 **PadScreen-unsigned-ipa**。
-7. 解压下载的 zip，得到 `PadScreen-unsigned.ipa`。
+6. 进入这次 run，页面底部 **Artifacts** → 下载 **PadScreen-v14-iPad**。
+7. 解压下载的 zip，得到 `PadScreen-v14-unsigned.ipa`。
 
-打 tag 也可以触发：
-
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
+此工作流仅手动触发，推送标签不会覆盖已发布的 IPA。
 
 ### 5.3 CI 具体做了什么
 
@@ -219,7 +214,7 @@ zip -qry PadScreen-unsigned.ipa Payload
 ### 5.4 构建失败怎么查
 
 1. 先看 Preflight 哪一行 `::error::`；常见是图标不是 1024、JSON 写坏、Info.plist 语法错误。
-2. 再看 **Build unsigned app** 的日志尾部；CI 会把 `ipad/build.log` 作为 `PadScreen-build-log` artifact 上传。
+2. 再看 **Build unsigned app** 的日志尾部。请在这次运行里直接查看日志。
 3. 如果是 `xcodegen: command not found`，说明 `brew install xcodegen` 失败，重跑即可。
 4. 如果是签名相关，确认命令行的 `CODE_SIGNING_ALLOWED=NO` 没被 project.yml 覆盖。
 5. 如果是 “Building for iOS, but the linked framework …”，通常是误加了第三方库；本项目无依赖。
@@ -282,7 +277,7 @@ Info.plist 关键项：
 - [ ] `python` 解析所有 `Contents.json`。
 - [ ] Pillow 检查 `AppIcon-1024.png` 为 1024×1024、RGB。
 - [ ] `plutil`（macOS）或 Python plistlib 校验 Info.plist。
-- [ ] 运行 `python ipad/tools/validate_project.py`：YAML/JSON/Plist/PNG 尺寸/Swift 括号一次校验。
+- [ ] 运行 `python clients/ios/tools/validate_project.py`：YAML/JSON/Plist/PNG 尺寸/Swift 括号一次校验。
 - [ ] 工作流 YAML 缩进/关键字检查。
 
 有 Mac 时：

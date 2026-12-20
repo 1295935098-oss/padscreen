@@ -2,28 +2,36 @@ name: Build Android APK
 
 "on":
   workflow_dispatch:
-  push:
-    branches: [main]
-    tags: ['v*']
-    paths:
-      - 'clients/android/**'
-
-concurrency:
-  group: publish-android
-  cancel-in-progress: false
+    inputs:
+      signed_sha256:
+        description: 'Leave blank to build, or pass the published APK SHA-256 for emulator verification'
+        required: false
+        type: string
+      signed_source:
+        description: 'Optional tag commit to compare with this checkout (defaults to v1.0.14)'
+        required: false
+        type: string
+      simulated_tether:
+        description: 'Use an isolated synthetic USB network instead of the ADB tunnel regression suite'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
-    name: Build PadScreen Android debug APK
+    if: inputs.signed_sha256 == ''
+    name: Test and build PadScreen Android v11
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Preflight
         shell: bash
@@ -50,6 +58,9 @@ jobs:
             "clients/android/app/src/main/java/com/padscreen/android/Protocol.kt"
             "clients/android/app/src/main/java/com/padscreen/android/Prefs.kt"
             "clients/android/app/src/main/java/com/padscreen/android/AddressParser.kt"
+            "clients/android/app/src/main/java/com/padscreen/android/WiredDiscovery.kt"
+            "clients/android/app/src/main/java/com/padscreen/android/WiredLink.kt"
+            "clients/android/app/src/test/java/com/padscreen/android/WiredTest.kt"
             "clients/android/app/src/main/java/com/padscreen/android/PadScreenApp.kt"
             "clients/android/app/src/main/res/layout/activity_connect.xml"
             "clients/android/app/src/main/res/layout/activity_stream.xml"
@@ -144,14 +155,29 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
+          cache-disabled: true
 
-      - name: Build debug APK
+      - name: Run wired connection tests and compile release APK
         working-directory: clients/android
         shell: bash
         run: |
           set -o pipefail
           gradle --version
-          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+          gradle testDebugUnitTest assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as E
+          suites = list(Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
+          total = 0
+          for suite in suites:
+              root = E.parse(suite).getroot()
+              assert sum(int(root.get(key,0)) for key in ['skipped','failures','errors']) == 0
+              total += int(root.get('tests'))
+              for case in root.findall('testcase'):
+                  print('PASS', case.get('name'))
+          assert total >= 13, total
+          print(f'Passed {total} Android unit tests')
+          PY
 
       - name: Verify and stage APK
         working-directory: clients/android
@@ -160,44 +186,147 @@ jobs:
           set -euo pipefail
           pwd
           ls -la app/build/outputs 2>/dev/null || true
-          APK=$(find "$GITHUB_WORKSPACE/clients/android/app/build/outputs" -name '*.apk' -print -quit)
+          APK=app/build/outputs/apk/release/app-release-unsigned.apk
           if [[ -z "$APK" || ! -f "$APK" ]]; then
-            echo "::error::assembleDebug did not produce an APK"
+            echo "::error::assembleRelease did not produce an APK"
             find app/build/outputs -maxdepth 4 -type f || true
             exit 1
           fi
           echo "built: $APK"
-          cp "$APK" PadScreen-android-debug.apk
-          ls -lh PadScreen-android-debug.apk
-          sha256sum PadScreen-android-debug.apk
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging PadScreen-android-debug.apk | head -n 8 || true
+          sha256sum "$APK"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -c -P 16 4 "$APK"
+          "$tools/aapt" dump badging "$APK" > badging.txt
+          head -n 8 badging.txt
+          grep -Fq "package: name='com.padscreen.android' versionCode='11' versionName='1.0.11'" badging.txt
+          grep -Fq "sdkVersion:'26'" badging.txt
+          grep -Fq "targetSdkVersion:'35'" badging.txt
+          if grep -q 'application-debuggable' badging.txt; then exit 1; fi
 
-      - name: Publish APK to Release
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-        working-directory: clients/android
+      - name: Upload unsigned release APK for offline signing
+        uses: actions/upload-artifact@v4
+        with:
+          name: PadScreen-1.0.11-Android-unsigned
+          path: clients/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  signed-qa:
+    name: Verify the signed APK on a disposable Android emulator
+    if: inputs.signed_sha256 != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      ANDROID_SERIAL: emulator-5554
+      LANG: C.UTF-8
+      CHECK_TETHER: ${{ inputs.simulated_tether }}
+      RELEASE_TAG: v1.0.14
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Confirm the published APK, app sources and release certificate
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.signed_sha256 }}
+          APP: ${{ inputs.signed_source }}
         run: |
           set -euo pipefail
-          gh release upload padscreen-latest PadScreen-android-debug.apk --clobber
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: PadScreen-android-debug-apk
-          path: clients/android/PadScreen-android-debug.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload build log on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: PadScreen-android-build-log
-          path: |
-            clients/android/build.log
-            clients/android/app/build/reports/**
-          if-no-files-found: ignore
-          retention-days: 7
+          [[ "$SHA" =~ ^[0-9a-f]{64}$ ]]
+          tagged="$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")"
+          APP="${APP:-$tagged}"
+          [[ "$APP" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$APP" HEAD
+          for rev in "$APP" "$tagged"; do
+            git diff --exit-code "$rev" HEAD -- clients/android/app 'clients/android/*.gradle' clients/android/gradle.properties
+          done
+          echo "Verified Android sources against $RELEASE_TAG ($tagged)"
+          test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p "PadScreen-1.0.11-Android.apk" -O signed.apk
+          echo "$SHA  signed.apk" | sha256sum -c -
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [ ! -x "$tools/apksigner" ]; then "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"; fi
+          "$tools/apksigner" verify --verbose --print-certs signed.apk | tee signature-check.txt
+          grep -Fq 'c5520e9ccb16b5667653a7b908b1a81921763bc0bfce21ea1b51e9efc28bd7d5' signature-check.txt
+          "$tools/zipalign" -c -P 16 4 signed.apk
+          "$tools/aapt" dump badging signed.apk > badging.txt
+          grep -Fq "package: name='com.padscreen.android' versionCode='11' versionName='1.0.11'" badging.txt
+          if grep -q 'application-debuggable' badging.txt; then exit 1; fi
+          javac -d . clients/android/ci/TestPicture.java
+          java -Djava.awt.headless=true TestPicture
+      - name: Boot the disposable Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          if [ ! -w /dev/kvm ]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm || sudo chown "$(id -un)" /dev/kvm; fi
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          # The release needs no Google Play services. Use the stock AOSP
+          # image to avoid unrelated Google app setup dialogs at first boot.
+          img="system-images;android-35;default;x86_64"
+          if [ "$CHECK_TETHER" = "true" ]; then
+            "$tools/sdkmanager" --list > sdk-packages.txt
+            img=""
+            for api in 35 34 33 32 31 30; do
+              name="system-images;android-$api;default;x86_64"
+              if grep -Fq "$name" sdk-packages.txt; then img="$name"; break; fi
+            done
+            test -n "$img"
+            echo "Synthetic adapter test: $img"
+          fi
+          yes | "$tools/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$tools/sdkmanager" --install "platform-tools" "emulator" "$img" > sdk-install.log
+          adb version
+          test -x "$ANDROID_HOME/emulator/emulator"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          export ANDROID_USER_HOME="$HOME/.android"
+          mkdir -p "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME"
+          echo no | "$tools/avdmanager" create avd -n PadQA -k "$img" --device pixel_6 -p "$ANDROID_AVD_HOME/PadQA.avd"
+          test -s "$ANDROID_AVD_HOME/PadQA.avd/config.ini"
+          if [ ! -s "$ANDROID_AVD_HOME/PadQA.ini" ]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=%s\n' "$ANDROID_AVD_HOME/PadQA.avd" "$(cut -d';' -f2 <<< "$img")" > "$ANDROID_AVD_HOME/PadQA.ini"
+          fi
+          cat "$ANDROID_AVD_HOME/PadQA.ini"
+          adb start-server
+          df -h .
+          emulator -version || true
+          emulator -accel-check
+          emulator -list-avds | tee devices.txt
+          grep -Fxq PadQA devices.txt
+          emulator -avd PadQA -port 5554 -no-audio -no-window -no-boot-anim -no-snapshot -gpu software -memory 3072 -cores 2 -camera-back none -camera-front none -skin 828x1792 > emulator.log 2>&1 &
+          pid=$!
+          deadline=$((SECONDS+250))
+          booted=0
+          while (( SECONDS < deadline )); do
+            if ! kill -0 "$pid" 2>/dev/null; then echo "Emulator exited"; break; fi
+            if [ "$(timeout 6 adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then booted=1; break; fi
+            sleep 2
+          done
+          tail -n 45 emulator.log
+          adb devices
+          test "$booted" = 1
+          adb -s "$ANDROID_SERIAL" shell getprop ro.build.version.release
+      - name: Test USB settings, pairing, frame delivery, PIN changes and replug
+        if: inputs.simulated_tether != true
+        run: python3 -u clients/android/ci/emulator_smoke.py
+      - name: Test the signed APK on synthetic USB sharing without any ADB reverse
+        if: inputs.simulated_tether == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash clients/android/ci/usb-fixture/build.sh
+          python3 -u clients/android/ci/usb_simulation.py
+      - name: Stop the disposable emulator
+        if: always()
+        shell: bash
+        run: adb -s "$ANDROID_SERIAL" emu kill || true

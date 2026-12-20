@@ -4,29 +4,44 @@
 
     <!-- 连接页 -->
     <string name="brand_subtitle">局域网副屏</string>
-    <string name="connect_headline_1">把平板变成</string>
-    <string name="connect_headline_2">第二块屏</string>
-    <string name="connect_lede">同一 Wi-Fi，或用 USB-C 以太网 / 共享网络接入。Windows 画面实时推到这台设备，触摸、拖拽、滚动反向控制电脑。</string>
-    <string name="feature_lan">局域网直连</string>
-    <string name="feature_touch">触控回传</string>
-    <string name="feature_no_cloud">不经过云端</string>
-    <string name="connect_card_title">连接这台电脑</string>
-    <string name="connect_card_badge">同一局域网</string>
-    <string name="label_host">Windows 主机地址</string>
+
+    <string name="connect_card_title">连接 Windows 电脑</string>
+    <string name="tab_usb">USB 有线</string>
+    <string name="tab_manual">Wi-Fi / 手动</string>
+    <string name="label_host">电脑地址和端口</string>
     <string name="label_port">端口</string>
-    <string name="label_pin">4 位 PIN</string>
-    <string name="hint_host">192.168.1.8</string>
+    <string name="label_pin">电脑上显示的 4 位 PIN</string>
+    <string name="hint_host">电脑 IP 地址</string>
     <string name="hint_port">8765</string>
-    <string name="hint_pin">Windows 窗口里显示的数字</string>
-    <string name="connection_hint">在 Windows 上打开 PadScreen，地址和 PIN 会显示在窗口里。地址可写成 host:port；默认端口 8765。</string>
+    <string name="hint_pin">4 位数字</string>
+    <string name="wire_port">端口通常无需修改</string>
+    <string name="wire_waiting">等待 USB 网络共享</string>
+    <string name="wire_plugged">检测到 USB 供电，等待网络共享</string>
+    <string name="wire_help">插好数据线，在系统里打开「USB 网络共享」，返回后会自动查找电脑。无需开启 USB 调试。</string>
+    <string name="wire_checking">正在查找有线电脑…</string>
+    <string name="wire_scanning">已检测到 USB 网卡。请在电脑上打开 PadScreen，首次分配地址可能需要几秒。</string>
+    <string name="wire_missing">尚未找到 PadScreen</string>
+    <string name="wire_retry_hint">请检查 Windows 服务、端口和防火墙。也可切到「Wi-Fi / 手动」，填写电脑 USB 网卡的 IPv4 地址。</string>
+    <string name="wire_found">已找到 %1$s  ·  %2$s</string>
+    <string name="wire_pair">输入这台电脑的 PIN，点下方按钮连接。已配对的有线设备可自动连接。</string>
+    <string name="wire_ready">正在连接有线电脑…</string>
+    <string name="wire_reconnect">正在等待 USB 恢复。请检查数据线和系统里的 USB 网络共享。</string>
+    <string name="wire_wrong_peer">对方未返回兼容的 PadScreen 握手，请检查电脑端。</string>
+    <string name="wire_connect">一键有线连接</string>
+    <string name="remember_usb">记住有线 PIN，插线后自动连接</string>
+    <string name="wire_trust">仅在自己的电脑上使用。记住后会向同一有线方式发现的 PadScreen 发送 PIN。USB 共享可能让电脑使用手机流量。</string>
+    <string name="tether_settings">打开 USB 网络共享设置</string>
+    <string name="tether_missing">请在系统设置中搜索「USB 网络共享」或「USB 共享网络」。部分平板不提供此功能。</string>
+    <string name="manual_status">使用指定地址</string>
+    <string name="manual_help">同一 Wi-Fi 下填写电脑显示的地址。USB 共享已开启时，也可手动填写电脑 USB 网卡的 IPv4。</string>
+    <string name="connection_hint">使用可信局域网。请确认 Windows 端已启动，并输入对应电脑的 PIN。</string>
     <string name="connect_button">连接</string>
     <string name="connect_button_busy">连接中…</string>
-    <string name="step_1">Windows 端保持 PadScreen 运行；平板/手机与电脑连同一个 Wi-Fi。</string>
-    <string name="step_2">有线：用 USB-C 以太网或手机 USB 网络共享接入（不是数据线直连），在 Windows 窗口切到「有线」并填写它显示的地址。</string>
-    <string name="step_3">连接后底部可切换「直接触控 / 触控板」；双指滑动滚动，长按右键。</string>
-    <string name="connect_footer">PadScreen 1.0 · 仅限可信局域网 · 数据不经过云端</string>
+    <string name="connect_footer">PadScreen 1.0.11 · 仅在可信设备间使用</string>
+    <string name="error_port">请输入 1 至 65535 之间的端口号。</string>
     <string name="error_invalid_pin">请输入 Windows 上显示的 4 位数字 PIN。</string>
     <string name="desc_logo">PadScreen 图标</string>
+
 
     <!-- 投屏页 -->
     <string name="stream_back">断开</string>
