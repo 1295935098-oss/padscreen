@@ -61,6 +61,7 @@ try {
     if (Test-Path -LiteralPath $custom) { throw 'New folder left behind after failed move' }
 } finally { $hold.Dispose() }
 
+Write-Host "Original installation verified after locked move. Moving via the directory page to $custom"
 Invoke-DirectoryUI -Expected $firstDir -Choose $custom
 if ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $remove) -or
     [IO.File]::ReadAllText($oldData) -ne 'leave in place') { throw 'Unexpected state in the old folder' }

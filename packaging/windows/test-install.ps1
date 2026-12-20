@@ -58,7 +58,13 @@ function Assert-PadScreenInstalled {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "No shortcut at $path" }
         $link = $shell.CreateShortcut($path)
         if ($link.TargetPath -ne $app -or $link.WorkingDirectory.TrimEnd('\') -ne $dir -or
-            $link.IconLocation -notlike "$app,*" -or $link.Arguments) { throw "Bad shortcut: $path" }
+            $link.IconLocation -notlike "$app,*" -or $link.Arguments) {
+            Write-Host "Expected [$app] directory [$dir]"
+            Write-Host "WSH target [$($link.TargetPath)] working directory [$($link.WorkingDirectory)] icon [$($link.IconLocation)]"
+            $alt = (New-Object -ComObject Shell.Application).Namespace((Split-Path $path -Parent)).ParseName((Split-Path $path -Leaf)).GetLink
+            Write-Host "Explorer target [$($alt.Path)] working directory [$($alt.WorkingDirectory)]"
+            throw "Bad shortcut: $path"
+        }
         $items = @(Get-ChildItem -LiteralPath (Split-Path $path -Parent) -Filter 'PadScreen*.lnk')
         if ($items.Count -ne 1) { throw "Duplicate shortcut: $path" }
     }
