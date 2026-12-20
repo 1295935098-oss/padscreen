@@ -9,6 +9,9 @@ public sealed partial class CaptureEngine
     private static readonly bool AllowHardware = Environment.GetEnvironmentVariable("PADSCREEN_DISABLE_AMF") != "1";
     private VideoConfig? _videoConfig, _failedConfig;
     private AmfEncoder _hardware;
+    private DeltaRegion _delta;
+    private int _patches;
+    private long _patchCooldown;
     private long _startedAt, _lastVideoAt, _lastKeyAt, _periodStart;
     private int _pictures, _repeats;
     private double _videoEncode, _videoAge, _videoCopy, _videoMax;
@@ -21,6 +24,7 @@ public sealed partial class CaptureEngine
         OverlayCursor = false;
         _hardware?.Dispose();
         _hardware = null;
+        _delta = null;
         _videoConfig = null;
         _dxgi.Reset();
         _sourceKey = null;
@@ -29,7 +33,7 @@ public sealed partial class CaptureEngine
     }
 
     // The capture thread owns D3D11, AMF and their lifetime. In this mode
-    // there is no DIB, CPU map, JPEG worker queue or frame reordering.
+    // no full-frame CPU map, JPEG worker queue or frame reordering.
     private bool StreamVideo(MonitorInfo monitor, int fps, out bool eventPaced)
     {
         eventPaced = false;
@@ -55,6 +59,8 @@ public sealed partial class CaptureEngine
                 lock (_gate) _pending = null;
                 _hardware = _dxgi.StartVideo(monitor, w, h, fps, config.Quality);
                 _videoConfig = config;
+                _delta = peer.Patches ? new DeltaRegion(w, h) : null;
+                _patchCooldown = 0;
                 _failedConfig = null;
                 VideoError = "";
                 _startedAt = Environment.TickCount64;
@@ -71,7 +77,8 @@ public sealed partial class CaptureEngine
                 eventPaced = true;
                 return true;
             }
-            bool changed = _dxgi.CaptureVideo(w, h, eventPaced ? 18 : 1, out double copy, out double age);
+            bool inspect = _delta != null && _lastKeyAt != 0 && Environment.TickCount64 >= _patchCooldown;
+            bool changed = _dxgi.CaptureVideo(w, h, eventPaced ? 18 : 1, inspect, out double copy, out double age);
             long now = Environment.TickCount64;
             OverlayCursor = DrawCursor && _dxgi.SeparatePointer != false;
             if (!_dxgi.HasVideoFrame)
@@ -90,10 +97,27 @@ public sealed partial class CaptureEngine
             // desktop only needs an inexpensive P frame to satisfy liveness.
             key |= _lastKeyAt == 0 || (changed && now - _lastKeyAt >= 4000);
             long start = Stopwatch.GetTimestamp();
-            int size = _hardware.Encode(_dxgi.VideoFrame, key);
+            bool patch = false;
+            if (changed && !key && inspect)
+            {
+                try
+                {
+                    patch = _dxgi.ReadDelta(_delta, w, h);
+                    if (!patch && _delta.Length > DeltaRegion.MaxBytes)
+                        _patchCooldown = now + 1500;
+                }
+                catch
+                {
+                    // This optimization is optional, and never alters the
+                    // retained GPU frame or the AVC reference chain.
+                    _delta = null;
+                }
+            }
+            int size = patch ? _delta.Length : _hardware.Encode(_dxgi.VideoFrame, key);
+            if (!patch) _delta?.Clear();
             double encode = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             if (peer != VideoPeer || !peer.Enabled || monitor.DeviceName != _monitor?.DeviceName ||
-                Volatile.Read(ref _clients) != 1 || !peer.Post(_hardware.Bytes, size))
+                Volatile.Read(ref _clients) != 1 || !peer.Post(patch ? _delta.Bytes : _hardware.Bytes, size, patch))
             {
                 peer.RequestKey();
                 return true;
@@ -105,6 +129,7 @@ public sealed partial class CaptureEngine
             CurrentEncodeMs = encode;
             EncoderName = "AMF-H264";
             Backend = "DXGI";
+            if (patch) ++_patches;
             if (!changed) ++_repeats;
             ++_pictures;
             _videoCopy += copy;
@@ -115,7 +140,7 @@ public sealed partial class CaptureEngine
             if (seconds >= 1)
             {
                 CurrentFps = _pictures / seconds;
-                Timing = FormattableString.Invariant($"backend=DXGI target={fps} screenHz={monitor.RefreshHz} freshFps={(_pictures - _repeats) / seconds:F1} repeats={_repeats} sourceAge={_videoAge / _pictures:F2} gpuSubmit={_videoCopy / _pictures:F2} avcAvg={_videoEncode / _pictures:F2} stageMax={_videoMax:F2} merged={Interlocked.Read(ref _merged)} quality={config.Quality} bps={_hardware.Bitrate}");
+                Timing = FormattableString.Invariant($"backend=DXGI target={fps} screenHz={monitor.RefreshHz} freshFps={(_pictures - _repeats) / seconds:F1} repeats={_repeats} sourceAge={_videoAge / _pictures:F2} gpuSubmit={_videoCopy / _pictures:F2} patches={_patches} encodeAvg={_videoEncode / _pictures:F2} stageMax={_videoMax:F2} merged={Interlocked.Read(ref _merged)} quality={config.Quality} bps={_hardware.Bitrate}");
                 ResetVideoCounters();
             }
             return true;
@@ -135,7 +160,7 @@ public sealed partial class CaptureEngine
 
     private void ResetVideoCounters()
     {
-        _pictures = _repeats = 0;
+        _pictures = _repeats = _patches = 0;
         _videoAge = _videoCopy = _videoEncode = _videoMax = 0;
         _periodStart = Stopwatch.GetTimestamp();
     }

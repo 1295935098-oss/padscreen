@@ -6,6 +6,7 @@ import UIKit
 
 struct VideoPicture {
     let pixels: CVPixelBuffer
+    let patch: DesktopPatch?
     let generation: UInt64
     let received: TimeInterval
     let decoded: TimeInterval
@@ -51,6 +52,7 @@ final class FrameStore {
     private var epoch: UInt64 = 0
     private var pending: Data?
     private var pendingAt: TimeInterval = 0
+    private var pendingPatch = false
     private var videoDecoder: AVCDecoder?
     private var awaitingDisplay: VideoPicture?
     private var deliveryQueued = false
@@ -139,11 +141,11 @@ final class FrameStore {
         receive(data, from: connection, video: false)
     }
 
-    func enqueueVideo(_ data: Data, from connection: UUID) {
-        receive(data, from: connection, video: true)
+    func enqueueVideo(_ data: Data, from connection: UUID, patch: Bool = false) {
+        receive(data, from: connection, video: true, patch: patch)
     }
 
-    private func receive(_ data: Data, from connection: UUID, video: Bool) {
+    private func receive(_ data: Data, from connection: UUID, video: Bool, patch: Bool = false) {
         lock.lock()
         guard connection == token else { lock.unlock(); return }
         if video && videoDisabled { lock.unlock(); return }
@@ -170,13 +172,20 @@ final class FrameStore {
             stats.dropped &+= 1
             // JPEG is independent. AVC pictures may reference a lost picture:
             // invalidate the chain before accepting another compressed frame.
-            if video {
+            if video && !pendingPatch && patch {
+                // Keep the compressed reference picture. The next cumulative
+                // patch (or the idle refresh) covers this skipped update.
+                lock.unlock()
+                return
+            }
+            if video && !pendingPatch {
                 epoch &+= 1
                 videoDecoder = AVCDecoder()
                 awaitingDisplay = nil
                 requestLocked("avcSync")
             }
         }
+        pendingPatch = patch
         pendingAt = now
         pending = data
         if !busy { scheduleLocked() }
@@ -197,11 +206,12 @@ final class FrameStore {
         let sequence = epoch
         let received = pendingAt
         let hardware = videoDecoder
+        let isPatch = pendingPatch
         let start = Self.clock
         decodingSince = start
         lock.unlock()
         if let hardware {
-            let result = autoreleasepool { Result { try hardware.decode(data) } }
+            let result = autoreleasepool { Result { try hardware.picture(data, patch: isPatch) } }
             finishVideo(result, id: id, sequence: sequence, received: received, started: start)
             return
         }
@@ -275,7 +285,7 @@ final class FrameStore {
         }
     }
 
-    private func finishVideo(_ result: Result<CVPixelBuffer, Error>, id: UInt64, sequence: UInt64,
+    private func finishVideo(_ result: Result<AVCDecoder.Picture, Error>, id: UInt64, sequence: UInt64,
                              received: TimeInterval, started: TimeInterval) {
         let end = Self.clock
         lock.lock()
@@ -287,11 +297,11 @@ final class FrameStore {
         decodingSince = nil
         if epoch == sequence && token != nil {
             switch result {
-            case .success(let pixels):
+            case .success(let picture):
                 videoErrors = 0
                 stats.decodeMs = (end - started) * 1000
                 if awaitingDisplay != nil { stats.dropped &+= 1 }
-                awaitingDisplay = VideoPicture(pixels: pixels, generation: sequence,
+                awaitingDisplay = VideoPicture(pixels: picture.pixels, patch: picture.patch, generation: sequence,
                                                received: received, decoded: end)
                 if !deliveryQueued {
                     deliveryQueued = true

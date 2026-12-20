@@ -14,6 +14,7 @@ final class VideoRenderer {
     private let commands: MTLCommandQueue
     private var cache: CVMetalTextureCache?
     private var pipeline: MTLRenderPipelineState?
+    private var patchPipeline: MTLRenderPipelineState?
     private var pending: VideoPicture?
     private var running = false
     private var valid = true
@@ -76,6 +77,10 @@ final class VideoRenderer {
         config.fragmentFunction = fragment
         config.colorAttachments[0].pixelFormat = .bgra8Unorm
         pipeline = try? device.makeRenderPipelineState(descriptor: config)
+        if let overlay = library.makeFunction(name: "padPatchFragment") {
+            config.fragmentFunction = overlay
+            patchPipeline = try? device.makeRenderPipelineState(descriptor: config)
+        }
         return pipeline != nil && CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache) == kCVReturnSuccess
     }
 
@@ -96,6 +101,21 @@ final class VideoRenderer {
               let chroma = CVMetalTextureGetTexture(uv),
               let command = commands.makeCommandBuffer(), let drawable = layer.nextDrawable() else { return false }
 
+        var overlay: MTLTexture?
+        if let patch = picture.patch {
+            let config = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
+                width: patch.width, height: patch.height, mipmapped: false)
+            config.usage = .shaderRead
+            config.storageMode = .shared
+            guard patchPipeline != nil, let surface = device.makeTexture(descriptor: config) else { return false }
+            patch.pixels.withUnsafeBytes { (ptr: UnsafeRawBufferPointer) in
+                if let base = ptr.baseAddress {
+                    surface.replace(region: MTLRegionMake2D(0, 0, patch.width, patch.height),
+                                    mipmapLevel: 0, withBytes: base, bytesPerRow: 4 * patch.width)
+                }
+            }
+            overlay = surface
+        }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .dontCare
@@ -105,6 +125,16 @@ final class VideoRenderer {
         encoder.setFragmentTexture(luma, index: 0)
         encoder.setFragmentTexture(chroma, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        if let patch = picture.patch, let overlay, let patchPipeline {
+            let scaleX = Double(drawable.texture.width) / Double(CVPixelBufferGetWidth(picture.pixels))
+            let scaleY = Double(drawable.texture.height) / Double(CVPixelBufferGetHeight(picture.pixels))
+            encoder.setViewport(MTLViewport(originX: Double(patch.x) * scaleX, originY: Double(patch.y) * scaleY,
+                                              width: Double(patch.width) * scaleX, height: Double(patch.height) * scaleY,
+                                              znear: 0, zfar: 1))
+            encoder.setRenderPipelineState(patchPipeline)
+            encoder.setFragmentTexture(overlay, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        }
         encoder.endEncoding()
 
         // Keep CoreVideo's wrappers alive until Metal finishes reading both
@@ -113,12 +143,22 @@ final class VideoRenderer {
             withExtendedLifetime((picture.pixels, y, uv)) {}
             if buffer.status == .error { store?.videoFailed(picture) }
         }
+        #if targetEnvironment(simulator)
+        // The simulator SDK omits MTLDrawable's presentation-timing API.
+        // Exercise the rendering lifecycle without claiming optical timing.
+        command.addCompletedHandler { [weak store] buffer in
+            guard buffer.status == .completed else { return }
+            let completed = FrameStore.clock
+            DispatchQueue.main.async { [weak store] in store?.videoPresented(picture, at: completed) }
+        }
+        #else
         drawable.addPresentedHandler { [weak store] output in
             let now = FrameStore.clock
             let stamp = output.presentedTime
             let time = stamp >= picture.decoded && stamp <= now ? stamp : now
             DispatchQueue.main.async { [weak store] in store?.videoPresented(picture, at: time) }
         }
+        #endif
         command.present(drawable)
         command.commit()
         return true

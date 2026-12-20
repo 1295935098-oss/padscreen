@@ -32,7 +32,12 @@ final class AVCTests: XCTestCase {
         }
         XCTAssertEqual(kinds, [3,4,2])
         XCTAssertEqual(reader.bufferedBytes, 0)
-        for bad in [[3,0,64,0,1], [3,0,0,0,0], [4,0,0,0,6], [4,0,0,0,8]] as [[UInt8]] {
+        XCTAssertTrue(reader.consume(Data([5,0,0,0,9,1,2,3,4,5,6,7,8,9])) { kind, bytes in
+            XCTAssertEqual(kind, 5)
+            XCTAssertEqual(bytes.count, 9)
+        })
+        for bad in [[3,0,64,0,1], [3,0,0,0,0], [4,0,0,0,6], [4,0,0,0,8],
+                    [5,0,0,0,8], [5,0,1,0,1]] as [[UInt8]] {
             XCTAssertFalse(reader.consume(Data(bad)) { _,_ in XCTFail("bad header") })
         }
         XCTAssertNil(RemotePointer(Data([1,2,3])))
@@ -40,6 +45,35 @@ final class AVCTests: XCTestCase {
         let cursor = RemotePointer(Data([1,128,0,128,0,3,0]))
         XCTAssertEqual(cursor?.x ?? 0, 0.5, accuracy: 0.001)
         XCTAssertEqual(cursor?.y ?? 0, 0.5, accuracy: 0.001)
+    }
+
+    func testWindowsPatchRoundTripAndBounds() throws {
+        let file = try XCTUnwrap(Bundle(for: AVCTests.self).url(forResource: "Region", withExtension: "bin"))
+        let bytes = try Data(contentsOf: file)
+        let rect = try XCTUnwrap(DesktopPatch(bytes, width: 2560, height: 1600))
+        XCTAssertEqual(rect.x, 0)
+        XCTAssertEqual(rect.y, 64)
+        XCTAssertEqual(rect.width, 640)
+        XCTAssertEqual(rect.height, 176)
+        XCTAssertEqual(rect.pixels.count, 640 * 176 * 4)
+        XCTAssertEqual(Array(rect.pixels[(310*4)..<(310*4+3)]), [255,0,0])
+        XCTAssertNil(DesktopPatch(bytes, width: 639, height: 1600))
+        XCTAssertNil(DesktopPatch(bytes, width: 640, height: 239))
+        XCTAssertNil(DesktopPatch(bytes.prefix(20), width: 2560, height: 1600))
+        var smaller = bytes
+        smaller[7] = 150
+        XCTAssertNil(DesktopPatch(smaller, width: 2560, height: 1600))
+        var huge = bytes
+        huge[4] = 0xff
+        XCTAssertNil(DesktopPatch(huge, width: 2560, height: 1600))
+        let decoder = AVCDecoder()
+        XCTAssertThrowsError(try decoder.picture(bytes, patch: true))
+        let input = try frames()
+        _ = try decoder.picture(input[0], patch: false)
+        XCTAssertNotNil(try decoder.picture(bytes, patch: true).patch)
+        XCTAssertNil(try decoder.picture(input[1], patch: false).patch)
+        decoder.reset()
+        XCTAssertThrowsError(try decoder.picture(bytes, patch: true))
     }
 
     func testAnnexBIsBoundedAndRequiresValidPictures() throws {

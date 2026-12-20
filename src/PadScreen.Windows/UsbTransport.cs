@@ -20,6 +20,7 @@ public sealed class UsbTransport : IDisposable
     private const byte TypeJpeg = 2;
     private const byte TypeAvc = 3;
     private const byte TypePointer = 4;
+    private const byte TypePatch = 5;
     private volatile UsbVideoPeer _video;
     internal UsbVideoPeer Video => _video;
     private OutMessage _nextFrame;
@@ -288,7 +289,9 @@ public sealed class UsbTransport : IDisposable
             bool avc = ack && obj.TryGetProperty("avc", out var version) && version.ValueKind == JsonValueKind.Number
                 && version.TryGetInt32(out int n) && n == 1;
             _flow = new FrameWindow(ack, avc);
-            _video = avc ? new UsbVideoPeer(PostAvc, VideoSpace) : null;
+            bool patches = avc && obj.TryGetProperty("patch", out var region) && region.ValueKind == JsonValueKind.Number
+                && region.TryGetInt32(out int patchVersion) && patchVersion == 1;
+            _video = avc ? new UsbVideoPeer(PostAvc, VideoSpace, patches) : null;
             return true;
         }
         catch
@@ -371,13 +374,14 @@ public sealed class UsbTransport : IDisposable
         lock (_outbox) return _connected && peer == _video && _nextFrame == null;
     }
 
-    private bool PostAvc(UsbVideoPeer peer, byte[] data, int length)
+    private bool PostAvc(UsbVideoPeer peer, byte[] data, int length, bool patch)
     {
         lock (_outbox)
         {
             if (!_connected || peer != _video || !peer.Enabled || _nextFrame != null ||
                 length <= 0 || length > 4194304 || length > data.Length) return false;
-            _nextFrame = PackFrame(TypeAvc, data, length);
+            if (patch && (!peer.Patches || length <= 8 || length > DeltaRegion.MaxBytes)) return false;
+            _nextFrame = PackFrame(patch ? TypePatch : TypeAvc, data, length);
             _queueSignal.Set();
             return true;
         }
@@ -401,7 +405,7 @@ public sealed class UsbTransport : IDisposable
             if (!_connected || _capture.VideoActive) return;
             if (_nextFrame != null)
             {
-                if (_nextFrame.Type == TypeAvc) _video?.RequestKey();
+                if (_nextFrame.Type != TypeJpeg) _video?.RequestKey();
                 Interlocked.Increment(ref _droppedFrames);
                 ArrayPool<byte>.Shared.Return(_nextFrame.Data);
             }

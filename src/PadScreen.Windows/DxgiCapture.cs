@@ -3,6 +3,7 @@ using SharpDX;
 using SharpDX.D3DCompiler;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
+using RawRect = SharpDX.Mathematics.Interop.RawRectangle;
 using Device = SharpDX.Direct3D11.Device;
 using MapFlags = SharpDX.Direct3D11.MapFlags;
 using Resource = SharpDX.DXGI.Resource;
@@ -224,6 +225,9 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     }
 
     private Texture2D _videoFrame;
+    private readonly RawRect[] _dirty = new RawRect[128];
+    private readonly OutputDuplicateMoveRectangle[] _moves = new OutputDuplicateMoveRectangle[128];
+    private int _dirtyCount;
     internal Texture2D VideoFrame => _videoFrame;
     internal bool HasVideoFrame { get; private set; }
     internal bool? SeparatePointer { get; private set; }
@@ -246,8 +250,9 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 
     // Retain a GPU-owned clean frame for static desktop refreshes. Release
     // each duplication surface once, before waiting for AMF or USB.
-    internal bool CaptureVideo(int width, int height, int waitMs, out double copyMs, out double ageMs)
+    internal bool CaptureVideo(int width, int height, int waitMs, bool inspectDamage, out double copyMs, out double ageMs)
     {
+        _dirtyCount = 0;
         copyMs = ageMs = 0;
         var result = _duplication.TryAcquireNextFrame(waitMs, out var info, out var resource);
         if (!result.Success)
@@ -268,7 +273,23 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             var desc = source.Description;
             if (desc.Format != Format.B8G8R8A8_UNorm) throw new NotSupportedException("DXGI BGRA");
             if (desc.Width == width && desc.Height == height)
+            {
                 _context.CopyResource(source, _videoFrame);
+                if (inspectDamage && info.TotalMetadataBufferSize is > 0 and <= 2048)
+                {
+                    try
+                    {
+                        _duplication.GetFrameMoveRects(_moves.Length * 24, _moves, out int moves);
+                        if (moves == 0)
+                        {
+                            _duplication.GetFrameDirtyRects(_dirty.Length * 16, _dirty, out int bytes);
+                            if (bytes > 0 && (bytes % 16) == 0 && bytes <= _dirty.Length * 16)
+                                _dirtyCount = bytes / 16;
+                        }
+                    }
+                    catch (SharpDXException) { _dirtyCount = 0; }
+                }
+            }
             else
             {
                 Scale(source, width, height);
@@ -283,6 +304,26 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             resource?.Dispose();
             _duplication.ReleaseFrame();
         }
+    }
+
+    internal bool ReadDelta(DeltaRegion delta, int width, int height)
+    {
+        if (_dirtyCount == 0) return false;
+        for (int i = 0; i < _dirtyCount; ++i)
+        {
+            var r = _dirty[i];
+            if (r.Left < 0 || r.Top < 0 || r.Right > width || r.Bottom > height ||
+                r.Right <= r.Left || r.Bottom <= r.Top ||
+                !delta.Include(System.Drawing.Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom))) return false;
+        }
+        var area = delta.Area;
+        EnsureStaging(width, height);
+        var box = new ResourceRegion(area.Left, area.Top, 0, area.Right, area.Bottom, 1);
+        _context.CopySubresourceRegion(_videoFrame, 0, box, _stagingFrame, 0, 0, 0, 0);
+        var mapped = _context.MapSubresource(_stagingFrame, 0, MapMode.Read, MapFlags.None);
+        try { delta.ReadPixels(mapped.DataPointer, mapped.RowPitch); }
+        finally { _context.UnmapSubresource(_stagingFrame, 0); }
+        return delta.Compress();
     }
 
     private void EnsureScaled(int width, int height)

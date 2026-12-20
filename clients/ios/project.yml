@@ -49,6 +49,8 @@ targets:
           - Fixtures
       - path: Tests/Fixtures/AMF-2560x1600.bin
         buildPhase: resources
+      - path: Tests/Fixtures/Region.bin
+        buildPhase: resources
     dependencies:
       - target: PadScreen
     settings:

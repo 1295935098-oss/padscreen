@@ -175,6 +175,7 @@ jobs:
           test -f "$APP_PATH/Info.plist"
           test -s "$APP_PATH/default.metallib"
           test ! -e "$APP_PATH/AMF-2560x1600.bin"
+          test ! -e "$APP_PATH/Region.bin"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist")" = com.padscreen.app
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist")" = 1.0.12
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist")" = 12

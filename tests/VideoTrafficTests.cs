@@ -16,6 +16,12 @@ internal sealed class GeneratedFeed : IDisposable
     private long _start;
     private int _index;
     public static volatile bool StaticScene;
+    public static bool SmallMoves;
+    public void GetFrameMoveRects(int bytes, DXGI.OutputDuplicateMoveRectangle[] output, out int count) { count = 0; }
+    public void GetFrameDirtyRects(int bytes, SharpDX.Mathematics.Interop.RawRectangle[] output, out int count) {
+        count = 16;
+        output[0] = new SharpDX.Mathematics.Interop.RawRectangle(0, 64, 640, 240);
+    }
     public static int Missed;
     public static long LastAcquire;
     public static bool Cursor(ref Native.CURSORINFO ci) => false;
@@ -33,8 +39,11 @@ internal sealed class GeneratedFeed : IDisposable
             for (int y = 0; y < 1600; y += 42)
                 for (int x = 0; x < 2560; x += 380)
                     g.DrawString($"Document   # {x} / {y}  PadScreen", SystemFonts.DefaultFont, Brushes.Black, x, y);
+            if (SmallMoves) g.FillRectangle(Brushes.Blue, 40 * index, 64, 360, 176);
+            else {
             g.FillRectangle(Brushes.Blue, 40 * index, 64, 360, 400);
             g.FillRectangle(Brushes.Black, 1000 + index * 44, 0, 38, 1600);
+            }
         }
         var bits = bitmap.LockBits(new Rectangle(0, 0, 2560, 1600), System.Drawing.Imaging.ImageLockMode.ReadOnly, bitmap.PixelFormat);
         try {
@@ -62,6 +71,7 @@ internal sealed class GeneratedFeed : IDisposable
         _index += info.AccumulatedFrames;
         resource = _textures[_index % _textures.Length].QueryInterface<Resource>();
         info.LastPresentTime = now;
+        if (SmallMoves) info.TotalMetadataBufferSize = 16;
         Interlocked.Exchange(ref LastAcquire, now);
         return SharpDX.Result.Ok;
     }
@@ -74,6 +84,8 @@ class Test
     static void Main(string[] args)
     {
         bool legacy = args.Contains("jpeg");
+        bool patch = GeneratedFeed.SmallMoves = args.Contains("patch");
+        int patches = 0;
         int seconds = args.Length == 0 ? 10 : int.Parse(args[0]);
         using var engine = new CaptureEngine { MaxWidth = 2560, TargetFps = 60, Quality = 66, AdaptiveQuality = false, DrawCursor = false };
         var server = new WebServer(engine, null);
@@ -96,7 +108,7 @@ class Test
             bytes.CopyTo(msg, 5); stream.Write(msg);
         }
         Set("_stream", link);
-        Json(legacy ? """{"t":"usb_ready","frameAck":true}""" : """{"t":"usb_ready","frameAck":true,"avc":1}""");
+        Json(legacy ? """{"t":"usb_ready","frameAck":true}""" : """{"t":"usb_ready","frameAck":true,"avc":1,"patch":1}""");
         if (!(bool)Call("WaitForUsbReady")) throw new Exception("Handshake");
         Set("_running", true); Set("_connected", true);
         var sender = new Thread(() => Call("SenderLoop")) { IsBackground = true };
@@ -119,6 +131,16 @@ class Test
                 if (header[0] == 3) {
                     for (int j = 2; j < size - 1; ++j)
                         if (body[j] == 1 && body[j-1] == 0 && body[j-2] == 0 && (body[j+1] & 31) == 5) { idr = true; break; }
+                } else if (header[0] == 5 && patch) {
+                    if (patches++ == 0) {
+                        if (!body.AsSpan(0,8).SequenceEqual(new byte[]{0,0,0,64,2,128,0,176})) throw new Exception("Invalid patch dimensions");
+                        using var z = new System.IO.Compression.DeflateStream(new MemoryStream(body,8,size-8),System.IO.Compression.CompressionMode.Decompress);
+                        var raw = new byte[640*176*4]; z.ReadExactly(raw);
+                        if (z.ReadByte() != -1 || raw[(80*640+310)*4] < 220 || raw[(80*640+310)*4+2] > 20)
+                            throw new Exception("Invalid BGRA patch");
+                        var fixture = args.FirstOrDefault(x => x.StartsWith("fixture="));
+                        if (fixture != null) File.WriteAllBytes(fixture.Substring(8),body.AsSpan(0,size).ToArray());
+                    }
                 } else if (header[0] != 2 || body[0] != 255 || body[1] != 216) throw new Exception("Invalid frame");
                 return (header[0], size, idr);
             }
@@ -136,7 +158,7 @@ class Test
             while (clock.Elapsed.TotalSeconds < seconds + 2) {
                 var msg = Read();
                 long now = Stopwatch.GetTimestamp();
-                if (msg.kind != (legacy ? 2 : 3) || (!legacy && n == 1 && !msg.key))
+                if ((msg.kind != (legacy ? 2 : 3) && !(patch && !legacy && msg.kind == 5)) || (!legacy && n == 1 && !msg.key))
                     throw new Exception("Unexpected video type " + msg.kind + " " + engine.Timing);
                 if (clock.ElapsedMilliseconds < 2000) { GeneratedFeed.Missed = 0; continue; }
                 if (last != 0) gaps.Add(Stopwatch.GetElapsedTime(last, now).TotalMilliseconds);
@@ -146,9 +168,10 @@ class Test
             }
             double P(List<double> a, double f) => a.Order().ElementAt((int)((a.Count-1)*f));
             Console.WriteLine(engine.Timing);
-            Console.WriteLine($"codec={engine.EncoderName} frames={counted} fps={1000*gaps.Count/gaps.Sum():F2} gap95={P(gaps,.95):F2} gap99={P(gaps,.99):F2} over25ms={gaps.Count(g=>g>25)} enc50={P(encodes,.5):F2} enc95={P(encodes,.95):F2} acquireToLocal50={P(delays,.5):F2} acquireToLocal95={P(delays,.95):F2} mbps={sum*8e-6/seconds:F2} merged={GeneratedFeed.Missed} drops={usb.DroppedFrames}");
+            Console.WriteLine($"codec={engine.EncoderName} patches={patches} frames={counted} fps={1000*gaps.Count/gaps.Sum():F2} gap95={P(gaps,.95):F2} gap99={P(gaps,.99):F2} over25ms={gaps.Count(g=>g>25)} enc50={P(encodes,.5):F2} enc95={P(encodes,.95):F2} acquireToLocal50={P(delays,.5):F2} acquireToLocal95={P(delays,.95):F2} mbps={sum*8e-6/seconds:F2} merged={GeneratedFeed.Missed} drops={usb.DroppedFrames}");
             if (engine.CurrentWidth != 2560 || engine.CurrentHeight != 1600 || engine.Quality != 66) throw new Exception("Format changed");
             if (legacy) return;
+            if (patch && patches < counted * 0.80) throw new Exception("Dirty region path unused");
             GeneratedFeed.StaticScene = true;
             Json("""{"t":"avcSync"}"""); Until((kind, key) => kind == 3 && key);
             GeneratedFeed.StaticScene = false;

@@ -24,3 +24,9 @@ fragment half4 padVideoFragment(VideoVertex input [[stage_in]],
                         y + 1.8556 * uv.x);
     return half4(half3(saturate(rgb)), 1.0h);
 }
+
+fragment half4 padPatchFragment(VideoVertex input [[stage_in]],
+                               texture2d<half> patch [[texture(0)]]) {
+    constexpr sampler pixel(coord::normalized, address::clamp_to_edge, filter::nearest);
+    return half4(patch.sample(pixel, input.uv).rgb, 1.0h);
+}

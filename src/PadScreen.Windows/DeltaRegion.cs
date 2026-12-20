@@ -1,0 +1,64 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+
+namespace PadScreen;
+
+/// <summary>
+/// One lossless BGRA rectangle covering *every* change since the most recent
+/// AVC picture. Each patch is independently composited onto that same picture.
+/// Missing damage metadata, moves, scaling or a large union force a full frame.
+/// </summary>
+internal sealed class DeltaRegion
+{
+    private const int MaxPixels = 262144;
+    public const int MaxBytes = 65536;
+    private readonly int _width, _height;
+    private byte[] _tight;
+    private readonly MemoryStream _encoded = new(8192);
+    public Rectangle Area { get; private set; }
+    public byte[] Bytes => _encoded.GetBuffer();
+    public int Length => (int)_encoded.Length;
+
+    public DeltaRegion(int width, int height) => (_width, _height) = (width, height);
+    public void Clear()
+    {
+        Area = Rectangle.Empty;
+        _encoded.SetLength(0);
+    }
+
+    public bool Include(Rectangle change)
+    {
+        if (change.Width <= 0 || change.Height <= 0 || change.X < 0 || change.Y < 0 ||
+            change.Width > _width - change.X || change.Height > _height - change.Y) return false;
+        var next = Area.IsEmpty ? change : Rectangle.Union(Area, change);
+        if (next.Width * next.Height > Math.Min(MaxPixels, _width * _height / 8)) return false;
+        Area = next;
+        return true;
+    }
+
+    public void ReadPixels(IntPtr source, int pitch)
+    {
+        int stride = Area.Width * 4;
+        if (source == IntPtr.Zero || pitch < stride || Area.IsEmpty) throw new ArgumentException("BGRA staging");
+        _tight ??= new byte[MaxPixels * 4];
+        if (pitch == stride) Marshal.Copy(source, _tight, 0, stride * Area.Height);
+        else for (int y = 0; y < Area.Height; y++)
+            Marshal.Copy(source + y * pitch, _tight, y * stride, stride);
+    }
+
+    public bool Compress()
+    {
+        if (Area.IsEmpty || _tight == null) return false;
+        _encoded.SetLength(8);
+        _encoded.Position = 8;
+        var header = _encoded.GetBuffer();
+        BinaryPrimitives.WriteUInt16BigEndian(header, (ushort)Area.X);
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(2), (ushort)Area.Y);
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4), (ushort)Area.Width);
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(6), (ushort)Area.Height);
+        using (var stream = new DeflateStream(_encoded, CompressionLevel.Fastest, leaveOpen:true))
+            stream.Write(_tight, 0, Area.Width * Area.Height * 4);
+        return Length > 8 && Length <= MaxBytes;
+    }
+}

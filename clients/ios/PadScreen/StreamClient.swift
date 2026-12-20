@@ -242,7 +242,7 @@ final class StreamClient: NSObject, ObservableObject {
         frames.onAVCControl = { [weak usbServer] token, command in
             usbServer?.sendText("{\"t\":\"\(command)\"}", session: token)
         }
-        usbServer.onVideo = { token, frame in inbox.enqueueVideo(frame, from: token) }
+        usbServer.onVideo = { token, frame, patch in inbox.enqueueVideo(frame, from: token, patch: patch) }
         usbServer.onPointer = { token, pointer in inbox.enqueuePointer(pointer, from: token) }
         usbServer.onFrame = { token, frame in
             inbox.enqueue(frame, from: token)

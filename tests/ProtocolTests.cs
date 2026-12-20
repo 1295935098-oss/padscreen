@@ -70,6 +70,16 @@ class Test {
  CheckLowLatency(listener,server,capture);
  }
  static void CheckLowLatency(TcpListener listener, WebServer server, CaptureEngine capture) {
+ var dirty=new DeltaRegion(2560,1600);
+ var r=new Rectangle(480,90,320,90);
+ if(!dirty.Include(r) || dirty.Area!=r ||
+    !dirty.Include(new Rectangle(720,120,200,120))||dirty.Area!=new Rectangle(480,90,440,150))
+     throw new Exception("A patch must include ALL changes since last AVC picture");
+ if(dirty.Include(new Rectangle(2400,1450,90,30)))throw new Exception("Oversized patch");
+ dirty.Clear();
+ if(dirty.Include(new Rectangle(-1,0,2,10)) || dirty.Include(new Rectangle(2559,0,3,1)) ||
+    dirty.Include(Rectangle.Empty))throw new Exception("Out-of-frame dirty region");
+ Console.WriteLine("Cumulative dirty area, cutover and bounds passed");
  var p=UsbPointer.Position(new Rectangle(-2560,200,2560,1600),-1280,1000,32,1);
  if(!p.Pack().SequenceEqual(new byte[]{1,128,0,128,0,3,51}) ||
     UsbPointer.Position(new Rectangle(0,0,2560,1600),2560,100,32,1).Style!=0)

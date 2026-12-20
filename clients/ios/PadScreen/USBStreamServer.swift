@@ -6,7 +6,7 @@ import VideoToolbox
 /// One serial owner for listener, sockets, framing and per-connection acknowledgements.
 final class USBStreamServer {
     var onFrame: ((UUID, Data) -> Void)?
-    var onVideo: ((UUID, Data) -> Void)?
+    var onVideo: ((UUID, Data, Bool) -> Void)?
     var onPointer: ((UUID, Data) -> Void)?
     var onText: ((UUID, String) -> Void)?
     var onStateChange: ((UUID?, String) -> Void)?
@@ -139,7 +139,7 @@ final class USBStreamServer {
                 let video = self.onVideo != nil && MTLCreateSystemDefaultDevice() != nil &&
                     VTIsHardwareDecodeSupported(kCMVideoCodecType_H264)
                 let version = video ? 1 : 0
-                self.send(Data("{\"t\":\"usb_ready\",\"frameAck\":true,\"proto\":1,\"avc\":\(version),\"name\":\"iPad\"}".utf8))
+                self.send(Data("{\"t\":\"usb_ready\",\"frameAck\":true,\"proto\":1,\"avc\":\(version),\"patch\":\(version),\"name\":\"iPad\"}".utf8))
                 self.onStateChange?(token, "USB 已连接")
                 self.receive(on: candidate, token: token)
             case .failed, .cancelled:
@@ -161,10 +161,10 @@ final class USBStreamServer {
             guard let self, let socket, self.connection === socket, self.session == token else { return }
             if let data, !data.isEmpty {
                 let valid = self.reader.consume(data) { type, payload in
-                    if type == 2 || type == 3 {
+                    if type == 2 || type == 3 || type == 5 {
                         self.received &+= 1
                         self.send(Data("{\"t\":\"frameAck\",\"n\":\(self.received)}".utf8))
-                        if type == 3 { self.onVideo?(token, payload) }
+                        if type != 2 { self.onVideo?(token, payload, type == 5) }
                         else { self.onFrame?(token, payload) }
                     } else if type == 4 {
                         self.onPointer?(token, payload)

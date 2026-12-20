@@ -90,6 +90,23 @@ final class AVCDecoder {
     private var session: VTDecompressionSession?
     private var lastSPS: Data?
     private var lastPPS: Data?
+    private var base: CVPixelBuffer?
+    struct Picture {
+        let pixels: CVPixelBuffer
+        let patch: DesktopPatch?
+    }
+
+    func picture(_ data: Data, patch: Bool) throws -> Picture {
+        if patch {
+            guard let base else { throw Failure.needIDR }
+            guard let overlay = DesktopPatch(data, width: CVPixelBufferGetWidth(base),
+                                            height: CVPixelBufferGetHeight(base)) else { throw Failure.malformed }
+            return Picture(pixels: base, patch: overlay)
+        }
+        let image = try decode(data)
+        base = image
+        return Picture(pixels: image, patch: nil)
+    }
     private final class Output {
         var image: CVPixelBuffer?
         var status: OSStatus = noErr
@@ -98,6 +115,7 @@ final class AVCDecoder {
     deinit { reset() }
 
     func reset() {
+        base = nil
         if let session { VTDecompressionSessionInvalidate(session) }
         session = nil
         format = nil

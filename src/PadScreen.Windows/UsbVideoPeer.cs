@@ -7,17 +7,20 @@ namespace PadScreen;
 /// </summary>
 internal sealed class UsbVideoPeer
 {
-    private readonly Func<UsbVideoPeer, byte[], int, bool> _offer;
+    private readonly Func<UsbVideoPeer, byte[], int, bool, bool> _offer;
     private readonly Func<UsbVideoPeer, bool> _space;
     private int _enabled = 1, _refresh = 1;
-    public UsbVideoPeer(Func<UsbVideoPeer, byte[], int, bool> offer, Func<UsbVideoPeer, bool> space)
+    public UsbVideoPeer(Func<UsbVideoPeer, byte[], int, bool, bool> offer, Func<UsbVideoPeer, bool> space, bool patches)
     {
+        Patches = patches;
         _offer = offer;
         _space = space;
     }
     public bool Enabled => Volatile.Read(ref _enabled) == 1;
     public bool CanEncode => Enabled && _space(this);
-    public bool Post(byte[] frame, int length) => Enabled && _offer(this, frame, length);
+    public bool Patches { get; }
+    public bool Post(byte[] frame, int length, bool patch = false) =>
+        Enabled && (!patch || Patches) && _offer(this, frame, length, patch);
     public void RequestKey() => Interlocked.Exchange(ref _refresh, 1);
     public bool TakeKeyRequest() => Interlocked.Exchange(ref _refresh, 0) != 0;
     public void Disable() => Interlocked.Exchange(ref _enabled, 0);

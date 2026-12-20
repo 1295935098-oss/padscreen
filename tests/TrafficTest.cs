@@ -49,6 +49,8 @@ internal sealed class GeneratedFeed : IDisposable
         resource=textures[index++%2].QueryInterface<Resource>();
         return Result.Ok;
     }
+    public void GetFrameMoveRects(int n, SharpDX.DXGI.OutputDuplicateMoveRectangle[] a, out int count) { count = 0; }
+    public void GetFrameDirtyRects(int n, SharpDX.Mathematics.Interop.RawRectangle[] a, out int count) { count = 0; }
     public void ReleaseFrame(){}
     public void Dispose(){foreach(var t in textures)t?.Dispose();}
 }
