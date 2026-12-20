@@ -36,6 +36,9 @@ class Test {
  timing.Sent();timing.Sent();timing.Ack(1);timing.Ack(2);
  if(!timing.TakeTiming().Contains("ackSamples=2") || !timing.TakeTiming().Equals("ackSamples=0")) throw new Exception("ack sample counters");
  Console.WriteLine("Ack sampling passed");
+ var cadence=UsbTransport.Cadence(new double[]{16.4,25,26,15,80,500},5);
+ if(!cadence.Contains("sendOver25=2") || !cadence.Contains("sendMax=80.00") ||
+    UsbTransport.Cadence(Array.Empty<double>(),0)!="sendSamples=0")throw new Exception("Send cadence "+cadence);
  var trace=new FrameWindow(true,true);
  long tick=System.Diagnostics.Stopwatch.GetTimestamp();
  long source=tick-System.Diagnostics.Stopwatch.Frequency/100;
@@ -48,7 +51,9 @@ class Test {
  trace.Ack(1); trace.Presented(99,6.5);
  trace.Presented(1,double.NaN); trace.Presented(1,-9);
  trace.Presented(1,6.5); trace.Presented(1,7.5);
+ trace.DisplayRate(59.92);trace.DisplayRate(-1);trace.DisplayRate(double.PositiveInfinity);
  string sample=trace.TakeTiming();
+ if(!sample.Contains("displayFps=59.9"))throw new Exception("Presentation rate was lost");
  if(!sample.Contains("videoSamples=1 ")||!sample.Contains("rxMetalP50=6.50")||
     !sample.Contains("sourceMetalLo50=")||!sample.Contains("sourceMetalHi50="))throw new Exception("invalid timing "+sample);
  if(!trace.TakeTiming().Equals("ackSamples=0")) throw new Exception("stale timing");
@@ -88,6 +93,80 @@ class Test {
  }
  CheckLowLatency(listener,server,capture);
  CheckLateDisconnect(server);
+ CheckPatchPerformance();
+ CheckLogBackpressure();
+ }
+ static void CheckLogBackpressure() {
+ using var busy = new ManualResetEventSlim();
+ using var release = new ManualResetEventSlim();
+ using var done = new ManualResetEventSlim();
+ int calls=0;
+ var log = new DiagnosticLog(line => {
+     int k=Interlocked.Increment(ref calls);
+     if(k==1) {
+         busy.Set();
+         release.Wait(4000);
+         throw new IOException("Simulated disk failure");
+     }
+     if(line=="200")done.Set();
+ });
+ try {
+     var task = Task.Run(() => {
+         log.Post("first");
+         if(!busy.Wait(2000)) throw new Exception("No log writer");
+         for(int i=1;i<=200;i++) log.Post(i.ToString());
+     });
+     if(!task.Wait(2500)||log.Latest!="200"||calls!=1)throw new Exception("Log I/O blocked receiver");
+ } finally {release.Set();}
+ if(!done.Wait(2500)||calls!=2)throw new Exception("Failed to coalesce logs after a blocked write");
+ Console.WriteLine("Blocked diagnostic sink and I/O error left the receiver responsive, latest update retained");
+ }
+ static void CheckPatchPerformance() {
+ var pace = new PatchPacer();
+ long now = 10_000;
+ for(int i=0; i<90; i++) {
+     pace.Observe(now, i%20==0?14:1.2, 60);
+     if(!pace.Ready(now)) throw new Exception("A single spike disabled patch delivery");
+     now += 17;
+ }
+ foreach(int expected in new[]{160,320,640,1280,2560,5000,5000}) {
+     pace.Observe(now,11,60); now+=17;
+     if(!pace.Ready(now)) throw new Exception("Spurious cooldown");
+     pace.Observe(now,13,60);
+     if(pace.Ready(now+expected-1)||!pace.Ready(now+expected)) throw new Exception("Wrong patch backoff");
+     now+=expected;
+ }
+ for(int i=0; i<65; i++){pace.Observe(now,1.5,60); now+=17;}
+ pace.Observe(now,12,60); pace.Observe(now+17,11,60);
+ if(!pace.Ready(now+177)||pace.Ready(now+176)) throw new Exception("Healthy patches should reset backoff");
+ now+=177;
+ for(int i=0;i<80;i++) { pace.Observe(now,i%20==0 ? 10 : 2,60); now+=17; }
+ pace.Observe(now,12,60); pace.Observe(now+17,12,60);
+ if(!pace.Ready(now+177))throw new Exception("Isolated spikes kept the long cooldown alive");
+ pace = default;
+ pace.Observe(18,7,120); pace.Observe(26,6,120);
+ if(pace.Ready(180)) throw new Exception("Refresh-dependent patch budget");
+ pace.TooLarge(225);
+ if(pace.Ready(1724)||!pace.Ready(1725)) throw new Exception("Noisy patch backoff");
+ var noisy = new DeltaRegion(2560,1600);
+ if(!noisy.Include(new Rectangle(0,0,512,512))) throw new Exception("Largest legal patch rejected");
+ var source = new byte[512*512*4]; new Random(321).NextBytes(source);
+ var pin = System.Runtime.InteropServices.GCHandle.Alloc(source,System.Runtime.InteropServices.GCHandleType.Pinned);
+ try {
+     noisy.ReadPixels(pin.AddrOfPinnedObject(),512*4);
+     if(noisy.Compress()||noisy.Length<=DeltaRegion.MaxBytes||noisy.Length>DeltaRegion.MaxBytes*3)
+         throw new Exception("Abort noisy patch before compressing the entire region: " + noisy.Length);
+     Console.WriteLine($"Incompressible 1 MiB patch abandoned at {noisy.Length} compressed bytes");
+     Array.Fill(source,(byte)0x8a);
+     noisy.ReadPixels(pin.AddrOfPinnedObject(),512*4);
+     if(!noisy.Compress())throw new Exception("Reused patch buffer retained aborted data");
+     using var packed = new System.IO.Compression.DeflateStream(new MemoryStream(noisy.Bytes,8,noisy.Length-8),
+          System.IO.Compression.CompressionMode.Decompress);
+     var received=new byte[source.Length];
+     packed.ReadExactly(received);
+     if(!source.SequenceEqual(received)||packed.ReadByte()!=-1) throw new Exception("Corrupt multi-part BGRA");
+ } finally {pin.Free();}
+ Console.WriteLine("Patch spike recovery, sustained pressure, early compression cutoff and buffer reuse passed");
  }
  static void CheckLateDisconnect(WebServer server) {
  using var engine=new CaptureEngine();

@@ -7,7 +7,7 @@ import Darwin
 
 // Keep framing and all test state on the same actor as the simulated app.
 @MainActor
-private final class TestPeerReader {
+final class TestPeerReader {
     let peer: NWConnection
     let decoder = USBPacketReader()
     let onMessage: ([String: Any]) -> Void

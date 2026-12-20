@@ -49,7 +49,7 @@ public sealed class UsbTransport : IDisposable
     private long _bytesSent;
     private long _bytesSentLast;
     private long _statsLastTicks;
-    private long _writtenFrames;
+    private long _writtenFrames, _writtenPatches;
     private long _oversize;
     private readonly object _statsGate = new();
     private readonly double[] _sendIntervals = new double[256];
@@ -137,9 +137,8 @@ public sealed class UsbTransport : IDisposable
                     _writtenFrames = 0;
                     maxWrite = _maxWriteMs;
                     _maxWriteMs = 0;
-                    Array.Sort(_sendIntervals, 0, _intervalCount);
-                    cadence = _intervalCount == 0 ? "sendSamples=0" :
-                        FormattableString.Invariant($"sendSamples={_intervalCount} sendP95={_sendIntervals[(_intervalCount * 95 - 1) / 100]:F2} sendMax={_sendIntervals[_intervalCount - 1]:F2}");
+                    cadence = Cadence(_sendIntervals, _intervalCount) + " sentPatches=" + _writtenPatches;
+                    _writtenPatches = 0;
                     _intervalCount = 0;
                 }
                 string ackTiming = _flow.TakeTiming();
@@ -250,7 +249,7 @@ public sealed class UsbTransport : IDisposable
                 string hello = _server.BuildHelloJson("ios", "usb");
                 lock (_statsGate)
                 {
-                    _writtenFrames = _lastWritten = 0;
+                    _writtenPatches = _writtenFrames = _lastWritten = 0;
                     _intervalCount = 0;
                     _maxWriteMs = 0;
                     _bytesSentLast = Interlocked.Read(ref _bytesSent);
@@ -345,6 +344,15 @@ public sealed class UsbTransport : IDisposable
         }
     }
 
+    internal static string Cadence(double[] intervals, int count)
+    {
+        if (count == 0) return "sendSamples=0";
+        Array.Sort(intervals, 0, count);
+        int late = 0;
+        while (late < count && intervals[count - 1 - late] > 25) ++late;
+        return FormattableString.Invariant($"sendSamples={count} sendP95={intervals[(count * 95 - 1) / 100]:F2} sendMax={intervals[count - 1]:F2} sendOver25={late}");
+    }
+
     private void HandleInput(string text)
     {
         try
@@ -362,7 +370,12 @@ public sealed class UsbTransport : IDisposable
                         break;
                     case "avcSync": _video?.RequestKey(); break;
                     case "avcOff": _video?.Disable(); break;
-                    case "diag": _server.ReportDiag("usb", text); break;
+                    case "diag":
+                        if (_capture.VideoActive && root.TryGetProperty("displayFPS", out var rate) &&
+                            rate.ValueKind == JsonValueKind.Number && rate.TryGetDouble(out var fps))
+                            _flow.DisplayRate(fps);
+                        _server.ReportDiag("usb", text);
+                        break;
                     case "move": _input.MoveAbsolute(GetDouble(root, "x"), GetDouble(root, "y")); break;
                     case "down":
                         if (HasXY(root)) _input.ButtonAt(GetDouble(root, "x"), GetDouble(root, "y"), GetString(root, "button", "left"), true);
@@ -522,6 +535,7 @@ public sealed class UsbTransport : IDisposable
                     if (msg.Pooled)
                     {
                         ++_writtenFrames;
+                        if (msg.Type == TypePatch) ++_writtenPatches;
                         long finish = Stopwatch.GetTimestamp();
                         if (_lastWritten != 0 && _intervalCount < _sendIntervals.Length)
                             _sendIntervals[_intervalCount++] = Stopwatch.GetElapsedTime(_lastWritten, finish).TotalMilliseconds;

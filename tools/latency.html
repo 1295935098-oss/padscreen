@@ -58,7 +58,7 @@ summary{cursor:pointer;color:var(--mint)}#log{display:block;margin:12px 0;width:
 </footer>
 <details>
 <summary>读取 v12 的 USB 日志，检查尺寸、帧率和软件延迟</summary>
-<p>在 Windows 程序目录选择 usbdiag.log。最近 60 条相同模式、相同尺寸的记录中，只统计有持续画面变化的区间。文件在本页处理。</p>
+<p>在 Windows 程序目录选择 usbdiag.log。最近 60 条编码、尺寸、目标帧率和画质相同的记录中，只统计有持续画面变化的区间。文件在本页处理。</p>
 <input id="log" type="file" accept=".log,.txt" aria-label="选择 USB 日志">
 <output id="report" aria-live="polite"></output>
 <small>估算值来自 Windows 的桌面更新时间、发送时间、收包确认和 iPad 本地显示回调。它包括软件传输和渲染，不能代替两块屏幕的同拍差值。日志中每秒采样，以下耗时取各秒中位数的中位数。</small>
@@ -87,7 +87,7 @@ function summarizeLog(text){
    if(rows.length>=60)break;
    const fields=Object.fromEntries(Array.from(line.matchAll(/(?:^|\s)([A-Za-z0-9]+)=([^\s]+)/g),match=>[match[1],match[2]]));
    if(!/^\d{2,5}x\d{2,5}$/.test(fields.size)||!fields.codec||fields.sentFps===undefined)continue;
-   if(rows.length&&(fields.codec!==rows[0].codec||fields.size!==rows[0].size))break;
+   if(rows.length&&['codec','size','target','quality'].some(k=>fields[k]!==rows[0][k]))break;
    rows.push(fields);
  }
  if(!rows.length)return '没有找到有效记录，请确认选择的是 usbdiag.log。';
@@ -101,7 +101,18 @@ function summarizeLog(text){
    if(!a.length)return '—';
    return ((a[Math.floor(a.length/2)]+a[Math.floor((a.length-1)/2)])/2).toFixed(1);
  }
- const stable=header+'　发送 '+median(active,'sentFps')+' FPS　有效记录 '+active.length+' 条';
+ let stable=header+'　发送 '+median(active,'sentFps')+' FPS';
+ const video=last.codec==='AMF-H264';
+ const shown=active.filter(r=>num(r.displayFps)>=0&&num(r.displayFps)<=240);
+ if(video&&shown.length)stable+='　显示 '+median(shown,'displayFps')+' FPS';
+ stable+='　有效记录 '+active.length+' 条';
+ const validCount=v=>Number.isInteger(num(v))&&num(v)>=0&&num(v)<=256;
+ const cadence=active.filter(r=>num(r.target)===60&&validCount(r.sendSamples)&&validCount(r.sendOver25)&&num(r.sendOver25)<=num(r.sendSamples));
+ const sum=(list,key)=>list.reduce((n,r)=>n+num(r[key]),0);
+ if(sum(cadence,'sendSamples'))stable+='\n发送间隔超过 25 ms 的次数　'+sum(cadence,'sendOver25')+' / '+sum(cadence,'sendSamples');
+ const patches=active.filter(r=>validCount(r.sentPatches));
+ if(video&&patches.length)stable+='\n局部更新 '+sum(patches,'sentPatches')+' 帧';
+ if(!video)return stable+'\nJPEG 路径未采集 Metal 呈现时间。';
  const samples=active.filter(r=>num(r.videoSamples)>0&&num(r.sourceMetalLo50)>=0&&num(r.sourceMetalHi50)>=num(r.sourceMetalLo50));
  if(!samples.length)return stable+'\n没有匹配的显示回调，请确认两端均为 v12 并启用了 H.264。';
  return stable+'\n采集至 Metal 显示估算 '+median(samples,'sourceMetalLo50')+'–'+median(samples,'sourceMetalHi50')+

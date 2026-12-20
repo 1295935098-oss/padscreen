@@ -2,6 +2,8 @@ import Foundation
 import XCTest
 import CoreVideo
 import Metal
+import Network
+import Combine
 import UIKit
 @testable import PadScreen
 
@@ -199,6 +201,98 @@ final class AVCTests: XCTestCase {
         XCTAssertEqual(meter.sample(shown: 90, at: 3.5), 20)
         XCTAssertEqual(meter.sample(shown: 90, at: 4.5), 0)
         XCTAssertNil(meter.sample(shown: 1, at: 5))
+    }
+
+    // Exercise the actual socket, parser, client and decoder with a Windows
+    // bitstream. Inject the stream even on a headless simulator that cannot
+    // advertise a GPU. Only the final panel callback is simulated here.
+    @MainActor func testUSBVideoPatchAndDisplayFeedback() throws {
+        let port = UInt16.random(in: 25000...42000)
+        let client = StreamClient(usbServer: USBStreamServer(port: port))
+        let ready = expectation(description: "USB listener")
+        let connected = expectation(description: "desktop metadata")
+        let feedback = expectation(description: "sample after six visible pictures")
+        let jpegShown = expectation(description: "compatibility path")
+        let acknowledged = expectation(description: "seven receipt ACKs")
+        let cursor = expectation(description: "cursor does not advance wire sequence")
+        var subscriptions = Set<AnyCancellable>()
+        client.$usbStatus.filter { $0.contains("已就绪") }.prefix(1)
+            .sink { _ in ready.fulfill() }.store(in: &subscriptions)
+        client.$monitors.filter { $0.count == 1 }.prefix(1)
+            .sink { _ in connected.fulfill() }.store(in: &subscriptions)
+        client.startUSB()
+        defer { subscriptions.removeAll(); client.disconnect() }
+        wait(for: [ready], timeout: 8)
+        let endpoint = try XCTUnwrap(NWEndpoint.Port(rawValue: port))
+        let peer = NWConnection(host: "127.0.0.1", port: endpoint, using: .tcp)
+        defer { peer.cancel() }
+
+        func send(_ kind: UInt8, _ payload: Data) {
+            var packet = Data([kind])
+            var length = UInt32(payload.count).bigEndian
+            withUnsafeBytes(of: &length) { packet.append(contentsOf: $0) }
+            packet.append(payload)
+            peer.send(content: packet, completion: .contentProcessed { _ in })
+        }
+        let hello = Data(#"{"t":"hello","monitor":"main","monitors":[{"name":"main","w":2560,"h":1600,"primary":true}],"settings":{"mode":"mirror","fps":60,"quality":66,"maxw":2560}}"#.utf8)
+        let input = try frames()
+        let url = try XCTUnwrap(Bundle(for: AVCTests.self).url(forResource: "Region", withExtension: "bin"))
+        let patch = try Data(contentsOf: url)
+        let video: [(UInt8,Data)] = [(3,input[0]),(3,input[1]),(5,patch),(3,input[2]),(3,input[3]),(3,input[4])]
+        var receipts = [Int]()
+        var shown = 0
+        let reader = TestPeerReader(peer) { result in
+            switch result["t"] as? String {
+            case "usb_ready":
+                XCTAssertEqual(result["frameAck"] as? Bool, true)
+                XCTAssertEqual(result["avc"] as? Int, result["patch"] as? Int)
+                send(1, hello)
+            case "frameAck":
+                receipts.append(result["n"] as? Int ?? -1)
+                if receipts.count == 7 { acknowledged.fulfill() }
+            case "presented":
+                XCTAssertEqual(result["n"] as? Int, 6)
+                XCTAssertGreaterThanOrEqual(result["us"] as? Int ?? -1, 0)
+                XCTAssertEqual(shown, 6)
+                feedback.fulfill()
+            case "avcSync", "avcOff": XCTFail("unexpected decoder recovery")
+            default: break
+            }
+        }
+        defer { withExtendedLifetime(reader) {} }
+        client.frames.videos.sink { frame in
+            guard let frame else { return }
+            shown += 1
+            XCTAssertEqual(frame.wireID, UInt64(shown))
+            XCTAssertEqual(frame.patch != nil, shown == 3)
+            XCTAssertEqual(frame.size, CGSize(width: 2560, height: 1600))
+            client.frames.videoPresented(frame, at: FrameStore.clock)
+            if shown < video.count { send(video[shown].0, video[shown].1) }
+        }.store(in: &subscriptions)
+        client.frames.pointers.compactMap { $0 }.prefix(1).sink { point in
+            XCTAssertEqual(point.style, 1)
+            cursor.fulfill()
+        }.store(in: &subscriptions)
+        client.frames.images.compactMap { $0 }.prefix(1).sink { _ in
+            jpegShown.fulfill()
+        }.store(in: &subscriptions)
+        peer.start(queue: .main)
+        reader.read()
+        wait(for: [connected], timeout: 10)
+        send(4, Data([1,128,0,128,0,3,0]))
+        send(video[0].0, video[0].1)
+        wait(for: [feedback, cursor], timeout: 15)
+        XCTAssertEqual(client.videoSize, CGSize(width: 2560,height: 1600))
+        let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 160,height: 90)).jpegData(withCompressionQuality: 0.8) { c in
+            UIColor.blue.setFill()
+            c.fill(CGRect(x: 0,y: 0,width: 160,height: 90))
+        }
+        send(2, jpeg)
+        wait(for: [jpegShown, acknowledged], timeout: 8)
+        XCTAssertEqual(receipts, Array(1...7))
+        XCTAssertEqual(client.frames.metrics().shown, 7)
+        XCTAssertNil(client.frames.currentVideo)
+        XCTAssertNil(client.frames.currentPointer)
     }
 
     func testRepeatedAVCBurstsAndDecoderReset() throws {

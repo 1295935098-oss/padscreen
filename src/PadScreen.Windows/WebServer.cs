@@ -293,25 +293,16 @@ public sealed partial class WebServer : IDisposable
         Interlocked.Add(ref _totalBytes, bytes);
     }
 
-    private readonly object _diagGate = new object();
-    private string _diagJson = "{}";
+    private readonly DiagnosticLog _diagnostics = new(line =>
+        File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "diag.log"), line + "\r\n"));
 
-    /// <summary>接收 iPad 端每 2 秒上报的接收/解码/主线程延迟，并写入 diag.log 供定位。</summary>
     internal void ReportDiag(string source, string json)
     {
         string line = DateTime.Now.ToString("HH:mm:ss.fff") + " [" + source + "] " + json;
-        lock (_diagGate) _diagJson = line;
-        try
-        {
-            File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "diag.log"), line + "\r\n");
-        }
-        catch { }
+        _diagnostics.Post(line);
     }
 
-    internal string BuildDiagJson()
-    {
-        lock (_diagGate) return _diagJson;
-    }
+    internal string BuildDiagJson() => _diagnostics.Latest;
 
     internal string BuildSettingsJson()
     {

@@ -356,6 +356,9 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             EnsureStaging((area.Width + 63) & ~63, (area.Height + 15) & ~15);
         var box = new ResourceRegion(area.Left, area.Top, 0, area.Right, area.Bottom, 1);
         _context.CopySubresourceRegion(_videoFrame, 0, box, _stagingFrame, 0, 0, 0, 0);
+        // Submit the small staging copy before the CPU needs its result.
+        // Keep this explicit flush off the full-frame video path.
+        _context.Flush();
         var mapped = _context.MapSubresource(_stagingFrame, 0, MapMode.Read, MapFlags.None);
         try { delta.ReadPixels(mapped.DataPointer, mapped.RowPitch); }
         finally { _context.UnmapSubresource(_stagingFrame, 0); }

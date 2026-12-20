@@ -13,8 +13,8 @@ public sealed partial class CaptureEngine
     private VideoConfig? _videoConfig, _failedConfig;
     private AmfEncoder _hardware;
     private DeltaRegion _delta;
-    private int _patches, _latePatches;
-    private long _patchCooldown;
+    private int _patches;
+    private PatchPacer _patchPacer;
     private long _startedAt, _lastVideoAt, _lastKeyAt, _periodStart;
     private int _pictures, _repeats;
     private double _videoEncode, _videoAge, _videoCopy, _videoMax;
@@ -63,8 +63,7 @@ public sealed partial class CaptureEngine
                 _hardware = _dxgi.StartVideo(monitor, w, h, fps, config.Quality);
                 _videoConfig = config;
                 _delta = peer.Patches && AllowPatches ? new DeltaRegion(w, h) : null;
-                _latePatches = 0;
-                _patchCooldown = 0;
+                _patchPacer = default;
                 _failedConfig = null;
                 VideoError = "";
                 _startedAt = Environment.TickCount64;
@@ -81,7 +80,7 @@ public sealed partial class CaptureEngine
                 eventPaced = true;
                 return true;
             }
-            bool inspect = _delta != null && _lastKeyAt != 0 && Environment.TickCount64 >= _patchCooldown;
+            bool inspect = _delta != null && _lastKeyAt != 0 && _patchPacer.Ready(Environment.TickCount64);
             bool changed = _dxgi.CaptureVideo(w, h, eventPaced ? 18 : 1, inspect, out double copy, out double age);
             long now = Environment.TickCount64;
             OverlayCursor = DrawCursor && _dxgi.SeparatePointer != false;
@@ -108,7 +107,7 @@ public sealed partial class CaptureEngine
                 {
                     patch = _dxgi.ReadDelta(_delta, w, h);
                     if (!patch && _delta.Length > DeltaRegion.MaxBytes)
-                        _patchCooldown = now + 1500;
+                        _patchPacer.TooLarge(now);
                 }
                 catch
                 {
@@ -120,19 +119,7 @@ public sealed partial class CaptureEngine
             int size = patch ? _delta.Length : _hardware.Encode(_dxgi.VideoFrame, key);
             if (!patch) _delta?.Clear();
             double encode = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-            if (patch)
-            {
-                double lateThreshold = Math.Min(8.0, 600.0 / fps);
-                if (encode > lateThreshold) _latePatches += 3;
-                else if (_latePatches > 0) --_latePatches;
-                if (_latePatches >= 6)
-                {
-                    // Some discrete drivers stall on readback. Temporarily
-                    // stay GPU-only if mapping regularly misses the budget.
-                    _patchCooldown = now + 5000;
-                    _latePatches = 0;
-                }
-            }
+            if (patch) _patchPacer.Observe(now, encode, fps);
             if (peer != VideoPeer || !peer.Enabled || monitor.DeviceName != _monitor?.DeviceName ||
                 Volatile.Read(ref _clients) != 1 || !peer.Post(patch ? _delta.Bytes : _hardware.Bytes, size, patch, _dxgi.SourceTick))
             {
