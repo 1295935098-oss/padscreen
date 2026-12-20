@@ -257,7 +257,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
-                    android:text="72"
+                    android:text="60"
                     android:textColor="@color/accent"
                     android:textSize="13sp"
                     android:textStyle="bold" />
@@ -269,7 +269,7 @@
                 android:layout_height="34dp"
                 android:layout_marginTop="4dp"
                 android:max="55"
-                android:progress="37"
+                android:progress="25"
                 android:progressTint="@color/accent"
                 android:thumbTint="@color/accent" />
 

@@ -73,13 +73,14 @@ enum class CaptureMode(val wire: String) {
 data class StreamSettings(
     var fps: Int = 60,
     var maxw: Int = 1280,
-    var quality: Int = 60,
+    var quality: Int = DEFAULT_QUALITY,
     var mode: CaptureMode = CaptureMode.MIRROR,
     var display: String = ""
 ) {
     companion object {
         val FPS_OPTIONS = intArrayOf(24, 30, 45, 60, 90, 120)
         val MAXW_OPTIONS = intArrayOf(1280, 1600, 1920, 2560, 4096)
+        const val DEFAULT_QUALITY = 60
         const val QUALITY_MIN = 35
         const val QUALITY_MAX = 90
 

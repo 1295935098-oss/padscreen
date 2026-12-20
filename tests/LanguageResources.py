@@ -52,6 +52,17 @@ class LanguageResources(unittest.TestCase):
                     self.assertIn('NSLocalNetworkUsageDescription', zh)
                     self.assertIn('network', en['NSLocalNetworkUsageDescription'].lower())
 
+    def test_ios_preset_and_android_initial_quality(self):
+        for folder, word in (("zh-Hans","画质"), ("en","Quality")):
+            values = apple_strings(IOS / (folder + ".lproj") / "Localizable.strings")
+            self.assertEqual(values.get(" · 60 FPS · 画质 %d"), f" · 60 FPS · {word} %d")
+        ns = "{http://schemas.android.com/apk/res/android}"
+        layout = ET.parse(RES / "layout/dialog_settings.xml")
+        value = layout.find(f".//*[@{ns}id='@+id/tvQualityValue']")
+        bar = layout.find(f".//*[@{ns}id='@+id/qualitySeek']")
+        self.assertEqual(value.get(ns + "text"), "60")
+        self.assertEqual(35 + int(bar.get(ns + "progress")), 60)
+
     def test_android_connection_and_stream(self):
         default = android_strings(RES / 'values')
         zh = android_strings(RES / 'values-zh')

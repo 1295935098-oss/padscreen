@@ -170,7 +170,7 @@ struct SettingsView: View {
 
     private var presetCard: some View {
         let target = draft.presetSize(in: client.monitors)?.id ?? language.text("宽度上限 2560")
-        return card(title: language.text("USB 低延迟预设"), subtitle: target + language.text(" · 60 FPS · 画质 66")) {
+        return card(title: language.text("USB 低延迟预设"), subtitle: target + language.format(" · 60 FPS · 画质 %d", DisplayDraft.presetQuality)) {
             Button {
                 edit { $0.lowLatencyPreset(monitors: client.monitors) }
             } label: {

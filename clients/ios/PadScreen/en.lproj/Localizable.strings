@@ -23,7 +23,7 @@
 "应用设置" = "Apply settings";
 "宽度上限 2560" = "Max width 2560";
 "USB 低延迟预设" = "Low-latency USB preset";
-" · 60 FPS · 画质 66" = " · 60 FPS · Quality 66";
+" · 60 FPS · 画质 %d" = " · 60 FPS · Quality %d";
 "填入预设后，轻点应用设置生效" = "After choosing this preset, tap Apply settings.";
 "源屏 %@ Hz · " = "Source %@ Hz · ";
 "%@本机 %@ Hz · 最高 %@ FPS" = "%@Device %@ Hz · Up to %@ FPS";

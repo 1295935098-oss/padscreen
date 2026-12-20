@@ -77,6 +77,7 @@ enum StreamWire {
 /// All picker actions update a single draft. Programmatic updates never feed
 /// back into the mode picker, or overwrite an unsent slider change.
 struct DisplayDraft: Equatable {
+    static let presetQuality = 60
     var settings: CaptureSettings
     var virtualSize: PixelSize?
     private(set) var unavailable = false
@@ -152,7 +153,7 @@ struct DisplayDraft: Equatable {
 
     mutating func lowLatencyPreset(monitors: [MonitorOption]) {
         changeFps(60)
-        changeQuality(66)
+        changeQuality(Self.presetQuality)
         if let target = presetSize(in: monitors) { chooseModeSize(target, monitors: monitors) }
         else { changeLimit(2560) }
     }

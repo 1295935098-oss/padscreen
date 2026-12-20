@@ -81,7 +81,7 @@ class Prefs(context: Context) {
         get() = StreamSettings(
             fps = StreamSettings.nearestFps(prefs.getInt(KEY_FPS, 30)),
             maxw = StreamSettings.nearestMaxw(prefs.getInt(KEY_MAXW, 1920)),
-            quality = StreamSettings.clampQuality(prefs.getInt(KEY_QUALITY, 72)),
+            quality = StreamSettings.clampQuality(prefs.getInt(KEY_QUALITY, StreamSettings.DEFAULT_QUALITY)),
             mode = CaptureMode.fromWire(prefs.getString(KEY_MODE, CaptureMode.MIRROR.wire)),
             display = prefs.getString(KEY_DISPLAY, "") ?: ""
         )
