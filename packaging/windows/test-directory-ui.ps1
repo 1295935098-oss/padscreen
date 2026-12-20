@@ -35,7 +35,7 @@ public static class SetupDialog {
             StringBuilder s = new StringBuilder(256);
             GetClassName(h, s, s.Capacity);
             if (!s.ToString().Equals(name, StringComparison.OrdinalIgnoreCase)) return true;
-            if (name == "Button" && !(Text(h).Contains("Browse") || Text(h).Contains("浏览"))) return true;
+            if (name == "Button" && !(Text(h).Replace("&", "").Contains("Browse") || Text(h).Contains("浏览"))) return true;
             target = h;
             return false;
         }, IntPtr.Zero);
@@ -86,7 +86,7 @@ function Invoke-DirectoryUI([string] $Expected, [string] $Choose) {
     for ($i = 0; $i -lt 200; $i++) {
         Start-Sleep -Milliseconds 150
         $next = [SetupDialog]::GetDlgItem($window, 1)
-        if ([SetupDialog]::IsWindowEnabled($next) -and [SetupDialog]::Text($next) -match 'Finish|完成') {
+        if ([SetupDialog]::IsWindowEnabled($next) -and [SetupDialog]::Text($next).Replace('&', '') -match 'Finish|完成') {
             [SetupDialog]::Click($window, 1)
             if (!$p.WaitForExit(15000) -or $p.ExitCode -ne 0) { throw 'Installer finish failed' }
             return

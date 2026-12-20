@@ -50,6 +50,8 @@ Assert-PadScreenRemoved
 Write-Host "Migrate the exact previous installer to a Chinese folder on $([IO.Path]::GetPathRoot($custom))"
 Invoke-SetupTest $old
 Assert-PadScreenInstalled
+Invoke-InstallAt (Join-Path $firstDir 'child') 1638
+Assert-PadScreenInstalled
 [IO.File]::WriteAllText($sentinel, 'leave in place')
 $oldData = $sentinel
 $hold = [IO.File]::Open((Join-Path $dir 'usb\iproxy.exe'), 'Open', 'Read', 'Read')

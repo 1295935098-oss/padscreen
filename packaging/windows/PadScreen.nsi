@@ -120,10 +120,12 @@ Function ${PREFIX}CheckLocation
   StrCmp $1 0 rejected
   IntOp $2 $2 & 8
   StrCmp $2 0 rejected
-  ClearErrors
-  GetFullPathName $0 "$Candidate"
-  IfErrors rejected
-  StrCmp "$0" "$Candidate" 0 rejected
+  ; NSIS GetFullPathName requires the last path component to exist.
+  ; Normalize lexically with Win32 so new folders can be selected safely.
+  StrCpy $0 "$Candidate"
+  System::Call 'kernel32::GetFullPathNameW(w r0, i ${NSIS_MAX_STRLEN}, w .r1, p 0) i.r2'
+  StrCmp $2 0 rejected
+  StrCmp "$1" "$Candidate" 0 rejected
   StrCmp "$0" "$PROGRAMFILES64" rejected
   StrCmp "$0" "$PROGRAMFILES32" rejected
   StrCmp "$0" "$COMMONFILES64" rejected
@@ -270,6 +272,16 @@ Function CheckDestination
   Call CheckLocation
   StrCmp $Checked 1 0 done
   ${If} "$Owner" != "$INSTDIR"
+    ; Never move into our own staging tree or beneath the old install.
+    ${If} "$Owner" != ""
+      StrCpy $0 "$Owner\"
+      StrLen $1 $0
+      StrCpy $2 "$INSTDIR" $1
+      ${If} $2 == $0
+        StrCpy $Checked 0
+        Return
+      ${EndIf}
+    ${EndIf}
     StrCpy $0 "$INSTDIR"
     System::Call 'kernel32::GetFileAttributesW(w r0) i.r1'
     StrCmp $1 -1 done
