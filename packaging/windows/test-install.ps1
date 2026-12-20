@@ -6,7 +6,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Administrator required' }
 
-$setup = Join-Path $env:RUNNER_TEMP 'padscreen-setup\PadScreen-1.0.15-Setup-x64.exe'
+$setup = Join-Path $env:RUNNER_TEMP 'padscreen-setup\PadScreen-1.0.15-Setup-x64-r2.exe'
 $zip = Join-Path $env:RUNNER_TEMP 'PadScreen-1.0.15-Windows-x64.zip'
 $expected = Join-Path $env:RUNNER_TEMP 'official-Windows'
 $dir = Join-Path $env:ProgramFiles 'PadScreen for Windows'
@@ -25,7 +25,7 @@ $hash = (Get-FileHash -LiteralPath $setup).Hash
 if ((Get-Content -LiteralPath "$setup.sha256" -Raw).Trim() -ne "$hash  $(Split-Path $setup -Leaf)") {
     throw 'Installer checksum mismatch'
 }
-if ((Get-Item -LiteralPath $setup).VersionInfo.FileVersion -ne '1.0.15.0') { throw 'Incorrect setup version' }
+if ((Get-Item -LiteralPath $setup).VersionInfo.FileVersion -ne '1.0.15.2') { throw 'Incorrect setup version' }
 [IO.Compression.ZipFile]::ExtractToDirectory($zip, $expected)
 $base = Join-Path $expected 'PadScreen\Windows-x64'
 $manifest = @{ 'Readme.txt' = (Get-FileHash -LiteralPath "$expected\PadScreen\00-先读我.txt").Hash }
@@ -122,6 +122,7 @@ Invoke-SetupTest $remove
 Assert-PadScreenRemoved
 if ([IO.File]::ReadAllText($sentinel) -ne 'keep this file') { throw 'Lost user data' }
 Remove-Item -LiteralPath $sentinel
+[IO.Directory]::Delete($dir, $false)
 
 Write-Host 'Reinstall and check complete removal in the absence of user data'
 Invoke-SetupTest $setup
@@ -130,8 +131,9 @@ Invoke-SetupTest $remove
 Assert-PadScreenRemoved
 if (Test-Path -LiteralPath $dir) { throw 'Install directory should be gone' }
 
-Write-Host 'Start PadScreen via the actual desktop shortcut on the disposable runner'
-Invoke-SetupTest $setup
+. "$PSScriptRoot/test-directory.ps1"
+
+Write-Host 'Start PadScreen via the relocated desktop shortcut on the disposable runner'
 Assert-PadScreenInstalled
 Start-Process -FilePath $desktop -WindowStyle Hidden
 $ready = $false
@@ -150,4 +152,4 @@ for ($i = 0; $i -lt 45; $i++) {
 }
 if (!$ready) { throw 'The desktop link did not start the installed PadScreen web server' }
 if ((Get-FileHash -LiteralPath $setup).Hash -ne $hash) { throw 'Installer hash changed during tests' }
-Write-Host "PASS: install, repair, rollback, uninstall, shortcut launch, local web client. SHA-256 $hash"
+Write-Host "PASS: install, directory UI, move, repair, rollback, uninstall, shortcut launch, local web client. SHA-256 $hash"

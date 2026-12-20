@@ -12,7 +12,7 @@ VERSION = "1.0.15"
 WINDOWS_SHA256 = "46b5925f167bc9429644bae70965b0804bcbf9cc5e213373140513f0b3b76231"
 NSIS_SHA256 = "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8"
 COMPILER_SHA256 = "4ec390d0f96f9728507fbc2f4e91311dd90bfc6c8ddfe2159357b3651ae151c0"
-OUT = f"PadScreen-{VERSION}-Setup-x64.exe"
+OUT = f"PadScreen-{VERSION}-Setup-x64-r2.exe"
 HERE = Path(__file__).resolve().parent
 
 
@@ -72,6 +72,9 @@ def emit_manifest(names, folder):
     blocks += ['!macroend', '!macro Layout ROOT']
     for sub in dirs:
         blocks.append(f'  CreateDirectory "${{ROOT}}\\{winpath(sub)}"')
+    blocks += ['!macroend', '!macro CheckDirectories ROOT FAIL']
+    for sub in dirs:
+        blocks.append(f'  !insertmacro CheckPlainPath "${{ROOT}}\\{winpath(sub)}" ${{FAIL}}')
     blocks += ['!macroend', '!macro CleanEmptyFolders ROOT']
     for sub in reversed(dirs):
         blocks.append(f'  RMDir "${{ROOT}}\\{winpath(sub)}"')

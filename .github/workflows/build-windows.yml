@@ -75,7 +75,7 @@ jobs:
           retention-days: 7
 
   setup:
-    name: Verify PadScreen Windows installer
+    name: Verify PadScreen Windows installer with folder selection
     if: inputs.package_setup == true
     runs-on: windows-latest
     timeout-minutes: 15
@@ -91,6 +91,8 @@ jobs:
         run: |
           gh release download v1.0.15 --repo $env:GITHUB_REPOSITORY --pattern PadScreen-1.0.15-Windows-x64.zip --dir $env:RUNNER_TEMP
           if ($LASTEXITCODE) { throw 'Cannot download the Windows release' }
+          gh release download v1.0.15 --repo $env:GITHUB_REPOSITORY --pattern PadScreen-1.0.15-Setup-x64.exe --dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { throw 'Cannot download the original setup for migration tests' }
 
       - name: Fetch and verify portable NSIS 3.13
         shell: pwsh
@@ -129,14 +131,14 @@ jobs:
           python -X utf8 -B packaging/windows/package_setup.py --zip "$win" --nsis "$env:RUNNER_TEMP/nsis-3.13.zip" --out "$env:RUNNER_TEMP/padscreen-setup"
           if ($LASTEXITCODE) { throw 'NSIS compilation failed' }
 
-      - name: Check install, repair, rollback, uninstall and shortcut startup
+      - name: Check folder UI, install, migration, repair, rollback, uninstall and shortcut startup
         shell: pwsh
         run: ./packaging/windows/test-install.ps1
 
       - name: Return only the verified installer and its SHA-256
         uses: actions/upload-artifact@v4
         with:
-          name: PadScreen-v15-Setup-verified
+          name: PadScreen-v15-Setup-r2-verified
           path: ${{ runner.temp }}/padscreen-setup/*
           if-no-files-found: error
           compression-level: 0
