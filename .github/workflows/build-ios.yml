@@ -177,8 +177,8 @@ jobs:
           test ! -e "$APP_PATH/AMF-2560x1600.bin"
           test ! -e "$APP_PATH/Region.bin"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist")" = com.padscreen.app
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist")" = 1.0.14
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist")" = 14
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist")" = 1.0.15
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist")" = 15
           xcrun lipo "$APP_PATH/PadScreen" -verify_arch arm64
 
           mkdir Payload
@@ -195,22 +195,22 @@ jobs:
           SYM_ID=$(xcrun dwarfdump --uuid "$DSYM" | awk 'NR==1{print $2}')
           test -n "$BIN_ID" && test "$BIN_ID" = "$SYM_ID"
           echo "Verified IPA/dSYM UUID $BIN_ID"
-          (cd "$(dirname "$DSYM")" && zip -qry "$GITHUB_WORKSPACE/PadScreen-v14-iOS-symbols.zip" PadScreen.app.dSYM)
+          (cd "$(dirname "$DSYM")" && zip -qry "$GITHUB_WORKSPACE/PadScreen-v15-iOS-symbols.zip" PadScreen.app.dSYM)
 
       - name: Stage IPA and print hashes
         shell: bash
         run: |
           set -euo pipefail
-          cp clients/ios/PadScreen-unsigned.ipa PadScreen-v14-unsigned.ipa
-          shasum -a 256 PadScreen-v14-unsigned.ipa PadScreen-v14-iOS-symbols.zip
+          cp clients/ios/PadScreen-unsigned.ipa PadScreen-v15-unsigned.ipa
+          shasum -a 256 PadScreen-v15-unsigned.ipa PadScreen-v15-iOS-symbols.zip
 
       - name: Upload unsigned IPA and matching symbols
         uses: actions/upload-artifact@v4
         with:
-          name: PadScreen-v14-iPad
+          name: PadScreen-v15-iPad
           path: |
-            PadScreen-v14-unsigned.ipa
-            PadScreen-v14-iOS-symbols.zip
+            PadScreen-v15-unsigned.ipa
+            PadScreen-v15-iOS-symbols.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

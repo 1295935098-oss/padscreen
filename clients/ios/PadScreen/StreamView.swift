@@ -5,16 +5,17 @@ import UIKit
 
 /// Keep the statistics view independent of the frame delivery path.
 private struct StatsBadge: View {
+    @Environment(\.padLanguage) private var language
     @ObservedObject var store: StatsStore
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 2) {
             if let shown = store.value.presentedFPS {
-                Text(String(format: "发送 %.0f · 显示 %.0f FPS", store.value.fps, shown))
+                Text(String(format: language.text("发送 %.0f · 显示 %.0f FPS"), store.value.fps, shown))
                     .foregroundStyle(Color.white)
                     .minimumScaleFactor(0.8)
             } else {
-                Text(String(format: "发送 %.0f FPS", store.value.fps))
+                Text(String(format: language.text("发送 %.0f FPS"), store.value.fps))
                     .foregroundStyle(Color.white.opacity(0.9))
             }
             Text(String(format: "%@ · %.1f Mbps", store.value.avc ? "H.264" : "JPEG", store.value.mbps))
@@ -43,6 +44,7 @@ private struct ChromeOverlay<Content: View>: View {
 // MARK: - 投屏页
 
 struct StreamView: View {
+    @Environment(\.padLanguage) private var language
     @ObservedObject var client: StreamClient
     let onExit: () -> Void
 
@@ -132,7 +134,7 @@ struct StreamView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 13, weight: .bold))
-                    Text("断开")
+                    Text(language.text("断开")).lineLimit(1).minimumScaleFactor(0.78)
                         .font(.system(size: 14, weight: .semibold))
                 }
                 .foregroundStyle(Color.white)
@@ -167,10 +169,10 @@ struct StreamView: View {
                     .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 1))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("推流设置")
+            .accessibilityLabel(language.text("推流设置"))
 
             StatusDot(color: statusColor)
-                .accessibilityLabel(client.state.shortLabel)
+                .accessibilityLabel(language.text(client.state.shortLabel))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -195,7 +197,7 @@ struct StreamView: View {
                         HStack(spacing: 6) {
                             Image(systemName: item.iconName)
                                 .font(.system(size: 12, weight: .semibold))
-                            Text(item.title)
+                            Text(language.text(item.title))
                                 .font(.system(size: 13, weight: .semibold))
                         }
                         .foregroundStyle(mode == item ? Color.black.opacity(0.88) : Color.white.opacity(0.85))
@@ -212,7 +214,7 @@ struct StreamView: View {
             .background(Capsule().fill(Color.black.opacity(0.62)))
             .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 1))
 
-            Text(mode.hint)
+            Text(language.text(mode.hint))
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.62))
                 .padding(.horizontal, 10)
@@ -279,12 +281,12 @@ struct StreamView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 if isFailed {
-                    Button("重新连接") { client.retryStream() }
+                    Button(language.text("重新连接")) { client.retryStream() }
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Theme.accent)
                 }
                 Button(action: exitStream) {
-                    Text("返回连接页")
+                    Text(language.text("返回连接页"))
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 26)
@@ -314,11 +316,11 @@ struct StreamView: View {
     private var overlayTitle: String {
         switch client.state {
         case .reconnecting(let attempt, _):
-            return "正在重连…（第 \(attempt) 次）"
+            return language.format("正在重连…（第 %@ 次）", String(attempt))
         case .connecting:
-            return "正在连接…"
+            return language.text("正在连接…")
         default:
-            return "连接中断"
+            return language.text("连接中断")
         }
     }
 
@@ -326,17 +328,17 @@ struct StreamView: View {
         switch client.state {
         case .reconnecting(_, let delay):
             if delay > 0 {
-                var text = "\(Int(delay)) 秒后自动重试"
+                var text = language.format("%@ 秒后自动重试", String(Int(delay)))
                 if !client.reconnectReason.isEmpty {
-                    text += "\n\(client.reconnectReason)"
+                    text += "\n\(language.text(client.reconnectReason))"
                 }
                 return text
             }
-            return "正在重新建立连接…"
+            return language.text("正在重新建立连接…")
         case .connecting:
-            return "正在连接 Windows，请稍候。"
+            return language.text("正在连接 Windows，请稍候。")
         case .failed(let message):
-            return message
+            return language.text(message)
         default:
             return ""
         }
@@ -353,7 +355,7 @@ struct StreamView: View {
         var parts: [String] = []
 
         if !client.linkLabel.isEmpty {
-            parts.append(client.linkLabel)
+            parts.append(language.text(client.linkLabel))
         }
         if !client.monitorName.isEmpty {
             parts.append(client.monitorName)
@@ -365,7 +367,7 @@ struct StreamView: View {
             parts.append(address.display)
         }
 
-        return parts.isEmpty ? "局域网直连" : parts.joined(separator: " · ")
+        return parts.isEmpty ? language.text("局域网直连") : parts.joined(separator: " · ")
     }
 
     private var statusColor: Color {

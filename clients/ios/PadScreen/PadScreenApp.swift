@@ -12,6 +12,8 @@ struct PadScreenApp: App {
 
 struct RootView: View {
     @StateObject private var client = StreamClient()
+    @AppStorage(PadLanguage.key) private var languageChoice = PadLanguage.system.rawValue
+    @Environment(\.locale) private var systemLocale
     @State private var isStreaming = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -35,6 +37,8 @@ struct RootView: View {
                 .transition(.opacity)
             }
         }
+        .environment(\.padLanguage, PadLanguage.preference(languageChoice)
+            .resolve(Locale.preferredLanguages.first ?? systemLocale.identifier))
         .onChange(of: scenePhase) { phase in
             switch phase {
             case .background:

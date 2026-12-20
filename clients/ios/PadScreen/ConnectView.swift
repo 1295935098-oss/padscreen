@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ConnectView: View {
+    @Environment(\.padLanguage) private var language
     @ObservedObject var client: StreamClient
     let onConnected: () -> Void
 
@@ -27,6 +28,7 @@ struct ConnectView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 20) {
                         header
+                        PadLanguageMenu()
                         usbCard
                         formCard
                         hintCard
@@ -70,7 +72,7 @@ struct ConnectView: View {
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
-                Button("完成") {
+                Button(language.text("完成")) {
                     focusedField = nil
                 }
             }
@@ -88,7 +90,7 @@ struct ConnectView: View {
                     .font(.system(size: 44, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.accentGradient)
 
-                Text("把平板变成 Windows 的第二块屏")
+                Text(language.text("把平板变成 Windows 的第二块屏"))
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(Theme.textSecondary)
                     .multilineTextAlignment(.center)
@@ -104,10 +106,10 @@ struct ConnectView: View {
                 .foregroundStyle(Theme.accent)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("USB 数据线直连")
+                Text(language.text("USB 数据线直连"))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color.white)
-                Text(client.usbStatus)
+                Text(language.text(client.usbStatus))
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(2)
@@ -132,7 +134,7 @@ struct ConnectView: View {
 
     private var formCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            fieldLabel("Windows 局域网地址")
+            fieldLabel(language.text("Windows 局域网地址"))
 
             addressField
 
@@ -140,7 +142,7 @@ struct ConnectView: View {
                 recentAddressButton
             }
 
-            fieldLabel("4 位 PIN")
+            fieldLabel(language.text("4 位 PIN"))
                 .padding(.top, 4)
 
             pinField
@@ -200,7 +202,7 @@ struct ConnectView: View {
                 .foregroundStyle(Theme.accent)
                 .frame(width: 22)
 
-            TextField("Windows 窗口里显示的 4 位数字", text: $pin)
+            TextField(language.text("Windows 窗口里显示的 4 位数字"), text: $pin)
                 .keyboardType(.numberPad)
                 .font(.system(size: 18, weight: .semibold, design: .monospaced))
                 .foregroundStyle(Color.white)
@@ -223,7 +225,7 @@ struct ConnectView: View {
                 Button {
                     focusedField = nil
                 } label: {
-                    Text("完成")
+                    Text(language.text("完成"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.accent)
                 }
@@ -263,13 +265,13 @@ struct ConnectView: View {
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.system(size: 11, weight: .semibold))
 
-                Text("上次使用：\(savedHost)")
+                Text(language.format("上次使用：%@", String(savedHost)))
                     .lineLimit(1)
                     .truncationMode(.middle)
 
                 Spacer(minLength: 6)
 
-                Text("填入")
+                Text(language.text("填入"))
                     .foregroundStyle(Theme.accent)
             }
             .font(.system(size: 12, weight: .medium))
@@ -284,7 +286,7 @@ struct ConnectView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 13, weight: .semibold))
 
-            Text(message)
+            Text(language.text(message))
                 .font(.system(size: 13, weight: .medium))
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -315,7 +317,7 @@ struct ConnectView: View {
                         .font(.system(size: 14, weight: .bold))
                 }
 
-                Text(isConnecting ? "正在连接…" : "连接 Windows")
+                Text(isConnecting ? language.text("正在连接…") : language.text("连接 Windows"))
                     .font(.system(size: 17, weight: .bold))
             }
             .foregroundStyle(Color.black.opacity(0.9))
@@ -342,22 +344,22 @@ struct ConnectView: View {
                 .padding(.top, 2)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("在 Windows 上打开 PadScreen，地址和 PIN 会显示在窗口里。")
+                Text(language.text("在 Windows 上打开 PadScreen，地址和 PIN 会显示在窗口里。"))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color.white)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text("无线：平板/手机与电脑连接同一个 Wi-Fi。")
+                Text(language.text("无线：平板/手机与电脑连接同一个 Wi-Fi。"))
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text("有线：用 USB-C 以太网/USB 网络共享接入（不是数据线直连），设备设置里会多一个以太网接口；在 Windows 窗口切换到「有线」并填写它显示的地址。")
+                Text(language.text("有线：用 USB-C 以太网/USB 网络共享接入（不是数据线直连），设备设置里会多一个以太网接口；在 Windows 窗口切换到「有线」并填写它显示的地址。"))
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text("默认端口 8765；首次连接请允许「本地网络」。")
+                Text(language.text("默认端口 8765；首次连接请允许「本地网络」。"))
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -383,7 +385,7 @@ struct ConnectView: View {
             HStack(spacing: 5) {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 10, weight: .semibold))
-                Text("局域网直连 · 画面与输入不经过云端")
+                Text(language.text("局域网直连 · 画面与输入不经过云端"))
             }
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(Theme.textTertiary)
@@ -435,13 +437,13 @@ struct ConnectView: View {
         errorText = nil
 
         guard let address = StreamClient.parseAddress(host) else {
-            errorText = "地址无效：请输入类似 192.168.1.8 或 http://192.168.1.8:8765 的局域网地址。"
+            errorText = language.text("地址无效：请输入类似 192.168.1.8 或 http://192.168.1.8:8765 的局域网地址。")
             return
         }
 
         let digits = pin.filter { $0.isNumber }
         guard digits.count == 4 else {
-            errorText = "请输入 Windows 窗口里显示的 4 位数字 PIN。"
+            errorText = language.text("请输入 Windows 窗口里显示的 4 位数字 PIN。")
             return
         }
 

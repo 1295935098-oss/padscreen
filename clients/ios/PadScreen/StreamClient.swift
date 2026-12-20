@@ -42,7 +42,7 @@ final class StatsStore: ObservableObject {
 }
 
 final class DiagStore: ObservableObject {
-    @Published var value = "解码 — ms · 掉帧 0 · 重连 0"
+    @Published var value: (PadLanguage) -> String = { $0.text("解码 — ms · 掉帧 0 · 重连 0") }
 }
 
 // MARK: - 推流设置模型（与 Windows 端 settings 协议一一对应）
@@ -683,15 +683,18 @@ func connect(address: ServerAddress, pin: String) {
         let displayed = m.video ? meter.sample(shown: m.shown, at: now) : nil
         let render = m.video ? renderMeter.sample(m.render, at: now) : nil
         statsStore.value.presentedFPS = displayed
-        let stage = m.video ? String(format: "H.264 · 收帧到显示 %.1f ms", m.receiveToPresentMs) : "JPEG"
-        var details = String(format: "%@ · 解码 %.1f ms · 丢弃 %ld · 无效帧 %ld · 重连 %ld",
-                                 stage, m.decodeMs, m.dropped, m.invalid, usbReconnects)
-        if m.video, let render, render.commitDisplay >= 0 {
-            let mode = m.render.driver == "direct" ? "即时" : "刷新同步"
-            details += String(format: "\n%@ · 解码后到提交 %.1f ms · 提交到显示 %.1f ms · 跳过 %ld 帧",
-                                      mode, render.decodeCommit, render.commitDisplay, render.skipped)
+        // Render diagnostics in the viewer's current language, independently of frame delivery.
+        diagStore.value = { [usbReconnects] language in
+            let stage = m.video ? String(format: language.text("H.264 · 收帧到显示 %.1f ms"), m.receiveToPresentMs) : "JPEG"
+            var details = String(format: language.text("%@ · 解码 %.1f ms · 丢弃 %ld · 无效帧 %ld · 重连 %ld"),
+                                     stage, m.decodeMs, m.dropped, m.invalid, usbReconnects)
+            if m.video, let render, render.commitDisplay >= 0 {
+                let mode = m.render.driver == "direct" ? language.text("即时") : language.text("刷新同步")
+                details += String(format: language.text("\n%@ · 解码后到提交 %.1f ms · 提交到显示 %.1f ms · 跳过 %ld 帧"),
+                                          mode, render.decodeCommit, render.commitDisplay, render.skipped)
+            }
+            return details
         }
-        diagStore.value = details
         if m.video || now - lastDiagSent >= 2 || warningCount != receivedWarnings {
             lastDiagSent = now
             receivedWarnings = warningCount
@@ -713,7 +716,7 @@ func connect(address: ServerAddress, pin: String) {
         case .resetFrames:
             retriedFrame = true
             frames.flush(clearImage: false, recoverDecoder: true)
-            diagStore.value = "收到数据但画面未更新，正在重新解码…"
+            diagStore.value = { $0.text("收到数据但画面未更新，正在重新解码…") }
         case .reconnect:
             if let token = usbSession {
                 usbStatus = "画面停滞，正在重新连接…"
@@ -830,7 +833,7 @@ func connect(address: ServerAddress, pin: String) {
            !supportsDisplayModes, canApply {
             // An older server supports no live list query. Ask for a fresh
             // handshake explicitly from the refresh button instead.
-            diagStore.value = "显示器列表已变更，轻点刷新重新连接。"
+            diagStore.value = { $0.text("显示器列表已变更，轻点刷新重新连接。") }
         }
     }
 
