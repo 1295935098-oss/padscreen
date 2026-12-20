@@ -1,6 +1,10 @@
 # PadScreen for iPad / iPhone
 
-PadScreen 的 iOS / iPadOS 原生客户端（iPad + iPhone）。Windows 端持续推送 JPEG 帧，客户端负责全屏显示，并把触摸、滚动换算成鼠标事件回传。支持**无线 Wi-Fi** 与 **USB 数据线直连**：打开 App 后自动监听 8765，Windows 通过 `iproxy` 连接，插线即用；也支持 USB-C 以太网作为备选。投屏页齿轮可调 FPS/分辨率/画质/镜像扩展/显示器，与 Windows 端一致。本目录只包含 iOS 客户端；Windows 端位于 `../../src/PadScreen.Windows`。
+PadScreen 的 iOS / iPadOS 原生客户端（iPad + iPhone）。Windows 端推送 JPEG 或兼容的 USB H.264 画面，客户端负责全屏显示，并把触摸、滚动换算成鼠标事件回传。支持**无线 Wi-Fi** 与 **USB 数据线直连**：打开 App 后自动监听 8765，Windows 通过 `iproxy` 连接，插线即用；也支持 USB-C 以太网作为备选。投屏页齿轮可调 FPS/分辨率/画质/镜像扩展/显示器，与 Windows 端一致。本目录只包含 iOS 客户端；Windows 端位于 `../../src/PadScreen.Windows`。
+
+连接页和投屏设置的地球图标可切换跟随系统、简体中文和 English。「USB 低延迟预设」使用 60 FPS 和画质 60。点「填入」后再点「应用设置」生效。
+
+Tap the globe on the connection screen or in stream settings to choose your language. Sign the IPA before installing it. The low-latency USB preset uses 60 FPS and quality 60. Tap **Use**, then **Apply settings**.
 
 - 最低系统：iOS / iPadOS 15.0
 - 设备：iPad 与 iPhone（`TARGETED_DEVICE_FAMILY = 1,2`）
@@ -88,9 +92,9 @@ clients/ios/
 3. `brew install xcodegen`，`xcodegen generate --spec project.yml`。
 4. `xcodebuild` 以 `CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""` 构建 Release arm64。
 5. 把 `PadScreen.app` 放进 `Payload/`，`zip` 成 `PadScreen-unsigned.ipa`，打印 SHA-256。
-6. 用 `actions/upload-artifact@v4` 上传 artifact：**PadScreen-v14-iPad**（含未签名 IPA 和调试符号，保留 7 天）。
+6. 用 `actions/upload-artifact@v4` 上传 artifact：**PadScreen-v15-iPad**（含未签名 IPA 和调试符号，保留 7 天）。
 
-[从正式版下载 IPA](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.14/PadScreen-1.0.14-iPad-unsigned.ipa)，或下载本次构建的 artifact 后解压，得到 `PadScreen-v14-unsigned.ipa`。这是**未签名**包，必须用下面的方式自签后才能装到真机。
+[从正式版下载 IPA](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.15/PadScreen-1.0.15-iPad-unsigned.ipa)，或下载本次构建的 artifact 后解压，得到 `PadScreen-v15-unsigned.ipa`。这是**未签名**包，必须用下面的方式自签后才能装到真机。
 
 ## 4. 自签安装
 

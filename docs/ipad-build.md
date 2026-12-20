@@ -163,8 +163,8 @@ iPad 端的连接协议只认 `ws://<Windows IP>:8765`，不区分物理链路�
 3. 左侧选择 **Build unsigned iOS IPA**。
 4. 右侧点 **Run workflow** → 选择分支 → **Run workflow**。
 5. 等待 job 变绿。首次需要 `brew install xcodegen`，通常 1–3 分钟。
-6. 进入这次 run，页面底部 **Artifacts** → 下载 **PadScreen-v14-iPad**。
-7. 解压下载的 zip，得到 `PadScreen-v14-unsigned.ipa`。
+6. 进入这次 run，页面底部 **Artifacts** → 下载 **PadScreen-v15-iPad**。
+7. 解压下载的 zip，得到 `PadScreen-v15-unsigned.ipa`。
 
 此工作流仅手动触发，推送标签不会覆盖已发布的 IPA。
 

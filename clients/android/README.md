@@ -1,4 +1,4 @@
-# PadScreen for Android 1.0.11
+# PadScreen for Android 1.0.15
 
 PadScreen 的 Android 原生客户端（Kotlin + 经典 Android Views/XML，不使用 Jetpack Compose）。
 Windows 端通过 WebSocket 推送 JPEG 帧，本客户端全屏显示画面，并把触摸/滚动换算成鼠标事件回传，
@@ -9,6 +9,12 @@ Windows 端通过 WebSocket 推送 JPEG 帧，本客户端全屏显示画面，�
 - 最低系统：Android 8.0（`minSdk 26`），`targetSdk 35`
 - 依赖：OkHttp 4.12.0 + AndroidX appcompat / core / activity，Lifecycle、Kotlin 协程
 - CI 出包：[`../../.github/workflows/build-android.yml`](../../.github/workflows/build-android.yml)（GitHub Actions 生成发布包，再由电脑离线签名）
+
+## 语言与画质 · Language and quality
+
+在连接页或投屏设置中点击当前语言，可选跟随系统、简体中文或 English。切换语言保留当前连接和未应用的设置。初次画质为 60，连接后以电脑实际下发的设置为准。
+
+Tap the language button to follow your system or choose Simplified Chinese or English. To use a cable, turn on USB tethering and enter the PIN from the Windows app. USB debugging is optional for the separate ADB mode.
 
 ## 1. 功能
 
@@ -134,9 +140,9 @@ adb install -r clients/android/app/build/outputs/apk/debug/app-debug.apk
 
 使用 workflow_dispatch 手动触发。环境为 Ubuntu 24.04、JDK 17、Android SDK 35、Gradle 8.7。
 
-1. 留空 `signed_sha256` 运行连接测试和 `assembleRelease`。工作流校验包名、版本、对齐和调试标记后，将未签名 APK 存入本次运行的 `PadScreen-1.0.11-Android-unsigned` 构建产物，保留 7 天。
-2. 正式分发使用离线签名。请保管好自己的签名密钥，勿将密钥或口令提交到仓库。直接安装请用 [已签名的 1.0.11 APK](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.14/PadScreen-1.0.11-Android.apk)。
-3. 核验已发布版本时，在 `signed_sha256` 填入 [SHA256SUMS.txt](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.14/SHA256SUMS.txt) 中 APK 对应的 64 位小写十六进制值。工作流对比当前分支与 `v1.0.14` 标签的安卓源码、文件哈希、包名和签名证书，再运行模拟器测试。勾选 `simulated_tether` 可改测模拟 USB 共享。这两种测试均不能替代真机数据线测试。
+1. 留空 `signed_sha256` 运行连接测试和 `assembleRelease`。工作流校验包名、版本、对齐和调试标记后，将未签名 APK 存入本次运行的 `PadScreen-1.0.15-Android-unsigned` 构建产物，保留 7 天。勾选 `language_test` 可用临时测试密钥在模拟器中检查语言切换和连接。测试密钥只用于本次运行，发布包仍需离线签名。
+2. 正式分发使用离线签名。请保管好自己的签名密钥，勿将密钥或口令提交到仓库。直接安装请用 [已签名的 1.0.15 APK](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.15/PadScreen-1.0.15-Android.apk)。
+3. 核验已发布版本时，在 `signed_sha256` 填入 [SHA256SUMS.txt](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.15/SHA256SUMS.txt) 中 APK 对应的 64 位小写十六进制值。工作流对比当前分支与 `v1.0.15` 标签的安卓源码、文件哈希、包名和签名证书，再运行模拟器测试。勾选 `simulated_tether` 可改测模拟 USB 共享。这两种测试均不能替代真机数据线测试。
 
 ## 5. 协议实现对照
 
@@ -168,7 +174,7 @@ adb install -r clients/android/app/build/outputs/apk/debug/app-debug.apk
 
 **只插线为什么没有连接？**
 
-只充电或文件传输不会建立共享网卡。请查看「USB 有线」页，确认已启用 USB 网络共享，电脑识别到新的网卡，且防火墙允许 PadScreen 从这条可信链路连接。Windows v10 的 USB 提示兼有 iPad 代理和安卓 ADB 状态。使用 USB 网络共享时，以安卓页面的“USB 共享”和实际画面为准。
+只充电或文件传输不会建立共享网卡。请查看「USB 有线」页，确认已启用 USB 网络共享，电脑识别到新的网卡，且防火墙允许 PadScreen 从这条可信链路连接。Windows 的 USB 提示同时显示 iPad 代理和安卓有线连接说明。使用 USB 网络共享时，以安卓页面的“USB 共享”和实际画面为准。
 
 **构建时提示 `gradle` 不存在**
 本仓库不携带 wrapper jar，请安装 Gradle 8.7（例如 `sdk install gradle 8.7`），

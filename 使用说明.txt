@@ -1,9 +1,11 @@
 ﻿PadScreen  |  Windows · iPad · Android
-电脑端和 iPad 端 1.0.14    安卓端 1.0.11
+正式版 1.0.15    简体中文 / English (see below)
 
 先解压整个压缩包。电脑端必装，平板或手机只需选对应的一个安装包。
 若只下载了 Windows 版，可从正式版页面获取移动端安装包。
-https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.14
+https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.15
+语言切换位于 Windows 窗口顶部，iPad、安卓和浏览器可在连接页或投屏设置中切换。
+首次跟随系统，可在各设备上单独选简体中文或 English。
 请使用支持数据传输的 USB 线。仅支持充电的线无法传送画面。
 
 01  Windows 电脑
@@ -22,7 +24,7 @@ https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.14
 
 03  安卓连接   |   Android 8.0 或更高版本
 
-    在安卓设备上安装 正式签名的 APK。旧调试版若提示签名冲突，请记好设置后卸载旧版再安装。
+    在安卓设备上安装正式签名的 APK。旧调试版若提示签名冲突，请记好设置后卸载旧版再安装。
     无需开启 USB 调试。使用数据线连接时，需要在安卓系统设置中开启“USB 网络共享”。
     打开 PadScreen 的“USB 有线”页，输入电脑显示的 4 位 PIN，点“一键有线连接”。
     仅在自己的电脑上勾选“记住有线 PIN，插线后自动连接”。部分设备拔线后需要重新开启共享。
@@ -31,11 +33,58 @@ https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.14
     输入电脑端显示的地址、端口和 PIN。默认端口为 8765。
     USB 网络共享可能消耗手机移动流量，用完可关闭。
 
-04  选择画面
+04  浏览器连接
+
+    在同一个可信局域网中用浏览器打开电脑端显示的网址，输入 PIN 连接。
+    网页已包含在 Windows 版中。更新电脑端后刷新页面，必要时强制刷新。
+
+05  选择画面
 
     镜像    电脑端选择“镜像”，两块屏幕显示相同内容。
     扩展    电脑端选择“扩展”。已有副屏可直接选用。没有时，按程序提示安装虚拟显示器
             驱动并点击“添加虚拟屏”，再选择新增的屏幕。
-    60 Hz 设备建议先用 60 FPS、画质 66。分辨率取决于所选屏幕支持的模式。
+    60 Hz 设备建议先用 60 FPS、画质 60。分辨率取决于所选屏幕支持的模式。
+    升级会保留原来的手动设置。如果仍显示 66，在 iPad 的 USB 低延迟预设中点“填入”，
+    再点“应用设置”。支持的虚拟副屏会预选 2560×1600，其余情况只调整推流上限。
     若虚拟屏驱动拒绝切换，可在 Windows“显示设置”中选中副屏并手动调整。
     请仅在可信的电脑和网络上使用，局域网传输未加密。不要公开 PIN 或映射端口到公网。
+
+----------------------------------------------------------
+PadScreen 1.0.15  |  English quick start
+
+Choose System, 简体中文 or English on each device. Use the language menu in the
+Windows header. On iPad, Android and the web, use the connection screen or
+stream settings. The browser saves your choice for the current address.
+
+1. Extract the entire archive. Exit any previous version from its tray menu.
+   Open Windows-x64 and run PadScreen.exe. Keep its DLLs and subfolders.
+   Approve the administrator prompt. The PC displays an address and a PIN.
+
+2. Choose one way to connect.
+
+   iPad / iPhone (iOS 15+)
+   You must sign the unsigned IPA before installing it. No certificate is included.
+   Install Apple Devices or iTunes on Windows for the Apple mobile device driver.
+   Use a data cable, unlock the device, trust the PC and open PadScreen.
+   Select direct USB if needed. This mode does not require tethering.
+
+   Android (8.0+)
+   Install the signed APK. Connect a data cable, enable USB tethering on Android
+   and enter the PC PIN in the wired tab. USB debugging is not required.
+   Tethering may use mobile data. Use Wi-Fi if tethering is unavailable.
+
+   Browser / Wi-Fi
+   Join the same trusted network, open the URL shown on Windows and enter the PIN.
+   The web page is part of the Windows app. Reload it after upgrading the PC.
+   LAN traffic is unencrypted. Keep your PIN private and do not expose the port
+   to the public internet.
+
+3. Mirror shows the main screen. Extend uses a second display. To add a virtual
+   screen, choose Install driver on Windows, then Add display and Refresh.
+   For a 60 Hz display, try 60 FPS and quality 60. Existing settings are kept.
+   On iPad, tap Use in the low-latency USB preset, then Apply settings.
+   This selects 2560×1600 on supported virtual screens. Otherwise 2560 is a
+   streaming width limit and the source display keeps its current resolution.
+
+Downloads and source
+https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.15
