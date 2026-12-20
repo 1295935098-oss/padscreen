@@ -142,6 +142,9 @@ final class AVCTests: XCTestCase {
         let subscription = store.videos.sink { frame in
             if let frame {
                 XCTAssertEqual(frame.size, CGSize(width:2560,height:1600))
+                store.videoRefresh(driver: "standard")
+                XCTAssertTrue(store.beginRendering(frame))
+                store.videoPresented(frame, at: FrameStore.clock)
                 store.videoPresented(frame, at: FrameStore.clock)
                 video.fulfill()
             }
@@ -154,8 +157,16 @@ final class AVCTests: XCTestCase {
         wait(for: [video], timeout: 8)
         XCTAssertEqual(store.metrics().shown, 1)
         let stale = try XCTUnwrap(store.currentVideo)
+        XCTAssertEqual(store.metrics().render.submitted, 1)
+        XCTAssertEqual(store.metrics().render.ticks, 1)
+        XCTAssertEqual(store.metrics().render.driver, "standard")
         store.activate(nil)
         store.videoPresented(stale, at: FrameStore.clock)
+        store.videoSkipped(stale)
+        XCTAssertFalse(store.beginRendering(stale))
+        XCTAssertEqual(store.metrics().render.ticks, 0)
+        XCTAssertEqual(store.metrics().render.skipped, 0)
+        XCTAssertEqual(store.metrics().render.submitted, 0)
         XCTAssertEqual(store.metrics().shown, 0)
         XCTAssertEqual(samples, [6])
         XCTAssertNil(store.currentVideo)

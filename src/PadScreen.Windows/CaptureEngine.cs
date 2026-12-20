@@ -314,7 +314,7 @@ public sealed partial class CaptureEngine : IDisposable
                 long interval = Stopwatch.Frequency / fps;
                 try
                 {
-                    if (StreamVideo(m, fps, out bool eventPaced))
+                    if (StreamVideo(m, fps, pacer, out bool eventPaced))
                     {
                         if (eventPaced)
                         {
@@ -421,7 +421,9 @@ public sealed partial class CaptureEngine : IDisposable
                     fresh++;
                     copy += item.Copy; cursor += item.Cursor; wait += queued; jpeg += packet.EncodeMs;
                     maxWork = Math.Max(maxWork, Math.Max(item.Copy + item.Cursor, packet.EncodeMs));
-                    if (AdaptiveQuality && packet.EncodeMs > 1350.0 / Math.Clamp(TargetFps, 5, 120))
+                    // A temporary switch to JPEG must not renegotiate the AVC
+                    // quality or bypass its retry delay by changing config.
+                    if (AdaptiveQuality && !_temporaryJpeg && packet.EncodeMs > 1350.0 / Math.Clamp(TargetFps, 5, 120))
                     {
                         if (++slow >= 12 && Quality > 42) { Quality = Math.Max(42, Quality - 4); slow = 0; }
                     }

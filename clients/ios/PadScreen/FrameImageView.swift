@@ -7,8 +7,9 @@ import QuartzCore
 /// Video and pointer updates do not invalidate the SwiftUI hierarchy.
 struct FrameImageView: UIViewRepresentable {
     let store: FrameStore
+    let targetFPS: Int
     func makeUIView(context: Context) -> DisplaySurface { DisplaySurface(store) }
-    func updateUIView(_ uiView: DisplaySurface, context: Context) {}
+    func updateUIView(_ uiView: DisplaySurface, context: Context) { uiView.targetFPS = targetFPS }
     static func dismantleUIView(_ uiView: DisplaySurface, coordinator: ()) { uiView.stop() }
 }
 
@@ -18,6 +19,9 @@ final class DisplaySurface: UIView {
     private let jpeg = UIImageView()
     private var screen: CAMetalLayer?
     private var renderer: VideoRenderer?
+    var targetFPS: Int = 60 {
+        didSet { if oldValue != targetFPS { configureRefresh() } }
+    }
     private var size = CGSize.zero
     private let cursor = UIImageView()
     private var pointer: RemotePointer?
@@ -92,6 +96,16 @@ final class DisplaySurface: UIView {
         renderer?.submit(frame)
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        configureRefresh()
+    }
+
+    private func configureRefresh() {
+        let hz = bounds.isEmpty ? nil : window?.screen.maximumFramesPerSecond
+        renderer?.configure(target: targetFPS, screenHz: hz)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         jpeg.frame = bounds
@@ -107,6 +121,7 @@ final class DisplaySurface: UIView {
         screen.frame = CGRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
         if screen.drawableSize != size { screen.drawableSize = size }
         CATransaction.commit()
+        configureRefresh()
         placeCursor()
     }
 

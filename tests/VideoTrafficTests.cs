@@ -17,6 +17,8 @@ internal sealed class GeneratedFeed : IDisposable
     private int _index;
     public static volatile bool StaticScene;
     public static bool SmallMoves, Scrolling;
+    public static int EventHz = 60;
+    public static int TimeoutOnce;
     public void GetFrameMoveRects(int bytes, DXGI.OutputDuplicateMoveRectangle[] output, out int count) { count = 0; }
     public void GetFrameDirtyRects(int bytes, SharpDX.Mathematics.Interop.RawRectangle[] output, out int count) {
         count = 16;
@@ -66,15 +68,17 @@ internal sealed class GeneratedFeed : IDisposable
     public SharpDX.Result TryAcquireNextFrame(int wait, out DXGI.OutputDuplicateFrameInformation info, out Resource resource)
     {
         info = default; resource = null;
+        if (Interlocked.Exchange(ref TimeoutOnce, 0) != 0)
+            AmfEncoder.CheckOutput(-999);
         if (_start == 0) _start = Stopwatch.GetTimestamp();
         if (StaticScene && _index > 0) { Thread.Sleep(wait); return DXGI.ResultCode.WaitTimeout; }
-        long target = _start + _index * Stopwatch.Frequency / 60;
+        long target = _start + _index * Stopwatch.Frequency / EventHz;
         double delta = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), target).TotalMilliseconds;
         if (delta > wait) { Thread.Sleep(wait); return DXGI.ResultCode.WaitTimeout; }
         if (delta > 1) Thread.Sleep((int)delta);
         while (Stopwatch.GetTimestamp() < target) Thread.SpinWait(100);
         var now = Stopwatch.GetTimestamp();
-        int actual = (int)((now - _start) * 60 / Stopwatch.Frequency);
+        int actual = (int)((now - _start) * EventHz / Stopwatch.Frequency);
         info.AccumulatedFrames = Math.Max(1, 1 + actual - _index);
         Interlocked.Add(ref Missed, info.AccumulatedFrames - 1);
         _index += info.AccumulatedFrames;
@@ -95,12 +99,15 @@ class Test
         bool expectJPEG = legacy || args.Contains("--jpeg") || args.Contains("no-driver");
         bool patch = GeneratedFeed.SmallMoves = args.Contains("patch");
         GeneratedFeed.Scrolling = args.Contains("scroll");
+        // Bursts from DXGI can exceed the nominal refresh, e.g. virtual outputs.
+        GeneratedFeed.EventHz = args.Contains("burst") ? 90 : 60;
+        int quality = args.Contains("q90") ? 90 : 66;
         bool expectPatch = patch && !args.Contains("--avc-only") && !expectJPEG;
         int patches = 0, sampledPatches = 0;
         int cooldowns = 0;
         bool lastWasPatch = false;
         int seconds = args.Length == 0 ? 10 : int.Parse(args[0]);
-        using var engine = new CaptureEngine { MaxWidth = 2560, TargetFps = 60, Quality = 66, AdaptiveQuality = false, DrawCursor = false };
+        using var engine = new CaptureEngine { MaxWidth = 2560, TargetFps = 60, Quality = quality, AdaptiveQuality = false, DrawCursor = false };
         var server = new WebServer(engine, null);
         using var usb = new UsbTransport(server, engine, null);
         engine.SetMonitor(new MonitorInfo { DeviceName = "synthetic-only", RefreshHz = 60, Bounds = new Rectangle(0, 0, 2560, 1600) });
@@ -191,10 +198,34 @@ class Test
             Console.WriteLine(engine.Timing);
             long replaced = (long)typeof(CaptureEngine).GetField("_replaced", flags).GetValue(engine);
             Console.WriteLine($"codec={engine.EncoderName} patches={sampledPatches} cooldowns={cooldowns} frames={counted} fps={1000*gaps.Count/gaps.Sum():F2} gap95={P(gaps,.95):F2} gap99={P(gaps,.99):F2} over25ms={gaps.Count(g=>g>25)} enc50={P(encodes,.5):F2} enc95={P(encodes,.95):F2} acquireToLocal50={P(delays,.5):F2} acquireToLocal95={P(delays,.95):F2} mbps={sum*8e-6/seconds:F2} merged={GeneratedFeed.Missed} jpegReplaced={replaced} drops={usb.DroppedFrames}");
-            if (engine.CurrentWidth != 2560 || engine.CurrentHeight != 1600 || engine.Quality != 66) throw new Exception("Format changed");
+            if (engine.CurrentWidth != 2560 || engine.CurrentHeight != 1600 || engine.Quality != quality) throw new Exception("Format changed");
             if (expectJPEG) return;
+            if (GeneratedFeed.EventHz > 60 && 1000*gaps.Count/gaps.Sum() > 60.8)
+                throw new Exception("Excess DXGI events bypassed the 60 FPS budget");
             if (!expectPatch && sampledPatches != 0) throw new Exception("Unexpected patch");
             if (expectPatch && sampledPatches < counted * 0.80) throw new Exception("Dirty region path unused");
+            if (args.Contains("timeout")) {
+                engine.AdaptiveQuality = true;
+                var recovery = Stopwatch.StartNew();
+                Interlocked.Exchange(ref GeneratedFeed.TimeoutOnce, 1);
+                Until((kind, key) => kind == 2);
+                if (!engine.VideoError.Contains("-999")) throw new Exception("Lost timeout reason");
+                while (true) {
+                    var frame = Read();
+                    if (frame.kind != 2) {
+                        if (frame.kind != 3 || !frame.key || engine.VideoError != "")
+                            throw new Exception("Recovery must start with a fresh AVC keyframe");
+                        break;
+                    }
+                    if (recovery.ElapsedMilliseconds > 5000)
+                        throw new Exception("A single AMF timeout locked the whole connection in JPEG");
+                }
+                if (engine.Quality != quality || engine.CurrentWidth != 2560 || engine.CurrentHeight != 1600 ||
+                    recovery.ElapsedMilliseconds < 1450)
+                    throw new Exception("Retry bypassed its delay or changed the selected stream settings");
+                engine.AdaptiveQuality = false;
+                Console.WriteLine($"AMF timeout -> JPEG -> AVC keyframe in {recovery.ElapsedMilliseconds} ms, same connection");
+            }
             GeneratedFeed.StaticScene = true;
             Json("""{"t":"avcSync"}"""); Until((kind, key) => kind == 3 && key);
             GeneratedFeed.StaticScene = false;

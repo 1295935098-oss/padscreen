@@ -32,6 +32,7 @@ final class FrameStore {
         var restarts = 0
         var video = false
         var receiveToPresentMs: Double = 0
+        var render = RenderCounters()
     }
 
     let images = PassthroughSubject<UIImage?, Never>()
@@ -65,6 +66,7 @@ final class FrameStore {
     private var lastRequest: TimeInterval = -.infinity
     private var videoErrors = 0
     private var lastPresentedDecode: TimeInterval = 0
+    private var timing = VideoPresentation()
     private var busy = false
     private var stats = Metrics()
     private var lastReceived = ProcessInfo.processInfo.systemUptime
@@ -275,6 +277,8 @@ final class FrameStore {
         videoErrors = 0
         lastRequest = -.infinity
         lastPresentedDecode = 0
+        timing = VideoPresentation()
+        stats.render = RenderCounters()
         stats.video = false
         stats.receiveToPresentMs = 0
     }
@@ -357,6 +361,32 @@ final class FrameStore {
         videos.send(frame)
     }
 
+    func videoRefresh(driver: String) {
+        lock.lock()
+        if videoDecoder != nil, token != nil {
+            stats.render.ticks &+= 1
+            stats.render.driver = driver
+        }
+        lock.unlock()
+    }
+
+    func videoSkipped(_ picture: VideoPicture) {
+        lock.lock()
+        if picture.generation == epoch, videoDecoder != nil, token != nil {
+            stats.render.skipped &+= 1
+        }
+        lock.unlock()
+    }
+
+    func beginRendering(_ picture: VideoPicture) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard picture.generation == epoch, videoDecoder != nil, token != nil else { return false }
+        stats.render.submitted &+= 1
+        stats.render.waitMs += max(0, Self.clock - picture.decoded) * 1000
+        return true
+    }
+
     func videoFailed(_ picture: VideoPicture) {
         lock.lock()
         if picture.generation == epoch && token != nil { disableVideoLocked() }
@@ -374,9 +404,10 @@ final class FrameStore {
         stats.receiveToPresentMs = max(0, time - picture.received) * 1000
         stats.shown &+= 1
         let duration = stats.receiveToPresentMs
+        let report = timing.shouldReport(picture.wireID)
         let connection = token
         lock.unlock()
-        if let connection, picture.wireID != 0, picture.wireID.isMultiple(of: 6),
+        if let connection, report,
            duration.isFinite, duration < 2000 {
             onVideoTiming?(connection, picture.wireID, Int((duration * 1000).rounded()))
         }

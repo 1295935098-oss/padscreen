@@ -15,9 +15,13 @@ final class VideoRenderer {
     private var cache: CVMetalTextureCache?
     private var pipeline: MTLRenderPipelineState?
     private var patchPipeline: MTLRenderPipelineState?
-    private var pending: VideoPicture?
-    private var running = false
-    private var valid = true
+    private var frames = VideoFrameGate<VideoPicture>()
+    // Clock state lives on the main run loop. Only the gate is shared.
+    private var clock: VideoRefreshClock?
+    private var policy = VideoRefreshPolicy()
+    private var refreshRate = 0
+    private var usingMetalLink = false
+    private var useStandardLink = false
     private weak var store: FrameStore?
 
     init?(layer: CAMetalLayer, store: FrameStore) {
@@ -31,40 +35,90 @@ final class VideoRenderer {
         layer.pixelFormat = .bgra8Unorm
         layer.framebufferOnly = true
         layer.presentsWithTransaction = false
-        layer.maximumDrawableCount = 2
+        // Keep one spare while the compositor retires a displayed surface.
+        // The refresh gate, not the pool size, limits submissions.
+        layer.maximumDrawableCount = 3
         layer.allowsNextDrawableTimeout = true
         layer.isOpaque = true
         layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
     }
 
+    func configure(target: Int, screenHz: Int?) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        let rate = screenHz.map { VideoRefreshPolicy.rate(target: target, screen: $0) } ?? 0
+        guard rate != refreshRate else { return }
+        startClock(rate: rate)
+    }
+
+    private func startClock(rate: Int) {
+        clock?.invalidate()
+        clock = nil
+        refreshRate = rate
+        policy = VideoRefreshPolicy()
+        usingMetalLink = false
+        guard rate > 0 else { return }
+        let hz = Float(rate)
+        let range = CAFrameRateRange(minimum: hz, maximum: hz, preferred: hz)
+        #if !targetEnvironment(simulator)
+        if #available(iOS 17.0, *), !useStandardLink {
+            usingMetalLink = true
+            clock = MetalVideoClock(renderer: self, layer: layer, range: range)
+            return
+        }
+        #endif
+        clock = StandardVideoClock(renderer: self, range: range)
+    }
+
     func submit(_ picture: VideoPicture) {
+        dispatchPrecondition(condition: .onQueue(.main))
         lock.lock()
-        defer { lock.unlock() }
-        guard valid else { return }
-        pending = picture
-        if !running {
-            running = true
-            queue.async { [weak self] in self?.drawLatest() }
+        let replaced = frames.offer(picture)
+        lock.unlock()
+        if replaced { store?.videoSkipped(picture) }
+        if usingMetalLink, policy.received(at: FrameStore.clock, target: refreshRate) {
+            useStandardLink = true
+            startClock(rate: refreshRate)
         }
     }
 
     func stop() {
         lock.lock()
-        pending = nil
-        valid = false
+        frames.stop()
         lock.unlock()
+        startClock(rate: 0)
     }
 
-    private func drawLatest() {
+    func refresh(drawable: CAMetalDrawable?) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        policy.tick()
+        store?.videoRefresh(driver: usingMetalLink ? "metal" : "standard")
         lock.lock()
-        guard let picture = pending, valid else { running = false; lock.unlock(); return }
-        pending = nil
+        let draw = frames.beginRefresh()
         lock.unlock()
-        if !draw(picture) { store?.videoFailed(picture) }
+        guard draw else { return }
+        queue.async { [weak self] in
+            self?.drawLatest(supplied: drawable)
+        }
+    }
+
+    private func drawLatest(supplied: CAMetalDrawable?) {
+        defer {
+            lock.lock()
+            frames.finish()
+            lock.unlock()
+        }
+        // Pipeline creation and legacy drawable acquisition can both stall.
+        // Keep accepting replacement pictures until those waits are over.
+        let ready = prepare()
+        let drawable = supplied ?? (ready ? layer.nextDrawable() : nil)
         lock.lock()
-        if pending != nil && valid { queue.async { [weak self] in self?.drawLatest() } }
-        else { running = false }
+        let frame = frames.takeLatest()
         lock.unlock()
+        guard let picture = frame, let store, store.beginRendering(picture) else { return }
+        guard ready, let drawable, draw(picture, into: drawable, linked: supplied != nil) else {
+            store.videoFailed(picture)
+            return
+        }
     }
 
     private func prepare() -> Bool {
@@ -93,13 +147,13 @@ final class VideoRenderer {
         return status == kCVReturnSuccess ? result : nil
     }
 
-    private func draw(_ picture: VideoPicture) -> Bool {
-        guard prepare(), let pipeline,
+    private func draw(_ picture: VideoPicture, into drawable: CAMetalDrawable, linked: Bool) -> Bool {
+        guard let pipeline,
               let y = texture(picture.pixels, plane: 0, format: .r8Unorm),
               let uv = texture(picture.pixels, plane: 1, format: .rg8Unorm),
               let luma = CVMetalTextureGetTexture(y),
               let chroma = CVMetalTextureGetTexture(uv),
-              let command = commands.makeCommandBuffer(), let drawable = layer.nextDrawable() else { return false }
+              let command = commands.makeCommandBuffer() else { return false }
 
         var overlay: MTLTexture?
         if let patch = picture.patch {
@@ -152,15 +206,30 @@ final class VideoRenderer {
             DispatchQueue.main.async { [weak store] in store?.videoPresented(picture, at: completed) }
         }
         #else
-        drawable.addPresentedHandler { [weak store] output in
-            let now = FrameStore.clock
-            let stamp = output.presentedTime
-            let time = stamp >= picture.decoded && stamp <= now ? stamp : now
-            DispatchQueue.main.async { [weak store] in store?.videoPresented(picture, at: time) }
+        drawable.addPresentedHandler { [weak self, weak store] output in
+            guard let time = VideoPresentation.time(output.presentedTime, decoded: picture.decoded) else {
+                store?.videoSkipped(picture)
+                return
+            }
+            DispatchQueue.main.async { [weak self, weak store] in
+                self?.policy.didPresent()
+                store?.videoPresented(picture, at: time)
+            }
         }
         #endif
-        command.present(drawable)
-        command.commit()
+        lock.lock()
+        let stopped = frames.stopped
+        lock.unlock()
+        guard !stopped else { return true }
+        if linked {
+            // The Metal display link supplies its own drawable and deadline.
+            // Submit all commands before requesting its presentation.
+            command.commit()
+            drawable.present()
+        } else {
+            command.present(drawable)
+            command.commit()
+        }
         return true
     }
 }

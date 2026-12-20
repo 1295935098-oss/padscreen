@@ -95,6 +95,74 @@ class Test {
  CheckLateDisconnect(server);
  CheckPatchPerformance();
  CheckLogBackpressure();
+ CheckDisplayReadings();
+ CheckVideoCadence();
+ CheckVideoRecovery();
+ }
+ static void CheckVideoRecovery() {
+  var retry = new VideoRecovery();
+  if (!retry.Ready(0)) throw new Exception("Blocked initial AVC startup");
+  long now=500;
+  foreach (int delay in new[] {1500,5000,15000,60000,60000}) {
+   retry.Failed(now,transient:true);
+   if (retry.Ready(now+delay-1) || !retry.Ready(now+delay)) throw new Exception("Unsafe hardware retry interval");
+   now+=delay;
+   retry.Succeeded(now);
+   now+=1200;
+  }
+  retry.Succeeded(now+11000);
+  retry.Failed(now+11500,transient:true);
+  if (!retry.Ready(now+13000)) throw new Exception("A healthy run did not reset the retry interval");
+  retry.Failed(now+13500,transient:false);
+  if (retry.Ready(now+10000000))throw new Exception("Repeated initialization of an unsupported device");
+  try { AmfEncoder.CheckOutput(-999); throw new Exception("Ignored output timeout"); }
+  catch (TimeoutException) {}
+  try { AmfEncoder.CheckOutput(-901); throw new Exception("Ignored AMF failure"); }
+  catch (InvalidOperationException) {}
+  Console.WriteLine("AMF output timeout, bounded retry and permanent failure rules passed");
+ }
+ static void CheckDisplayReadings() {
+  var stream = new FrameWindow(true, true);
+  if(stream.CurrentDisplayRate(5000) != null) throw new Exception("No initial measurement");
+  stream.DisplayRate(30, at:5000, ticks:60, skipped:29, waitMs:8.25);
+  var row = stream.TakeTiming();
+  if(!row.Contains("displayFps=30.0") || !row.Contains("linkFps=60.0") ||
+     !row.Contains("renderSkipped=29") || !row.Contains("renderWait=8.25"))
+   throw new Exception("Missing client telemetry: "+row);
+  if(stream.CurrentDisplayRate(5800)!=30 || stream.TakeTiming().Contains("displayFps"))
+   throw new Exception("Log reads cleared the UI or replayed stale measurements");
+  stream.DisplayRate(250, at:6500);
+  if(stream.CurrentDisplayRate(6500)!=30 || stream.CurrentDisplayRate(8600)!=null)
+   throw new Exception("Old or invalid display feedback visible");
+  stream.DisplayRate(0, at:9000);
+  if(stream.CurrentDisplayRate(9500)!=0)throw new Exception("Zero displayed frames is a valid reading");
+  var jpeg = new FrameWindow();
+  jpeg.DisplayRate(59,at:9000);
+  if(jpeg.CurrentDisplayRate(9200)!=null)throw new Exception("JPEG was labelled as Metal");
+  Console.WriteLine("Independent render rate, expiry, zero and legacy peers passed");
+ }
+ static void CheckVideoCadence() {
+  long hz=System.Diagnostics.Stopwatch.Frequency;
+  foreach (var (requested, refresh, expected) in new[] {(60,60,60),(120,60,60),(60,59,60),(120,120,120),(30,30,30)}) {
+   var pace = new VideoCadence();
+   long now=5*hz, start=now;
+   for(int n=0;n<expected*10;n++){
+    pace.Acquired(now,requested,refresh);
+    // Already-encoded time belongs inside the period.
+    now=Math.Max(pace.Deadline,now+hz*6/1000);
+   }
+   if(Math.Abs(now-start-10*hz)>hz/500) throw new Exception("Wrong budget "+(requested,refresh,now-start));
+   now+=hz*2;
+   pace.Acquired(now,requested,refresh);
+   if(Math.Abs(pace.Deadline-now-hz/expected)>hz/500) throw new Exception("Burst after idle");
+  }
+  var native = new VideoCadence();
+  for(int n=0;n<600;n++){
+   long signal=hz+n*hz/60;
+   if(native.Deadline>signal)throw new Exception("Pacer blocks a native refresh");
+   native.Acquired(signal,60,60);
+  }
+  Console.WriteLine("Native cadence, virtual bursts, idle reset and 120/60 Hz passed");
  }
  static void CheckLogBackpressure() {
  using var busy = new ManualResetEventSlim();
@@ -122,6 +190,11 @@ class Test {
  Console.WriteLine("Blocked diagnostic sink and I/O error left the receiver responsive, latest update retained");
  }
  static void CheckPatchPerformance() {
+ var underLoad=new PatchPacer();
+ for(int i=0;i<30;i++)underLoad.Observe(2000+17*i,9.5,60,11.8);
+ if(!underLoad.Ready(2520))throw new Exception("Cheaper patches were suspended in favor of slower AVC");
+ underLoad.Observe(2521,15.4,60,21); underLoad.Observe(2538,15.4,60,21);
+ if(underLoad.Ready(2540))throw new Exception("Severely late patches still need a cooldown");
  var pace = new PatchPacer();
  long now = 10_000;
  for(int i=0; i<90; i++) {

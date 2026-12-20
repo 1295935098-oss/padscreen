@@ -9,9 +9,14 @@ private struct StatsBadge: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 2) {
-            Text(String(format: store.value.presentedFPS != nil ? "显示 %.0f FPS" : "发送 %.0f FPS",
-                        store.value.presentedFPS ?? store.value.fps))
-                .foregroundStyle(Color.white.opacity(0.9))
+            if let shown = store.value.presentedFPS {
+                Text(String(format: "发送 %.0f · 显示 %.0f FPS", store.value.fps, shown))
+                    .foregroundStyle(Color.white)
+                    .minimumScaleFactor(0.8)
+            } else {
+                Text(String(format: "发送 %.0f FPS", store.value.fps))
+                    .foregroundStyle(Color.white.opacity(0.9))
+            }
             Text(String(format: "%@ · %.1f Mbps", store.value.avc ? "H.264" : "JPEG", store.value.mbps))
                 .foregroundStyle(Theme.textSecondary)
         }
@@ -49,7 +54,7 @@ struct StreamView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            FrameImageView(store: client.frames)
+            FrameImageView(store: client.frames, targetFPS: client.captureSettings.fps)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
                 .ignoresSafeArea()

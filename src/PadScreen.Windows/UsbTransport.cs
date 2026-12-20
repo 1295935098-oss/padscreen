@@ -57,6 +57,8 @@ public sealed class UsbTransport : IDisposable
     private int _intervalCount;
     private double _sentFps;
     public double SentFps => Volatile.Read(ref _sentFps);
+    public double? DisplayFps => _connected && _capture.VideoActive
+        ? _flow.CurrentDisplayRate(Environment.TickCount64) : null;
     private double _maxWriteMs;
     private volatile FrameWindow _flow = new(false);
     private long _droppedFrames;
@@ -141,6 +143,7 @@ public sealed class UsbTransport : IDisposable
                     _writtenPatches = 0;
                     _intervalCount = 0;
                 }
+                if (!_capture.VideoActive) _flow.ResetDisplay();
                 string ackTiming = _flow.TakeTiming();
                 try
                 {
@@ -373,7 +376,13 @@ public sealed class UsbTransport : IDisposable
                     case "diag":
                         if (_capture.VideoActive && root.TryGetProperty("displayFPS", out var rate) &&
                             rate.ValueKind == JsonValueKind.Number && rate.TryGetDouble(out var fps))
-                            _flow.DisplayRate(fps);
+                        {
+                            static double Reading(JsonElement obj, string name) =>
+                                obj.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.Number &&
+                                field.TryGetDouble(out var value) ? value : -1;
+                            _flow.DisplayRate(fps, ticks: Reading(root, "linkFPS"),
+                                skipped: (int)Reading(root, "renderSkipped"), waitMs: Reading(root, "renderWait"));
+                        }
                         _server.ReportDiag("usb", text);
                         break;
                     case "move": _input.MoveAbsolute(GetDouble(root, "x"), GetDouble(root, "y")); break;

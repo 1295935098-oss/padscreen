@@ -31,7 +31,7 @@ summary{cursor:pointer;color:var(--mint)}#log{display:block;margin:12px 0;width:
 @media(max-width:825px){footer{grid-template-columns:1fr}section{min-height:28vh}}
 </style>
 <main>
-<header><b><i>PadScreen</i>双屏同拍</b><span>离线工具　/　v12</span></header>
+<header><b><i>PadScreen</i>双屏同拍</b><span>离线工具　/　v13</span></header>
 <h1>同一次变色，两块屏相差几帧？</h1>
 <p>只在电脑上打开本页，再让 iPad 镜像这个屏幕。让两边的白色方块在相机画面里处于同一高度。</p>
 <nav>
@@ -57,7 +57,7 @@ summary{cursor:pointer;color:var(--mint)}#log{display:block;margin:12px 0;width:
 </div>
 </footer>
 <details>
-<summary>读取 v12 的 USB 日志，检查尺寸、帧率和软件延迟</summary>
+<summary>读取 v13 的 USB 日志，检查尺寸、帧率和软件延迟</summary>
 <p>在 Windows 程序目录选择 usbdiag.log。最近 60 条编码、尺寸、目标帧率和画质相同的记录中，只统计有持续画面变化的区间。文件在本页处理。</p>
 <input id="log" type="file" accept=".log,.txt" aria-label="选择 USB 日志">
 <output id="report" aria-live="polite"></output>
@@ -113,8 +113,17 @@ function summarizeLog(text){
  const patches=active.filter(r=>validCount(r.sentPatches));
  if(video&&patches.length)stable+='\n局部更新 '+sum(patches,'sentPatches')+' 帧';
  if(!video)return stable+'\nJPEG 路径未采集 Metal 呈现时间。';
+ const linked=shown.filter(r=>num(r.linkFps)>=0&&num(r.linkFps)<=240);
+ const waits=shown.filter(r=>num(r.renderWait)>=0&&num(r.renderWait)<=2000);
+ const skipped=shown.filter(r=>validCount(r.renderSkipped));
+ if(linked.length)stable+='\n刷新回调 '+median(linked,'linkFps')+' Hz';
+ if(waits.length)stable+='　解码后等待 '+median(waits,'renderWait')+' ms';
+ if(skipped.length)stable+='　渲染前后共跳过 '+sum(skipped,'renderSkipped')+' 帧';
+ const busy=shown.filter(r=>num(r.target)>=60&&num(r.sentFps)>=50);
+ if(busy.length>=5&&busy.filter(r=>num(r.displayFps)>=27&&num(r.displayFps)<=33).length>=busy.length*.8)
+  stable+='\n显示接近半速。请核对刷新回调、等待时间和跳过的帧数。';
  const samples=active.filter(r=>num(r.videoSamples)>0&&num(r.sourceMetalLo50)>=0&&num(r.sourceMetalHi50)>=num(r.sourceMetalLo50));
- if(!samples.length)return stable+'\n没有匹配的显示回调，请确认两端均为 v12 并启用了 H.264。';
+ if(!samples.length)return stable+'\n没有匹配的显示回调，请确认两端均为 v13 并启用了 H.264。';
  return stable+'\n采集至 Metal 显示估算 '+median(samples,'sourceMetalLo50')+'–'+median(samples,'sourceMetalHi50')+
     ' ms　其中 iPad 收帧至显示 '+median(samples,'rxMetalP50')+' ms　有显示回调的记录 '+samples.length+' 条';
 }

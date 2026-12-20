@@ -211,6 +211,7 @@ final class StreamClient: NSObject, ObservableObject {
     private var receivedWarnings = 0
     private var retriedFrame = false
     private var meter = PresentationMeter()
+    private var renderMeter = RenderMeter()
     private var pin = ""
     private var task: URLSessionWebSocketTask?
     private var session: URLSession?
@@ -332,6 +333,7 @@ final class StreamClient: NSObject, ObservableObject {
     private func resetVideo(_ token: UUID?) {
         frames.activate(token)
         meter = PresentationMeter()
+        renderMeter = RenderMeter()
         videoSize = .zero
         retriedFrame = false
         lastDiagSent = 0
@@ -676,15 +678,23 @@ func connect(address: ServerAddress, pin: String) {
     private func checkVideo() {
         guard canApply else { return }
         let m = frames.metrics()
-        let displayed = meter.sample(shown: m.shown, at: FrameStore.clock)
-        statsStore.value.presentedFPS = m.video ? displayed : nil
+        let now = FrameStore.clock
+        if !m.video { meter = PresentationMeter(); renderMeter = RenderMeter() }
+        let displayed = m.video ? meter.sample(shown: m.shown, at: now) : nil
+        let render = m.video ? renderMeter.sample(m.render, at: now) : nil
+        statsStore.value.presentedFPS = displayed
         let stage = m.video ? String(format: "H.264 · 收帧到显示 %.1f ms", m.receiveToPresentMs) : "JPEG"
         diagStore.value = String(format: "%@ · 解码 %.1f ms · 丢弃 %ld · 无效帧 %ld · 重连 %ld",
                                  stage, m.decodeMs, m.dropped, m.invalid, usbReconnects)
-        if FrameStore.clock - lastDiagSent >= 2 || warningCount != receivedWarnings {
-            lastDiagSent = FrameStore.clock
+        if m.video || now - lastDiagSent >= 2 || warningCount != receivedWarnings {
+            lastDiagSent = now
             receivedWarnings = warningCount
             send(["t": "diag", "displayFPS": displayed ?? -1, "gapP95": m.gapP95, "gapMax": m.gapMax, "decode": m.decodeMs,
+                  "linkFPS": render?.linkFPS ?? -1, "renderSkipped": render?.skipped ?? -1,
+                  "renderWait": render?.waitMs ?? -1, "driver": m.render.driver,
+                  "screenHz": UIScreen.main.maximumFramesPerSecond,
+                  "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled,
+                  "thermal": ProcessInfo.processInfo.thermalState.rawValue,
                   "present": m.presentMs, "rxToDisplay": m.receiveToPresentMs,
                   "dropped": m.dropped, "reconnects": usbReconnects,
                   "shown": m.shown, "invalid": m.invalid, "displayAgeMs": Int(m.displayAge * 1000),

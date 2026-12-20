@@ -19,12 +19,15 @@ internal struct PatchPacer
         _healthy = _pressure = 0;
     }
 
-    internal void Observe(long now, double elapsed, int fps)
+    internal void Observe(long now, double elapsed, int fps, double fullFrameMs = 0)
     {
         if (now - Math.Max(_resume, _lastSample) > 2000)
             _delay = _healthy = _pressure = 0;
         _lastSample = now;
-        if (elapsed <= Math.Min(8.0, 600.0 / fps))
+        // Avoid switching to slower full frames when the GPU is busy.
+        // Retain headroom for the sender even if full encoding is very late.
+        double budget = Math.Max(Math.Min(8.0, 600.0 / fps), Math.Min(fullFrameMs, 750.0 / fps));
+        if (elapsed <= budget)
         {
             if (_pressure > 0) --_pressure;
             if (++_healthy >= fps) { _delay = 0; _healthy = 0; }

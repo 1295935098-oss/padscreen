@@ -18,7 +18,8 @@ internal sealed class AmfEncoder : IDisposable
     private static extern void PsClose(IntPtr encoder);
 
     private IntPtr _handle;
-    public byte[] Bytes { get; } = new byte[4 * 1024 * 1024];
+    private const int MaxFrameBytes = 4 * 1024 * 1024;
+    public byte[] Bytes { get; } = new byte[MaxFrameBytes];
     public int Bitrate { get; }
 
     public AmfEncoder(Device device, int width, int height, int fps, int quality)
@@ -51,7 +52,14 @@ internal sealed class AmfEncoder : IDisposable
         if (_handle == IntPtr.Zero) throw new ObjectDisposedException(nameof(AmfEncoder));
         int size = PsEncode(_handle, bgra.NativePointer, refresh ? 1 : 0, Bytes, Bytes.Length);
         GC.KeepAlive(bgra);
-        if (size <= 0 || size > Bytes.Length) throw new InvalidOperationException("AMF frame " + size);
+        return CheckOutput(size);
+    }
+
+    internal static int CheckOutput(int size)
+    {
+        // The native bridge returns -999 when its bounded output poll expires.
+        if (size == -999) throw new TimeoutException("AMF frame -999");
+        if (size <= 0 || size > MaxFrameBytes) throw new InvalidOperationException("AMF frame " + size);
         return size;
     }
 

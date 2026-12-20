@@ -15,6 +15,11 @@ public sealed partial class CaptureEngine
     private DeltaRegion _delta;
     private int _patches;
     private PatchPacer _patchPacer;
+    private VideoCadence _cadence;
+    private VideoRecovery _recovery;
+    private volatile bool _temporaryJpeg;
+    private int _recoveries;
+    private double _fullFrameCost;
     private long _startedAt, _lastVideoAt, _lastKeyAt, _periodStart;
     private int _pictures, _repeats;
     private double _videoEncode, _videoAge, _videoCopy, _videoMax;
@@ -37,7 +42,7 @@ public sealed partial class CaptureEngine
 
     // The capture thread owns D3D11, AMF and their lifetime. In this mode
     // no full-frame CPU map, JPEG worker queue or frame reordering.
-    private bool StreamVideo(MonitorInfo monitor, int fps, out bool eventPaced)
+    private bool StreamVideo(MonitorInfo monitor, int fps, FramePacer pacer, out bool eventPaced)
     {
         eventPaced = false;
         var peer = VideoPeer;
@@ -46,8 +51,15 @@ public sealed partial class CaptureEngine
         int h = Math.Max(1, (int)Math.Round(w * (double)bounds.Height / bounds.Width));
         var config = new VideoConfig(peer, monitor.DeviceName, bounds, monitor.RefreshHz, w, h, fps, Quality);
         if (_videoConfig != config) EndVideo();
+        if (_failedConfig.HasValue && _failedConfig != config)
+        {
+            _failedConfig = null;
+            _recovery = default;
+            _temporaryJpeg = false;
+            VideoError = "";
+        }
         if (!AllowHardware || peer == null || !peer.Enabled || Volatile.Read(ref _clients) != 1 ||
-            !AmfEncoder.Supported(w, h, fps) || config == _failedConfig)
+            !AmfEncoder.Supported(w, h, fps) || !_recovery.Ready(Environment.TickCount64))
         {
             EndVideo();
             return false;
@@ -64,8 +76,8 @@ public sealed partial class CaptureEngine
                 _videoConfig = config;
                 _delta = peer.Patches && AllowPatches ? new DeltaRegion(w, h) : null;
                 _patchPacer = default;
-                _failedConfig = null;
-                VideoError = "";
+                _cadence = default;
+                _fullFrameCost = 0;
                 _startedAt = Environment.TickCount64;
                 _lastVideoAt = _lastKeyAt = 0;
                 peer.RequestKey();
@@ -80,6 +92,7 @@ public sealed partial class CaptureEngine
                 eventPaced = true;
                 return true;
             }
+            if (eventPaced && _cadence.Deadline != 0) pacer.WaitUntil(_cadence.Deadline);
             bool inspect = _delta != null && _lastKeyAt != 0 && _patchPacer.Ready(Environment.TickCount64);
             bool changed = _dxgi.CaptureVideo(w, h, eventPaced ? 18 : 1, inspect, out double copy, out double age);
             long now = Environment.TickCount64;
@@ -91,6 +104,7 @@ public sealed partial class CaptureEngine
             }
             bool key = peer.TakeKeyRequest();
             if (!changed && !key && now - _lastVideoAt < 450) return true;
+            if (eventPaced) _cadence.Acquired(Stopwatch.GetTimestamp(), fps, monitor.RefreshHz);
             if (changed)
             {
                 Interlocked.Exchange(ref _lastChange, now);
@@ -119,12 +133,22 @@ public sealed partial class CaptureEngine
             int size = patch ? _delta.Length : _hardware.Encode(_dxgi.VideoFrame, key);
             if (!patch) _delta?.Clear();
             double encode = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-            if (patch) _patchPacer.Observe(now, encode, fps);
+            if (patch) _patchPacer.Observe(now, encode, fps, _fullFrameCost);
+            else if (!key)
+                _fullFrameCost = _fullFrameCost == 0 ? encode : 0.85 * _fullFrameCost + 0.15 * encode;
             if (peer != VideoPeer || !peer.Enabled || monitor.DeviceName != _monitor?.DeviceName ||
                 Volatile.Read(ref _clients) != 1 || !peer.Post(patch ? _delta.Bytes : _hardware.Bytes, size, patch, _dxgi.SourceTick))
             {
                 peer.RequestKey();
                 return true;
+            }
+            if (_recovery.Active)
+            {
+                if (VideoError != "") ++_recoveries;
+                VideoError = "";
+                _temporaryJpeg = false;
+                _recovery.Succeeded(now);
+                if (!_recovery.Active) _failedConfig = null;
             }
             _lastVideoAt = now;
             if (key) _lastKeyAt = now;
@@ -144,16 +168,18 @@ public sealed partial class CaptureEngine
             if (seconds >= 1)
             {
                 CurrentFps = _pictures / seconds;
-                Timing = FormattableString.Invariant($"backend=DXGI target={fps} screenHz={monitor.RefreshHz} freshFps={(_pictures - _repeats) / seconds:F1} repeats={_repeats} sourceAge={_videoAge / _pictures:F2} gpuSubmit={_videoCopy / _pictures:F2} patches={_patches} encodeAvg={_videoEncode / _pictures:F2} stageMax={_videoMax:F2} merged={Interlocked.Read(ref _merged)} quality={config.Quality} bps={_hardware.Bitrate}");
+                Timing = FormattableString.Invariant($"backend=DXGI target={fps} screenHz={monitor.RefreshHz} freshFps={(_pictures - _repeats) / seconds:F1} repeats={_repeats} sourceAge={_videoAge / _pictures:F2} gpuSubmit={_videoCopy / _pictures:F2} patches={_patches} encodeAvg={_videoEncode / _pictures:F2} stageMax={_videoMax:F2} merged={Interlocked.Read(ref _merged)} quality={config.Quality} bps={_hardware.Bitrate} recoveries={_recoveries}");
                 ResetVideoCounters();
             }
             return true;
         }
         catch (Exception ex)
         {
-            // Reject only this peer/configuration. A new mode or session can
-            // retry; a missing driver must not cause a retry every frame.
+            // Keep JPEG running until a timed-out encoder can be reopened.
+            // Never retry a permanent driver error on every frame.
             _failedConfig = config;
+            _temporaryJpeg = ex is TimeoutException;
+            _recovery.Failed(Environment.TickCount64, _temporaryJpeg);
             VideoError = ex is InvalidOperationException or NotSupportedException or TimeoutException
                 ? ex.Message : ex.GetType().Name;
             EndVideo();

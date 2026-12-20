@@ -129,7 +129,7 @@ public sealed class MainForm : Form
     private void BuildUi()
     {
         SuspendLayout();
-        Text = "PadScreen v12 · 全平台副屏";
+        Text = "PadScreen v13 · 全平台副屏";
         BackColor = Palette.Bg;
         ForeColor = Palette.Text;
         Font = new Font("Microsoft YaHei UI", 9F);
@@ -188,7 +188,7 @@ public sealed class MainForm : Form
         _tray = new NotifyIcon
         {
             Icon = Icon ?? SystemIcons.Application,
-            Text = "PadScreen v12 · 全平台副屏",
+            Text = "PadScreen v13 · 全平台副屏",
             Visible = true,
             ContextMenuStrip = menu
         };
@@ -244,7 +244,7 @@ public sealed class MainForm : Form
         };
         var version = new Label
         {
-            Text = "v12 · 低延迟",
+            Text = "v13 · 低延迟",
             Font = new Font("Microsoft YaHei UI", 8F),
             ForeColor = Palette.Dim,
             AutoSize = true,
@@ -749,10 +749,13 @@ public sealed class MainForm : Form
 
     private string RateLabel()
     {
-        if (_capture.StaticDesktop) return "静止保活";
         if (_usb != null && _usb.IsConnected)
-            return "USB " + Fmt(_usb.SentFps,0) + " FPS";
-        return Fmt(_capture.CurrentFps,0) + " FPS";
+        {
+            string sent = "发送 " + Fmt(_usb.SentFps, 0);
+            string shown = _usb.DisplayFps is double rate ? " · 显示 " + Fmt(rate, 0) : "";
+            return (_capture.StaticDesktop ? "静止 · " : "") + sent + shown + " FPS";
+        }
+        return _capture.StaticDesktop ? "静止保活" : Fmt(_capture.CurrentFps, 0) + " FPS";
     }
 
     private void TickUi()
