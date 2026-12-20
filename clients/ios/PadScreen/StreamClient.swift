@@ -16,12 +16,22 @@ struct ServerAddress: Equatable {
     }
 }
 
+struct PresentationMeter {
+    private var previous: (Int, TimeInterval)?
+    mutating func sample(shown: Int, at now: TimeInterval) -> Double? {
+        defer { previous = (shown, now) }
+        guard let (count, time) = previous, now > time, shown >= count else { return nil }
+        return Double(shown - count) / (now - time)
+    }
+}
+
 struct StreamStats: Equatable {
     var fps: Double = 0
     var mbps: Double = 0
     var quality: Int = 0
     var latencyMs: Int = 0
     var avc = false
+    var presentedFPS: Double?
     var clients: Int = 0
 }
 
@@ -200,6 +210,7 @@ final class StreamClient: NSObject, ObservableObject {
     private var warningCount = 0
     private var receivedWarnings = 0
     private var retriedFrame = false
+    private var meter = PresentationMeter()
     private var pin = ""
     private var task: URLSessionWebSocketTask?
     private var session: URLSession?
@@ -218,6 +229,7 @@ final class StreamClient: NSObject, ObservableObject {
     private var supportsDisplayModes = false
     private let sendQueue = DispatchQueue(label: "com.padscreen.ws.send", qos: .userInitiated)
     private let receiveQueue = DispatchQueue(label: "com.padscreen.ws.receive", qos: .userInitiated)
+    var isWired: Bool { transport == "usb" && usbSession != nil }
     var canAutoConnect: Bool { !manualDisconnect && !suspended && state == .idle }
     var canApply: Bool { state.isConnected && !suspended && (transport == "usb" ? usbSession != nil : task != nil) }
 
@@ -242,7 +254,12 @@ final class StreamClient: NSObject, ObservableObject {
         frames.onAVCControl = { [weak usbServer] token, command in
             usbServer?.sendText("{\"t\":\"\(command)\"}", session: token)
         }
-        usbServer.onVideo = { token, frame, patch in inbox.enqueueVideo(frame, from: token, patch: patch) }
+        frames.onVideoTiming = { [weak usbServer] token, n, delay in
+            usbServer?.sendText("{\"t\":\"presented\",\"n\":\(n),\"us\":\(delay)}", session: token)
+        }
+        usbServer.onVideo = { token, frame, patch, n, arrival in
+            inbox.enqueueVideo(frame, from: token, patch: patch, wireID: n, arrival: arrival)
+        }
         usbServer.onPointer = { token, pointer in inbox.enqueuePointer(pointer, from: token) }
         usbServer.onFrame = { token, frame in
             inbox.enqueue(frame, from: token)
@@ -314,6 +331,7 @@ final class StreamClient: NSObject, ObservableObject {
 
     private func resetVideo(_ token: UUID?) {
         frames.activate(token)
+        meter = PresentationMeter()
         videoSize = .zero
         retriedFrame = false
         lastDiagSent = 0
@@ -658,13 +676,15 @@ func connect(address: ServerAddress, pin: String) {
     private func checkVideo() {
         guard canApply else { return }
         let m = frames.metrics()
+        let displayed = meter.sample(shown: m.shown, at: FrameStore.clock)
+        statsStore.value.presentedFPS = m.video ? displayed : nil
         let stage = m.video ? String(format: "H.264 · 收帧到显示 %.1f ms", m.receiveToPresentMs) : "JPEG"
         diagStore.value = String(format: "%@ · 解码 %.1f ms · 丢弃 %ld · 无效帧 %ld · 重连 %ld",
                                  stage, m.decodeMs, m.dropped, m.invalid, usbReconnects)
         if FrameStore.clock - lastDiagSent >= 2 || warningCount != receivedWarnings {
             lastDiagSent = FrameStore.clock
             receivedWarnings = warningCount
-            send(["t": "diag", "gapP95": m.gapP95, "gapMax": m.gapMax, "decode": m.decodeMs,
+            send(["t": "diag", "displayFPS": displayed ?? -1, "gapP95": m.gapP95, "gapMax": m.gapMax, "decode": m.decodeMs,
                   "present": m.presentMs, "rxToDisplay": m.receiveToPresentMs,
                   "dropped": m.dropped, "reconnects": usbReconnects,
                   "shown": m.shown, "invalid": m.invalid, "displayAgeMs": Int(m.displayAge * 1000),
@@ -752,6 +772,7 @@ func connect(address: ServerAddress, pin: String) {
             value.quality = StreamWire.integer(dict["quality"]) ?? 0
             value.latencyMs = StreamWire.integer(dict["ms"]) ?? 0
             value.avc = StreamWire.flag(dict["avc"])
+            if value.avc { value.presentedFPS = statsStore.value.presentedFPS }
             value.clients = StreamWire.integer(dict["clients"]) ?? 0
             statsStore.value = value
         case "settings":

@@ -11,6 +11,7 @@ public sealed class FramePacket
     public int Width;
     public int Height;
     public long Sequence;
+    internal long SourceTick;
     public double EncodeMs;
     public double CopyMs;
     public double ScaleMs;
@@ -165,7 +166,7 @@ public sealed partial class CaptureEngine : IDisposable
     private sealed class Slot : IDisposable
     {
         public DibSurface Surface;
-        public long Ready, Epoch;
+        public long Ready, Epoch, SourceTick;
         public double Copy, Cursor;
         public string Device;
         public void Ensure(int w, int h)
@@ -406,6 +407,7 @@ public sealed partial class CaptureEngine : IDisposable
                     var packet = EncodeBitmap(item.Surface.Image, item.Copy, item.Cursor);
                     if (item.Device != _monitor?.DeviceName || item.Epoch != Interlocked.Read(ref _sourceEpoch)) continue;
                     lastEpoch = item.Epoch;
+                    packet.SourceTick = item.SourceTick;
                     _lastPacket = packet;
                     lastDevice = item.Device;
                     _sequence++;
@@ -428,6 +430,7 @@ public sealed partial class CaptureEngine : IDisposable
                 else if (_lastPacket != null && lastDevice == _monitor?.DeviceName && lastEpoch == Interlocked.Read(ref _sourceEpoch) &&
                     Environment.TickCount64 - sent >= 200)
                 {
+                    _lastPacket.SourceTick = 0;
                     FrameReady?.Invoke(_lastPacket);
                     sent = Environment.TickCount64;
                     repeats++;
@@ -544,6 +547,7 @@ public sealed partial class CaptureEngine : IDisposable
             DrawCursorOn(dst.DC, bounds, w, h);
             DibSurface.GdiFlush();
         }
+        slot.SourceTick = got ? _dxgi.SourceTick : start;
         slot.Copy = Stopwatch.GetElapsedTime(start, copied).TotalMilliseconds;
         slot.Cursor = Stopwatch.GetElapsedTime(copied).TotalMilliseconds;
         return true;

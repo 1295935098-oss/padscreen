@@ -10,6 +10,13 @@ internal sealed class FrameWindow
     private volatile bool active;
     private readonly long[] submitted = new long[2];
     private readonly double[] durations = new double[256];
+    private struct Trace
+    {
+        internal long Sequence, Source, Send, Receipt;
+    }
+    private readonly Trace[] _traces = new Trace[128];
+    private readonly double[] _low = new double[64], _high = new double[64], _device = new double[64];
+    private int _videoCount;
     private int count;
     public bool Negotiated { get; }
     private readonly bool _lowLatency;
@@ -23,14 +30,25 @@ internal sealed class FrameWindow
         get { lock (gate) return _lowLatency && sent != acked && Environment.TickCount64 - lastProgress >= 2000; }
     }
     public bool Active => active;
-    public long Sent()
+    public long Sent(long sourceTick = 0)
     {
         lock (gate)
         {
             if (sent == acked) lastProgress = Environment.TickCount64;
             ++sent;
             submitted[sent & 1] = Stopwatch.GetTimestamp();
+            _traces[sent & 127] = new Trace { Sequence = sent, Source = sourceTick, Send = submitted[sent & 1] };
             return sent;
+        }
+    }
+    // Index by the actual wire sequence. An encoder or sender may have
+    // replaced an older, unsent JPEG without advancing that sequence.
+    internal long SourceTime(long n)
+    {
+        lock (gate)
+        {
+            ref Trace record = ref _traces[n & 127];
+            return record.Sequence == n ? record.Source : 0;
         }
     }
     public void Ack(long n)
@@ -39,6 +57,8 @@ internal sealed class FrameWindow
         {
             if (n <= acked || n > sent) return;
             acked = n;
+            if (_lowLatency && _traces[n & 127].Sequence == n)
+                _traces[n & 127].Receipt = Stopwatch.GetTimestamp();
             // A long display reconfiguration may temporarily time out the
             // negotiated USB window. Resume once the client has caught up.
             if (Negotiated && sent - n < 2) active = true;
@@ -47,13 +67,46 @@ internal sealed class FrameWindow
                 durations[count++] = Stopwatch.GetElapsedTime(submitted[n & 1]).TotalMilliseconds;
         }
     }
+    // No clock sync required. Packet arrival at the iPad falls between the
+    // Windows send and the corresponding receipt ACK. Add only the device's
+    // measured local interval. This brackets DXGI -> Metal, NOT panel latency.
+    public void Presented(long n, double deviceMs)
+    {
+        if (!_lowLatency || n <= 0 || !double.IsFinite(deviceMs) || deviceMs < 0 || deviceMs > 2000) return;
+        lock (gate)
+        {
+            ref Trace trace = ref _traces[n & 127];
+            if (trace.Sequence != n || trace.Source <= 0 || trace.Send < trace.Source ||
+                trace.Receipt < trace.Send || _videoCount == _low.Length) return;
+            var lower = Stopwatch.GetElapsedTime(trace.Source, trace.Send).TotalMilliseconds;
+            var upper = Stopwatch.GetElapsedTime(trace.Source, trace.Receipt).TotalMilliseconds;
+            trace.Sequence = 0;
+            if (upper > 2000) return;
+            _low[_videoCount] = lower + deviceMs;
+            _high[_videoCount] = upper + deviceMs;
+            _device[_videoCount++] = deviceMs;
+        }
+    }
+
     public string TakeTiming()
     {
         lock (gate)
         {
-            if (count == 0) return "ackSamples=0";
-            Array.Sort(durations, 0, count);
-            string text = FormattableString.Invariant($"ackSamples={count} ackP95={durations[(count * 95 - 1) / 100]:F2} ackMax={durations[count - 1]:F2}");
+            string text = "ackSamples=0";
+            if (count != 0)
+            {
+                Array.Sort(durations, 0, count);
+                text = FormattableString.Invariant($"ackSamples={count} ackP95={durations[(count * 95 - 1) / 100]:F2} ackMax={durations[count - 1]:F2}");
+            }
+            if (_videoCount != 0)
+            {
+                Array.Sort(_low, 0, _videoCount);
+                Array.Sort(_high, 0, _videoCount);
+                Array.Sort(_device, 0, _videoCount);
+                int p = (_videoCount - 1) / 2;
+                text += FormattableString.Invariant($" videoSamples={_videoCount} rxMetalP50={_device[p]:F2} sourceMetalLo50={_low[p]:F2} sourceMetalHi50={_high[p]:F2} sourceMetalHi95={_high[(_videoCount*95-1)/100]:F2}");
+                _videoCount = 0;
+            }
             count = 0;
             return text;
         }

@@ -478,7 +478,7 @@ public sealed class MainForm : Form
         grid.Controls.Add(_fpsCombo, 3, 1);
         grid.Controls.Add(MakeFieldLabel("推流上限"), 0, 2);
         grid.Controls.Add(_widthCombo, 1, 2);
-        grid.Controls.Add(MakeFieldLabel("JPEG 画质"), 2, 2);
+        grid.Controls.Add(MakeFieldLabel("推流画质"), 2, 2);
         grid.Controls.Add(qualityPanel, 3, 2);
         grid.Controls.Add(MakeFieldLabel("远程控制"), 0, 3);
         var inputPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, BackColor = Palette.Card, WrapContents = false };

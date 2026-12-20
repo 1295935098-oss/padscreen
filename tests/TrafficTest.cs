@@ -91,7 +91,7 @@ class Test
             Json("""{"t":"usb_ready","frameAck":true}""");
             if(!(bool)Call("WaitForUsbReady"))throw new Exception("handshake");
             Set("_running",true);Set("_connected",true);
-            var sender=new Thread(()=>Call("SenderLoop")){IsBackground=true};
+            var sender=new Thread(()=>Call("SenderLoop",0)){IsBackground=true};
             var reader=new Thread(()=>Call("ReadLoop",link,0)){IsBackground=true};
             sender.Start();reader.Start();
             int num=0;int count=0;long sum=0;var header=new byte[5];var data=new byte[4*1024*1024];

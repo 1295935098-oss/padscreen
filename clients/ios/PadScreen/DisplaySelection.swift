@@ -143,6 +143,20 @@ struct DisplayDraft: Equatable {
         settings.maxw = CaptureSettings.nearestMaxw(limit)
         edited.insert("maxw")
     }
+    func presetSize(in monitors: [MonitorOption]) -> PixelSize? {
+        let native = PixelSize(2560,1600)
+        guard let display = selected(in: monitors), display.isVirtual, !display.isPrimary,
+              display.modes.contains(native) else { return nil }
+        return native
+    }
+
+    mutating func lowLatencyPreset(monitors: [MonitorOption]) {
+        changeFps(60)
+        changeQuality(66)
+        if let target = presetSize(in: monitors) { chooseModeSize(target, monitors: monitors) }
+        else { changeLimit(2560) }
+    }
+
     mutating func changeFps(_ fps: Int) {
         settings.fps = CaptureSettings.nearestFps(fps)
         edited.insert("fps")

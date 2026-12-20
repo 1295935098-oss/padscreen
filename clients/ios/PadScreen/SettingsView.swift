@@ -40,6 +40,7 @@ struct SettingsView: View {
                         Group {
                             modeCard
                             displayCard
+                            if client.isWired { presetCard }
                             resolutionCard
                             fpsCard
                             qualityCard
@@ -163,6 +164,22 @@ struct SettingsView: View {
     }
 
     // MARK: 设置卡片
+
+    private var presetCard: some View {
+        let target = draft.presetSize(in: client.monitors)?.id ?? "宽度上限 2560"
+        return card(title: "USB 低延迟预设", subtitle: target + " · 60 FPS · 画质 66") {
+            Button {
+                edit { $0.lowLatencyPreset(monitors: client.monitors) }
+            } label: {
+                Label("填入", systemImage: "bolt.fill")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .buttonStyle(.bordered)
+            .tint(Theme.accent)
+            .disabled(applyDisabled)
+            .accessibilityHint("填入预设后，轻点应用设置生效")
+        }
+    }
 
     private var fpsCard: some View {
         card(title: "帧率", subtitle: "越高越流畅，也更占带宽") {

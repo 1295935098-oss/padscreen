@@ -6,11 +6,14 @@ public sealed partial class CaptureEngine
 {
     private readonly record struct VideoConfig(UsbVideoPeer Peer, string Source, Rectangle Bounds,
         int Hz, int Width, int Height, int Rate, int Quality);
-    private static readonly bool AllowHardware = Environment.GetEnvironmentVariable("PADSCREEN_DISABLE_AMF") != "1";
+    private static readonly bool AllowHardware = Environment.GetEnvironmentVariable("PADSCREEN_DISABLE_AMF") != "1"
+        && !Environment.GetCommandLineArgs().Contains("--jpeg", StringComparer.OrdinalIgnoreCase);
+    private static readonly bool AllowPatches =
+        !Environment.GetCommandLineArgs().Contains("--avc-only", StringComparer.OrdinalIgnoreCase);
     private VideoConfig? _videoConfig, _failedConfig;
     private AmfEncoder _hardware;
     private DeltaRegion _delta;
-    private int _patches;
+    private int _patches, _latePatches;
     private long _patchCooldown;
     private long _startedAt, _lastVideoAt, _lastKeyAt, _periodStart;
     private int _pictures, _repeats;
@@ -59,7 +62,8 @@ public sealed partial class CaptureEngine
                 lock (_gate) _pending = null;
                 _hardware = _dxgi.StartVideo(monitor, w, h, fps, config.Quality);
                 _videoConfig = config;
-                _delta = peer.Patches ? new DeltaRegion(w, h) : null;
+                _delta = peer.Patches && AllowPatches ? new DeltaRegion(w, h) : null;
+                _latePatches = 0;
                 _patchCooldown = 0;
                 _failedConfig = null;
                 VideoError = "";
@@ -93,9 +97,9 @@ public sealed partial class CaptureEngine
                 Interlocked.Exchange(ref _lastChange, now);
                 if (_dxgi.Accumulated > 1) Interlocked.Add(ref _merged, _dxgi.Accumulated - 1);
             }
-            // Recover on demand and periodically on active content. A still
-            // desktop only needs an inexpensive P frame to satisfy liveness.
-            key |= _lastKeyAt == 0 || (changed && now - _lastKeyAt >= 4000);
+            // The USB stream is ordered and reliable. Send an IDR at the
+            // start and on explicit recovery, never on a periodic timer.
+            key |= _lastKeyAt == 0;
             long start = Stopwatch.GetTimestamp();
             bool patch = false;
             if (changed && !key && inspect)
@@ -116,8 +120,21 @@ public sealed partial class CaptureEngine
             int size = patch ? _delta.Length : _hardware.Encode(_dxgi.VideoFrame, key);
             if (!patch) _delta?.Clear();
             double encode = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (patch)
+            {
+                double lateThreshold = Math.Min(8.0, 600.0 / fps);
+                if (encode > lateThreshold) _latePatches += 3;
+                else if (_latePatches > 0) --_latePatches;
+                if (_latePatches >= 6)
+                {
+                    // Some discrete drivers stall on readback. Temporarily
+                    // stay GPU-only if mapping regularly misses the budget.
+                    _patchCooldown = now + 5000;
+                    _latePatches = 0;
+                }
+            }
             if (peer != VideoPeer || !peer.Enabled || monitor.DeviceName != _monitor?.DeviceName ||
-                Volatile.Read(ref _clients) != 1 || !peer.Post(patch ? _delta.Bytes : _hardware.Bytes, size, patch))
+                Volatile.Read(ref _clients) != 1 || !peer.Post(patch ? _delta.Bytes : _hardware.Bytes, size, patch, _dxgi.SourceTick))
             {
                 peer.RequestKey();
                 return true;

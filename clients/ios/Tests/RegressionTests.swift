@@ -57,6 +57,30 @@ final class RegressionTests: XCTestCase {
         XCTAssertEqual(decoder.bufferedBytes,0)
     }
 
+    func testUSBPresetPreservesMirrorAndRequiresSupportedVirtualMode() throws {
+        let list = StreamWire.monitors(displays)
+        let settings = StreamWire.settings(["display":"main","fps":30,"maxw":1280,"quality":44],
+                                           base: CaptureSettings(), monitors: list)
+        var draft = DisplayDraft(settings, monitors: list)
+        draft.lowLatencyPreset(monitors: list)
+        XCTAssertEqual(draft.settings.fps, 60)
+        XCTAssertEqual(draft.settings.quality, 66)
+        XCTAssertEqual(draft.settings.maxw, 2560)
+        XCTAssertEqual(draft.projectedSize(in: list), PixelSize(2240,1400))
+        XCTAssertNil(draft.request(monitors: list, rid: 1)?["virtualMode"])
+        draft.changeMode(.extend, monitors: list)
+        draft.lowLatencyPreset(monitors: list)
+        XCTAssertEqual(draft.settings.display, "vdd")
+        XCTAssertEqual(draft.virtualSize, PixelSize(2560,1600))
+        let body = try XCTUnwrap(draft.request(monitors: list, rid: 2))
+        XCTAssertEqual((body["virtualMode"] as? [String:Int])?["h"], 1600)
+        draft.choose(list[1])
+        draft.lowLatencyPreset(monitors: list)
+        XCTAssertNil(draft.virtualSize)
+        XCTAssertNil(draft.request(monitors: list, rid: 3)?["virtualMode"])
+        XCTAssertEqual(draft.projectedSize(in: list), PixelSize(1920,1080))
+    }
+
     func testSettingsAndHotplug() throws {
         let list = StreamWire.monitors(displays + [displays[2]])
         XCTAssertEqual(list.count,3)

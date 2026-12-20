@@ -36,6 +36,25 @@ class Test {
  timing.Sent();timing.Sent();timing.Ack(1);timing.Ack(2);
  if(!timing.TakeTiming().Contains("ackSamples=2") || !timing.TakeTiming().Equals("ackSamples=0")) throw new Exception("ack sample counters");
  Console.WriteLine("Ack sampling passed");
+ var trace=new FrameWindow(true,true);
+ long tick=System.Diagnostics.Stopwatch.GetTimestamp();
+ long source=tick-System.Diagnostics.Stopwatch.Frequency/100;
+ var legacySource=new FrameWindow();
+ if(legacySource.Sent(source)!=1 || legacySource.SourceTime(1)!=source || legacySource.SourceTime(2)!=0)
+    throw new Exception("legacy source timing");
+ for(int i=0;i<128;i++)legacySource.Sent();
+ if(legacySource.SourceTime(1)!=0)throw new Exception("reused source timing");
+ trace.Sent(source); trace.Presented(1,6.5);
+ trace.Ack(1); trace.Presented(99,6.5);
+ trace.Presented(1,double.NaN); trace.Presented(1,-9);
+ trace.Presented(1,6.5); trace.Presented(1,7.5);
+ string sample=trace.TakeTiming();
+ if(!sample.Contains("videoSamples=1 ")||!sample.Contains("rxMetalP50=6.50")||
+    !sample.Contains("sourceMetalLo50=")||!sample.Contains("sourceMetalHi50="))throw new Exception("invalid timing "+sample);
+ if(!trace.TakeTiming().Equals("ackSamples=0")) throw new Exception("stale timing");
+ trace.Sent();trace.Ack(2);trace.Presented(2,1);
+ if(trace.TakeTiming().Contains("videoSamples")) throw new Exception("stale source");
+ Console.WriteLine("Matched capture, receipt and presentation timing passed");
  var win=new FrameWindow();win.Sent();win.Sent();win.Ack(99);
  if(!win.Full)throw new Exception("unexpected ACK");
  Thread.Sleep(550);
@@ -55,7 +74,7 @@ class Test {
  Json(enhanced?"""{"t":"usb_ready","frameAck":true}""":"""{"t":"usb_ready"}""");
  if(!(bool)Invoke("WaitForUsbReady")||pc.ReadTimeout!=-1)throw new Exception("handshake");
  Field("_running",true);Field("_connected",true);
- new Thread(()=>Invoke("SenderLoop")){IsBackground=true}.Start();
+ new Thread(()=>Invoke("SenderLoop",0)){IsBackground=true}.Start();
  void Video(byte n)=>Invoke("OnFrame",new FramePacket(new byte[]{n},1,1,1,n,0));
  void Check(byte n){var buf=new byte[6];wire.ReadExactly(buf);if(buf[0]!=2||buf[5]!=n)throw new Exception("USB frame");}
  Video(1);Check(1);Video(2);Check(2);
@@ -68,6 +87,42 @@ class Test {
  Console.WriteLine("USB passed enhanced="+enhanced);
  }
  CheckLowLatency(listener,server,capture);
+ CheckLateDisconnect(server);
+ }
+ static void CheckLateDisconnect(WebServer server) {
+ using var engine=new CaptureEngine();
+ using var usb=new UsbTransport(server,engine,new InputController{Enabled=false});
+ const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+ int closes=0;
+ usb.ConnectedChanged+=up=>{if(!up)Interlocked.Increment(ref closes);};
+ var drop=typeof(UsbTransport).GetMethod("Disconnect",flags);
+ void Mark(int id){
+    typeof(UsbTransport).GetField("_generation",flags).SetValue(usb,id);
+    typeof(UsbTransport).GetField("_connected",flags).SetValue(usb,true);
+    engine.AddClient();
+ }
+ void Call(int n)=>drop.Invoke(usb,new object[]{n});
+ Mark(3);
+ Call(2);
+ if(!usb.IsConnected || closes!=0)throw new Exception("stale disconnect");
+ var runTag=typeof(UsbTransport).GetField("_runId",flags);
+ if(runTag==null)throw new Exception("missing restart guard");
+ var wake=(AutoResetEvent)typeof(UsbTransport).GetField("_queueSignal",flags).GetValue(usb);
+ var running=typeof(UsbTransport).GetField("_running",flags);
+ running.SetValue(usb,true);
+ var old=new Thread(()=>typeof(UsbTransport).GetMethod("SenderLoop",flags).Invoke(usb,new object[]{0})){IsBackground=true};
+ old.Start();
+ if(!SpinWait.SpinUntil(()=>(old.ThreadState & System.Threading.ThreadState.WaitSleepJoin)!=0,2000))
+    throw new Exception("sender not waiting");
+ runTag.SetValue(usb,(int)runTag.GetValue(usb)+1);wake.Set();
+ if(!old.Join(1200))throw new Exception("stale sender survived restart");
+ running.SetValue(usb,false);
+ Parallel.For(0,8,_=>Call(3));
+ if(usb.IsConnected||closes!=1)throw new Exception("concurrent disconnect");
+ Mark(7);Call(3);
+ if(!usb.IsConnected)throw new Exception("old reader closed new socket");
+ Call(7);
+ Console.WriteLine("Restart, stale reader, concurrent disconnect passed");
  }
  static void CheckLowLatency(TcpListener listener, WebServer server, CaptureEngine capture) {
  var dirty=new DeltaRegion(2560,1600);
@@ -109,7 +164,7 @@ class Test {
  }
  if(!caps.Contains("1,\"frameAck\""))throw new Exception("AVC negotiated without capability or ACK");
  Field("_running",true);Field("_connected",true);
- var sender=new Thread(()=>Invoke("SenderLoop")){IsBackground=true};sender.Start();
+ var sender=new Thread(()=>Invoke("SenderLoop",0)){IsBackground=true};sender.Start();
  void Check(byte value, byte kind=3){
      var buf=new byte[6]; wire.ReadExactly(buf);
      if(buf[0]!=kind||buf[4]!=1||buf[5]!=value)throw new Exception("USB message order");

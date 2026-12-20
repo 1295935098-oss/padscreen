@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 import CoreVideo
 import Metal
+import UIKit
 @testable import PadScreen
 
 final class AVCTests: XCTestCase {
@@ -124,6 +125,12 @@ final class AVCTests: XCTestCase {
         store.activate(old)
         let request = expectation(description: "lost reference requests a keyframe")
         let video = expectation(description: "clean IDR delivered")
+        var samples: [UInt64] = []
+        store.onVideoTiming = { token, n, us in
+            XCTAssertEqual(token, current)
+            XCTAssertGreaterThanOrEqual(us, 0)
+            samples.append(n)
+        }
         store.activate(current)
         store.onAVCControl = { token, command in
             XCTAssertEqual(token, current)
@@ -141,13 +148,68 @@ final class AVCTests: XCTestCase {
         store.enqueueVideo(data[0], from: old)
         store.enqueueVideo(data[1], from: current)
         wait(for: [request], timeout: 5)
-        store.enqueueVideo(data[5], from: current)
+        store.enqueueVideo(data[5], from: current, wireID: 6)
         wait(for: [video], timeout: 8)
         XCTAssertEqual(store.metrics().shown, 1)
         let stale = try XCTUnwrap(store.currentVideo)
         store.activate(nil)
         store.videoPresented(stale, at: FrameStore.clock)
         XCTAssertEqual(store.metrics().shown, 0)
+        XCTAssertEqual(samples, [6])
         XCTAssertNil(store.currentVideo)
+    }
+
+    @MainActor func testFallbackToJPEGOnRendererFailure() throws {
+        let data = try frames()
+        let store = FrameStore()
+        let connection = UUID()
+        store.activate(connection)
+        let off = expectation(description: "one disable request")
+        store.onAVCControl = { token, command in
+            XCTAssertEqual(token, connection)
+            XCTAssertEqual(command, "avcOff")
+            off.fulfill()
+        }
+        let sub = store.videos.sink { frame in
+            guard let frame else { return }
+            store.videoFailed(frame)
+            store.videoFailed(frame)
+        }
+        defer { sub.cancel() }
+        store.enqueueVideo(data[0], from: connection)
+        wait(for: [off], timeout: 8)
+        store.enqueueVideo(data[1], from: connection)
+        let shown = expectation(description: "JPEG presented")
+        store.onPresented = { _ in shown.fulfill() }
+        let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 90)).jpegData(withCompressionQuality: 0.75) { c in
+            UIColor.green.setFill()
+            c.fill(CGRect(x: 0, y: 0, width: 160, height: 90))
+        }
+        store.enqueue(jpeg, from: connection)
+        wait(for: [shown], timeout: 5)
+        XCTAssertFalse(store.metrics().video)
+        XCTAssertNotNil(store.current)
+        XCTAssertNil(store.currentVideo)
+    }
+
+    @MainActor func testDisplayedRateUsesThePresentationClock() {
+        var meter = PresentationMeter()
+        XCTAssertNil(meter.sample(shown: 0, at: 1))
+        XCTAssertEqual(meter.sample(shown: 60, at: 2), 60)
+        XCTAssertEqual(meter.sample(shown: 90, at: 3.5), 20)
+        XCTAssertEqual(meter.sample(shown: 90, at: 4.5), 0)
+        XCTAssertNil(meter.sample(shown: 1, at: 5))
+    }
+
+    func testRepeatedAVCBurstsAndDecoderReset() throws {
+        let frames = try self.frames()
+        let decoder = AVCDecoder()
+        for round in 0..<20 {
+            for data in frames {
+                let output = try autoreleasepool { try decoder.picture(data, patch: false) }
+                XCTAssertEqual(CVPixelBufferGetHeight(output.pixels), 1600)
+            }
+            if round.isMultiple(of: 5) { decoder.reset() }
+        }
     }
 }

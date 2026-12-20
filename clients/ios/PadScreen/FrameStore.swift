@@ -9,6 +9,7 @@ struct VideoPicture {
     let patch: DesktopPatch?
     let generation: UInt64
     let received: TimeInterval
+    let wireID: UInt64
     let decoded: TimeInterval
     var size: CGSize {
         CGSize(width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels))
@@ -38,6 +39,7 @@ final class FrameStore {
     let pointers = PassthroughSubject<RemotePointer?, Never>()
     private(set) var currentVideo: VideoPicture?
     private(set) var currentPointer: RemotePointer?
+    var onVideoTiming: ((UUID, UInt64, Int) -> Void)?
     var onAVCControl: ((UUID, String) -> Void)?
     private(set) var current: UIImage?
     var onPresented: ((CGSize) -> Void)?
@@ -51,6 +53,7 @@ final class FrameStore {
     private var token: UUID?
     private var epoch: UInt64 = 0
     private var pending: Data?
+    private var pendingID: UInt64 = 0
     private var pendingAt: TimeInterval = 0
     private var pendingPatch = false
     private var videoDecoder: AVCDecoder?
@@ -141,11 +144,13 @@ final class FrameStore {
         receive(data, from: connection, video: false)
     }
 
-    func enqueueVideo(_ data: Data, from connection: UUID, patch: Bool = false) {
-        receive(data, from: connection, video: true, patch: patch)
+    func enqueueVideo(_ data: Data, from connection: UUID, patch: Bool = false, wireID: UInt64 = 0,
+                      arrival: TimeInterval = FrameStore.clock) {
+        receive(data, from: connection, video: true, patch: patch, wireID: wireID, arrival: arrival)
     }
 
-    private func receive(_ data: Data, from connection: UUID, video: Bool, patch: Bool = false) {
+    private func receive(_ data: Data, from connection: UUID, video: Bool, patch: Bool = false,
+                         wireID: UInt64 = 0, arrival: TimeInterval = FrameStore.clock) {
         lock.lock()
         guard connection == token else { lock.unlock(); return }
         if video && videoDisabled { lock.unlock(); return }
@@ -186,7 +191,8 @@ final class FrameStore {
             }
         }
         pendingPatch = patch
-        pendingAt = now
+        pendingID = wireID
+        pendingAt = arrival
         pending = data
         if !busy { scheduleLocked() }
         lock.unlock()
@@ -204,6 +210,7 @@ final class FrameStore {
         guard let data = pending else { busy = false; lock.unlock(); return }
         pending = nil
         let sequence = epoch
+        let wireID = pendingID
         let received = pendingAt
         let hardware = videoDecoder
         let isPatch = pendingPatch
@@ -212,7 +219,7 @@ final class FrameStore {
         lock.unlock()
         if let hardware {
             let result = autoreleasepool { Result { try hardware.picture(data, patch: isPatch) } }
-            finishVideo(result, id: id, sequence: sequence, received: received, started: start)
+            finishVideo(result, id: id, sequence: sequence, received: received, started: start, wireID: wireID)
             return
         }
         let image = autoreleasepool { decoder(data) }
@@ -286,7 +293,7 @@ final class FrameStore {
     }
 
     private func finishVideo(_ result: Result<AVCDecoder.Picture, Error>, id: UInt64, sequence: UInt64,
-                             received: TimeInterval, started: TimeInterval) {
+                             received: TimeInterval, started: TimeInterval, wireID: UInt64) {
         let end = Self.clock
         lock.lock()
         defer { lock.unlock() }
@@ -302,7 +309,7 @@ final class FrameStore {
                 stats.decodeMs = (end - started) * 1000
                 if awaitingDisplay != nil { stats.dropped &+= 1 }
                 awaitingDisplay = VideoPicture(pixels: picture.pixels, patch: picture.patch, generation: sequence,
-                                               received: received, decoded: end)
+                                               received: received, wireID: wireID, decoded: end)
                 if !deliveryQueued {
                     deliveryQueued = true
                     DispatchQueue.main.async { [weak self] in self?.publishVideo() }
@@ -366,7 +373,13 @@ final class FrameStore {
         stats.presentMs = max(0, time - picture.decoded) * 1000
         stats.receiveToPresentMs = max(0, time - picture.received) * 1000
         stats.shown &+= 1
+        let duration = stats.receiveToPresentMs
+        let connection = token
         lock.unlock()
+        if let connection, picture.wireID != 0, picture.wireID.isMultiple(of: 6),
+           duration.isFinite, duration < 2000 {
+            onVideoTiming?(connection, picture.wireID, Int((duration * 1000).rounded()))
+        }
         onPresented?(picture.size)
     }
 

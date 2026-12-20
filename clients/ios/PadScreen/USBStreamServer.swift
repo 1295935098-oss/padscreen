@@ -6,7 +6,7 @@ import VideoToolbox
 /// One serial owner for listener, sockets, framing and per-connection acknowledgements.
 final class USBStreamServer {
     var onFrame: ((UUID, Data) -> Void)?
-    var onVideo: ((UUID, Data, Bool) -> Void)?
+    var onVideo: ((UUID, Data, Bool, UInt64, TimeInterval) -> Void)?
     var onPointer: ((UUID, Data) -> Void)?
     var onText: ((UUID, String) -> Void)?
     var onStateChange: ((UUID?, String) -> Void)?
@@ -162,9 +162,10 @@ final class USBStreamServer {
             if let data, !data.isEmpty {
                 let valid = self.reader.consume(data) { type, payload in
                     if type == 2 || type == 3 || type == 5 {
+                        let arrival = FrameStore.clock
                         self.received &+= 1
                         self.send(Data("{\"t\":\"frameAck\",\"n\":\(self.received)}".utf8))
-                        if type != 2 { self.onVideo?(token, payload, type == 5) }
+                        if type != 2 { self.onVideo?(token, payload, type == 5, self.received, arrival) }
                         else { self.onFrame?(token, payload) }
                     } else if type == 4 {
                         self.onPointer?(token, payload)

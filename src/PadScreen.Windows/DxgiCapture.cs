@@ -57,6 +57,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     /// <summary>无新画面或采集失败时返回 false。仅在 HasBase 为真时重用上一次底图。</summary>
     internal bool TryGrabFrame(MonitorInfo monitor, int outW, int outH, DibSurface target, int waitMs, out double copyMs)
     {
+        SourceTick = 0;
         copyMs = 0;
         Accumulated = 0;
         if (monitor == null || outW <= 0 || outH <= 0) return false;
@@ -84,6 +85,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 
             acquired = true;
             Accumulated = frameInfo.AccumulatedFrames;
+            SourceTick = frameInfo.LastPresentTime;
             texture = resource.QueryInterface<Texture2D>();
             var desc = texture.Description;
             var sw = Stopwatch.StartNew();
@@ -229,6 +231,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     private readonly OutputDuplicateMoveRectangle[] _moves = new OutputDuplicateMoveRectangle[128];
     private int _dirtyCount;
     internal Texture2D VideoFrame => _videoFrame;
+    internal long SourceTick { get; private set; }
     internal bool HasVideoFrame { get; private set; }
     internal bool? SeparatePointer { get; private set; }
 
@@ -252,6 +255,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     // each duplication surface once, before waiting for AMF or USB.
     internal bool CaptureVideo(int width, int height, int waitMs, bool inspectDamage, out double copyMs, out double ageMs)
     {
+        SourceTick = 0;
         _dirtyCount = 0;
         copyMs = ageMs = 0;
         var result = _duplication.TryAcquireNextFrame(waitMs, out var info, out var resource);
@@ -268,13 +272,15 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             if (HasVideoFrame && info.LastPresentTime == 0 && Accumulated == 0) return false;
             long start = Stopwatch.GetTimestamp();
             if (info.LastPresentTime > 0 && info.LastPresentTime <= start)
+            {
+                SourceTick = info.LastPresentTime;
                 ageMs = Stopwatch.GetElapsedTime(info.LastPresentTime, start).TotalMilliseconds;
+            }
             using var source = resource.QueryInterface<Texture2D>();
             var desc = source.Description;
             if (desc.Format != Format.B8G8R8A8_UNorm) throw new NotSupportedException("DXGI BGRA");
             if (desc.Width == width && desc.Height == height)
             {
-                _context.CopyResource(source, _videoFrame);
                 if (inspectDamage && info.TotalMetadataBufferSize is > 0 and <= 2048)
                 {
                     try
@@ -289,6 +295,13 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                     }
                     catch (SharpDXException) { _dirtyCount = 0; }
                 }
+                // The surface owned by this session already contains the last
+                // desktop. With complete dirty metadata and no moves, a single
+                // GPU region copy preserves its exact current contents.
+                if (HasVideoFrame && TryDamageBounds(width, height, out var region))
+                    _context.CopySubresourceRegion(source, 0, region, _videoFrame, 0, region.Left, region.Top, 0);
+                else
+                    _context.CopyResource(source, _videoFrame);
             }
             else
             {
@@ -306,6 +319,26 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         }
     }
 
+    private bool TryDamageBounds(int width, int height, out ResourceRegion region)
+    {
+        region = default;
+        if (_dirtyCount <= 0) return false;
+        int left = width, top = height, right = 0, bottom = 0;
+        for (int i = 0; i < _dirtyCount; i++)
+        {
+            var r = _dirty[i];
+            if (r.Left < 0 || r.Top < 0 || r.Right > width || r.Bottom > height ||
+                r.Right <= r.Left || r.Bottom <= r.Top) return false;
+            left = Math.Min(left, r.Left);
+            top = Math.Min(top, r.Top);
+            right = Math.Max(right, r.Right);
+            bottom = Math.Max(bottom, r.Bottom);
+        }
+        if ((right - left) * (bottom - top) > width * height / 8) return false;
+        region = new ResourceRegion(left, top, 0, right, bottom, 1);
+        return true;
+    }
+
     internal bool ReadDelta(DeltaRegion delta, int width, int height)
     {
         if (_dirtyCount == 0) return false;
@@ -317,7 +350,10 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                 !delta.Include(System.Drawing.Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom))) return false;
         }
         var area = delta.Area;
-        EnsureStaging(width, height);
+        // Avoid mapping a full 16 MB desktop for a few updated glyphs.
+        // Reuse this staging surface until the cumulative rectangle grows.
+        if (_stagingFrame == null || _frameW < area.Width || _frameH < area.Height)
+            EnsureStaging((area.Width + 63) & ~63, (area.Height + 15) & ~15);
         var box = new ResourceRegion(area.Left, area.Top, 0, area.Right, area.Bottom, 1);
         _context.CopySubresourceRegion(_videoFrame, 0, box, _stagingFrame, 0, 0, 0, 0);
         var mapped = _context.MapSubresource(_stagingFrame, 0, MapMode.Read, MapFlags.None);
