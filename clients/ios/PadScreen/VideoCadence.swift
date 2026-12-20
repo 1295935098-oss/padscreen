@@ -1,8 +1,16 @@
 import Foundation
 
+enum VideoDelivery: String {
+    case direct, metal, standard
+    static let preferenceKey = "preferImmediateUSBVideo"
+}
+
+enum RenderEvent { case ready, tick }
+
 // Protected by VideoRenderer's lock. Only decoded pictures enter here.
 // The entire compressed H.264 reference chain still goes to VideoToolbox.
 struct VideoFrameGate<Frame> {
+    var mode: VideoDelivery? = .standard
     private var pending: Frame?
     private var busy = false
     private(set) var stopped = false
@@ -15,8 +23,9 @@ struct VideoFrameGate<Frame> {
         return replaced
     }
 
-    mutating func beginRefresh() -> Bool {
-        guard !stopped, !busy, pending != nil else { return false }
+    mutating func beginRefresh(on event: RenderEvent = .tick) -> Bool {
+        guard !stopped, let mode, !busy, pending != nil else { return false }
+        guard (mode == .direct) == (event == .ready) else { return false }
         busy = true
         return true
     }
@@ -24,17 +33,17 @@ struct VideoFrameGate<Frame> {
     // Call only once the drawable is available. Never reserve a picture
     // before blocking on the compositor or warming up the shaders.
     mutating func takeLatest() -> Frame? {
-        guard busy, !stopped else { return nil }
+        guard busy, !stopped, mode != nil else { return nil }
         defer { pending = nil }
         return pending
     }
 
     mutating func finish() { busy = false }
-    mutating func stop() { pending = nil; stopped = true }
+    mutating func stop() { pending = nil; mode = nil; stopped = true }
 }
 
-// If the Metal display link itself is starved, fall back to the regular
-// display link once. Slow/idle sources alone never trigger the change.
+// Fall back to standard refresh pacing once if continuous input is
+// consistently under-presented. A quiet desktop is not a failure.
 struct VideoRefreshPolicy {
     private var start: TimeInterval?
     private var ticks = 0, arrivals = 0, presented = 0, slowWindows = 0
@@ -43,18 +52,24 @@ struct VideoRefreshPolicy {
         min(max(1, screen), target > 60 ? 120 : 60)
     }
 
+    static func limit(target: Int, source: Int, screen: Int) -> Int {
+        let hz = source == 59 || source == 119 ? source + 1 : source
+        return min(target, hz >= 24 ? hz : 120, screen >= 24 ? screen : 120)
+    }
+
     mutating func tick() { ticks += 1 }
     mutating func didPresent() { presented += 1 }
 
-    mutating func received(at now: TimeInterval, target: Int) -> Bool {
+    mutating func received(at now: TimeInterval, target: Int, direct: Bool = false) -> Bool {
         guard let start else { self.start = now; return false }
         arrivals += 1
         let elapsed = now - start
         guard elapsed >= 1 else { return false }
         defer { self.start = now; ticks = 0; arrivals = 0; presented = 0 }
-        if ticks == 0 { return true }
+        if !direct && ticks == 0 { return true }
         let expected = Double(min(target, 60)) * elapsed
-        if Double(arrivals) >= expected * 0.80 && Double(min(ticks, presented)) < expected * 0.68 {
+        let visible = direct ? presented : min(ticks, presented)
+        if Double(arrivals) >= expected * 0.80 && Double(visible) < expected * 0.68 {
             slowWindows += 1
         } else {
             slowWindows = 0
@@ -69,6 +84,21 @@ struct RenderCounters {
     var submitted = 0
     var waitMs = 0.0
     var driver = ""
+    private(set) var measured = 0
+    private(set) var decodeCommit = 0.0
+    private(set) var commitDisplay = 0.0
+    private(set) var displayOver25 = 0
+    private var previous: TimeInterval?
+
+    mutating func visible(decoded: TimeInterval, committed: TimeInterval, displayed: TimeInterval) {
+        guard decoded.isFinite, decoded <= committed, committed <= displayed, displayed.isFinite,
+              displayed > 0, displayed > (previous ?? 0) else { return }
+        measured += 1
+        decodeCommit += (committed - decoded) * 1000
+        commitDisplay += (displayed - committed) * 1000
+        if let previous, displayed - previous > 0.025 { displayOver25 += 1 }
+        previous = displayed
+    }
 }
 
 struct RenderMeter {
@@ -76,17 +106,25 @@ struct RenderMeter {
         let linkFPS: Double
         let skipped: Int
         let waitMs: Double
+        let decodeCommit: Double
+        let commitDisplay: Double
+        let displayOver25: Int
     }
 
     private var previous: (RenderCounters, TimeInterval)?
     mutating func sample(_ current: RenderCounters, at now: TimeInterval) -> Sample? {
         defer { previous = (current, now) }
         guard let (last, time) = previous, time < now, current.ticks >= last.ticks,
-              current.skipped >= last.skipped, current.submitted >= last.submitted else { return nil }
+              current.skipped >= last.skipped, current.submitted >= last.submitted,
+              current.measured >= last.measured, current.displayOver25 >= last.displayOver25 else { return nil }
         let drawn = current.submitted - last.submitted
+        let count = Double(current.measured - last.measured)
         return Sample(linkFPS: Double(current.ticks - last.ticks) / (now - time),
                       skipped: current.skipped - last.skipped,
-                      waitMs: drawn == 0 ? -1 : (current.waitMs - last.waitMs) / Double(drawn))
+                      waitMs: drawn == 0 ? -1 : (current.waitMs - last.waitMs) / Double(drawn),
+                      decodeCommit: count == 0 ? -1 : (current.decodeCommit - last.decodeCommit) / count,
+                      commitDisplay: count == 0 ? -1 : (current.commitDisplay - last.commitDisplay) / count,
+                      displayOver25: current.displayOver25 - last.displayOver25)
     }
 }
 

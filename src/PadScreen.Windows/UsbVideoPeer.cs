@@ -10,9 +10,15 @@ internal sealed class UsbVideoPeer
     private readonly Func<UsbVideoPeer, byte[], int, bool, long, bool> _offer;
     private readonly Func<UsbVideoPeer, bool> _space;
     private int _enabled = 1, _refresh = 1;
-    public UsbVideoPeer(Func<UsbVideoPeer, byte[], int, bool, long, bool> offer, Func<UsbVideoPeer, bool> space, bool patches)
+    private readonly FrameWindow _window;
+    internal int PanelHz { get; }
+    internal VideoFeedback TakeFeedback() => _window?.TakeFeedback();
+    public UsbVideoPeer(Func<UsbVideoPeer, byte[], int, bool, long, bool> offer, Func<UsbVideoPeer, bool> space, bool patches,
+        int panelHz = 0, FrameWindow window = null)
     {
         Patches = patches;
+        PanelHz = panelHz is >= 24 and <= 240 ? panelHz : 0;
+        _window = window;
         _offer = offer;
         _space = space;
     }

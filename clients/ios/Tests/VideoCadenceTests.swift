@@ -3,6 +3,87 @@ import Foundation
 @testable import PadScreen
 
 final class VideoCadenceTests: XCTestCase {
+    func testDirectDeliveryNeverWaitsForATickOrBuildsABacklog() {
+        var queue = VideoFrameGate<Int>()
+        queue.mode = nil
+        XCTAssertFalse(queue.offer(1))
+        XCTAssertFalse(queue.beginRefresh(on: .ready))
+        queue.mode = .direct
+        XCTAssertTrue(queue.beginRefresh(on: .ready))
+        XCTAssertFalse(queue.beginRefresh())
+        XCTAssertTrue(queue.offer(2))
+        XCTAssertEqual(queue.takeLatest(), 2)
+        XCTAssertFalse(queue.offer(3))
+        XCTAssertFalse(queue.beginRefresh(on: .ready))
+        XCTAssertTrue(queue.offer(4))
+        queue.finish()
+        // No simulated display callback between frame 2 and frame 4.
+        XCTAssertTrue(queue.beginRefresh(on: .ready))
+        XCTAssertEqual(queue.takeLatest(), 4)
+        queue.finish()
+        XCTAssertFalse(queue.beginRefresh(on: .ready))
+        XCTAssertFalse(queue.beginRefresh())
+        _ = queue.offer(5)
+        XCTAssertTrue(queue.beginRefresh(on: .ready))
+        queue.mode = nil
+        XCTAssertNil(queue.takeLatest())
+        queue.finish()
+        queue.mode = .standard
+        XCTAssertFalse(queue.beginRefresh(on: .ready))
+        XCTAssertTrue(queue.beginRefresh())
+        XCTAssertEqual(queue.takeLatest(), 5)
+        queue.finish()
+        queue.mode = .direct
+        queue.stop()
+        XCTAssertFalse(queue.offer(6))
+        XCTAssertFalse(queue.beginRefresh(on: .ready))
+    }
+
+    func testIrregularDeliveryUsesAllAvailableFramesWithoutClockQuantization() {
+        for fps in [60, 120] {
+            var queue = VideoFrameGate<Int>()
+            queue.mode = .direct
+            var shown = [Int]()
+            for n in 1...(fps * 10) {
+                // Distinct pictures can straddle a tick in either direction.
+                if n % 2 == 0 { XCTAssertFalse(queue.beginRefresh()) }
+                XCTAssertFalse(queue.offer(n))
+                XCTAssertFalse(queue.beginRefresh())
+                XCTAssertTrue(queue.beginRefresh(on: .ready))
+                if let latest = queue.takeLatest() { shown.append(latest) }
+                queue.finish()
+            }
+            XCTAssertEqual(shown, Array(1...(fps * 10)))
+        }
+    }
+
+    func testTimingOnlyPairsTheSameVisiblePicture() throws {
+        var counters = RenderCounters()
+        var meter = RenderMeter()
+        XCTAssertNil(meter.sample(counters, at: 10))
+        counters.visible(decoded: 10, committed: 10.002, displayed: 10.012)
+        counters.visible(decoded: 10.020, committed: 10.022, displayed: 10.040)
+        counters.visible(decoded: 10.021, committed: 10.019, displayed: 10.041)
+        counters.visible(decoded: 10.050, committed: 10.051, displayed: 0)
+        let sample = try XCTUnwrap(meter.sample(counters, at: 11))
+        XCTAssertEqual(sample.decodeCommit, 2, accuracy: 0.001)
+        XCTAssertEqual(sample.commitDisplay, 14, accuracy: 0.001)
+        XCTAssertEqual(sample.displayOver25, 1)
+        let idle = try XCTUnwrap(meter.sample(counters, at: 12))
+        XCTAssertEqual(idle.decodeCommit, -1)
+        XCTAssertEqual(idle.commitDisplay, -1)
+        XCTAssertEqual(idle.displayOver25, 0)
+    }
+
+    func testRateLimitAndHighRefreshOptions() {
+        XCTAssertEqual(VideoRefreshPolicy.limit(target: 120, source: 60, screen: 120), 60)
+        XCTAssertEqual(VideoRefreshPolicy.limit(target: 120, source: 120, screen: 60), 60)
+        XCTAssertEqual(VideoRefreshPolicy.limit(target: 120, source: 120, screen: 120), 120)
+        XCTAssertEqual(VideoRefreshPolicy.limit(target: 120, source: 59, screen: 120), 60)
+        XCTAssertEqual(VideoRefreshPolicy.limit(target: 90, source: 0, screen: 120), 90)
+        XCTAssertEqual(VideoRefreshPolicy.limit(target: 30, source: 60, screen: 60), 30)
+    }
+
     func testOnlyNewestPictureSurvivesDrawableWait() {
         var frames = VideoFrameGate<Int>()
         XCTAssertFalse(frames.beginRefresh())
@@ -82,6 +163,31 @@ final class VideoCadenceTests: XCTestCase {
             }
         }
         XCTAssertEqual(switchedAt, 120)
+    }
+
+    func testDirectUsesVisibleFramesEvenWhenTheObserverIsThrottled() {
+        var policy = VideoRefreshPolicy()
+        for frame in 0...240 {
+            // Direct rendering is independent of CADisplayLink callbacks.
+            if frame > 120 && frame.isMultiple(of: 2) { policy.tick() }
+            policy.didPresent()
+            XCTAssertFalse(policy.received(at: Double(frame) / 60, target: 60, direct: true))
+        }
+        // An idle or 30 FPS source alone must not trigger recovery.
+        for frame in 1...120 {
+            policy.didPresent()
+            XCTAssertFalse(policy.received(at: 4 + Double(frame) / 30, target: 60, direct: true))
+        }
+        var recovered = false
+        for frame in 1...130 {
+            policy.tick()
+            if frame.isMultiple(of: 2) { policy.didPresent() }
+            if policy.received(at: 8 + Double(frame) / 60, target: 60, direct: true) {
+                recovered = true
+                break
+            }
+        }
+        XCTAssertTrue(recovered)
     }
 
     func testRenderReportIsAnIntervalNotACumulativeCount() {

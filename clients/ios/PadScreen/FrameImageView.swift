@@ -8,8 +8,12 @@ import QuartzCore
 struct FrameImageView: UIViewRepresentable {
     let store: FrameStore
     let targetFPS: Int
-    func makeUIView(context: Context) -> DisplaySurface { DisplaySurface(store) }
-    func updateUIView(_ uiView: DisplaySurface, context: Context) { uiView.targetFPS = targetFPS }
+    let preferDirect: Bool
+    func makeUIView(context: Context) -> DisplaySurface { DisplaySurface(store, preferDirect: preferDirect) }
+    func updateUIView(_ uiView: DisplaySurface, context: Context) {
+        uiView.targetFPS = targetFPS
+        uiView.updatePreference(preferDirect)
+    }
     static func dismantleUIView(_ uiView: DisplaySurface, coordinator: ()) { uiView.stop() }
 }
 
@@ -22,12 +26,14 @@ final class DisplaySurface: UIView {
     var targetFPS: Int = 60 {
         didSet { if oldValue != targetFPS { configureRefresh() } }
     }
+    private var preferDirect: Bool
     private var size = CGSize.zero
     private let cursor = UIImageView()
     private var pointer: RemotePointer?
     private var style: UInt8 = 0
 
-    init(_ store: FrameStore) {
+    init(_ store: FrameStore, preferDirect: Bool) {
+        self.preferDirect = preferDirect
         super.init(frame: .zero)
         self.store = store
         isUserInteractionEnabled = false
@@ -57,6 +63,17 @@ final class DisplaySurface: UIView {
 
     required init?(coder: NSCoder) { fatalError("Use init(_:)") }
 
+    func updatePreference(_ immediate: Bool) {
+        guard preferDirect != immediate else { return }
+        preferDirect = immediate
+        // A display link owns its own drawable pool. Use a fresh layer on
+        // this explicit switch instead of racing nextDrawable on the old one.
+        if renderer != nil, let frame = store?.currentVideo {
+            removeVideo()
+            showVideo(frame)
+        }
+    }
+
     func stop() {
         subscriptions.removeAll()
         removeVideo()
@@ -82,7 +99,7 @@ final class DisplaySurface: UIView {
         guard let frame, let store else { removeVideo(); return }
         if screen == nil {
             let metal = CAMetalLayer()
-            guard let next = VideoRenderer(layer: metal, store: store) else { store.videoFailed(frame); return }
+            guard let next = VideoRenderer(layer: metal, store: store, preferDirect: preferDirect) else { store.videoFailed(frame); return }
             screen = metal
             renderer = next
             layer.insertSublayer(metal, below: cursor.layer)

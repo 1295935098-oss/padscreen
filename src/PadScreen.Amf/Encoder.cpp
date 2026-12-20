@@ -140,4 +140,15 @@ EXPORT int __cdecl PsEncode(Encoder* e, ID3D11Texture2D* bgra, int refresh, unsi
     catch (...) { return -2; }
 }
 
+// Dynamic AMF property. Called on the encoder thread between completed
+// pictures so an adjustment never tears down the H.264 reference chain.
+EXPORT int __cdecl PsSetBitrate(Encoder* e, int bits) noexcept {
+    if (!e || bits < 4000000 || bits > 90000000) return -1;
+    try {
+        if (!e->codec) return -1;
+        auto result = e->codec->SetProperty(AMF_VIDEO_ENCODER_TARGET_BITRATE, (amf_int64)bits);
+        return result == AMF_OK ? 0 : -1000 - (int)result;
+    } catch (...) { return -2; }
+}
+
 EXPORT void __cdecl PsClose(Encoder* e) noexcept { delete e; }

@@ -314,13 +314,10 @@ public sealed partial class CaptureEngine : IDisposable
                 long interval = Stopwatch.Frequency / fps;
                 try
                 {
-                    if (StreamVideo(m, fps, pacer, out bool eventPaced))
+                    if (StreamVideo(m, fps, pacer))
                     {
-                        if (eventPaced)
-                        {
-                            next = Stopwatch.GetTimestamp();
-                            continue;
-                        }
+                        next = Stopwatch.GetTimestamp();
+                        continue;
                     }
                     else
                     {

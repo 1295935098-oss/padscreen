@@ -393,12 +393,15 @@ final class FrameStore {
         lock.unlock()
     }
 
-    func videoPresented(_ picture: VideoPicture, at time: TimeInterval) {
+    func videoPresented(_ picture: VideoPicture, at time: TimeInterval, committedAt: TimeInterval? = nil) {
         dispatchPrecondition(condition: .onQueue(.main))
         lock.lock()
         guard picture.generation == epoch, token != nil, picture.decoded > lastPresentedDecode,
               videoDecoder != nil else { lock.unlock(); return }
         lastPresentedDecode = picture.decoded
+        if let committedAt {
+            stats.render.visible(decoded: picture.decoded, committed: committedAt, displayed: time)
+        }
         lastShown = time
         stats.presentMs = max(0, time - picture.decoded) * 1000
         stats.receiveToPresentMs = max(0, time - picture.received) * 1000

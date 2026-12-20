@@ -256,6 +256,7 @@ final class AVCTests: XCTestCase {
             switch result["t"] as? String {
             case "usb_ready":
                 XCTAssertEqual(result["frameAck"] as? Bool, true)
+                XCTAssertEqual(result["panelHz"] as? Int, UIScreen.main.maximumFramesPerSecond)
                 XCTAssertEqual(result["avc"] as? Int, result["patch"] as? Int)
                 send(1, hello)
             case "frameAck":

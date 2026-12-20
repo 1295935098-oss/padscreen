@@ -100,17 +100,28 @@ class Test
         bool patch = GeneratedFeed.SmallMoves = args.Contains("patch");
         GeneratedFeed.Scrolling = args.Contains("scroll");
         // Bursts from DXGI can exceed the nominal refresh, e.g. virtual outputs.
-        GeneratedFeed.EventHz = args.Contains("burst") ? 90 : 60;
+        bool fastSource = args.Contains("source120");
+        int requested = args.Contains("request120") ? 120 : 60;
+        int panel = args.Contains("panel120") ? 120 : 60;
+        int sourceHz = fastSource ? 120 : 60;
+        int limit = Math.Min(requested, Math.Min(panel,sourceHz));
+        bool film = args.Contains("content30");
+        GeneratedFeed.EventHz = film ? 30 : fastSource ? 120 : args.Contains("burst") ? 90 : 60;
         int quality = args.Contains("q90") ? 90 : 66;
+        bool pressure = args.Contains("pressure");
+        bool delayReceipts = pressure;
+        long nextFeedback = 1000;
+        int maxBits = AmfEncoder.TargetBits(2560,1600,limit,quality), minBits = maxBits;
+        int lastBits = 0;
         bool expectPatch = patch && !args.Contains("--avc-only") && !expectJPEG;
         int patches = 0, sampledPatches = 0;
         int cooldowns = 0;
         bool lastWasPatch = false;
         int seconds = args.Length == 0 ? 10 : int.Parse(args[0]);
-        using var engine = new CaptureEngine { MaxWidth = 2560, TargetFps = 60, Quality = quality, AdaptiveQuality = false, DrawCursor = false };
+        using var engine = new CaptureEngine { MaxWidth = 2560, TargetFps = requested, Quality = quality, AdaptiveQuality = pressure, DrawCursor = false };
         var server = new WebServer(engine, null);
         using var usb = new UsbTransport(server, engine, null);
-        engine.SetMonitor(new MonitorInfo { DeviceName = "synthetic-only", RefreshHz = 60, Bounds = new Rectangle(0, 0, 2560, 1600) });
+        engine.SetMonitor(new MonitorInfo { DeviceName = "synthetic-only", RefreshHz = sourceHz, Bounds = new Rectangle(0, 0, 2560, 1600) });
         engine.Error += msg => Console.WriteLine("Capture: " + msg);
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -128,7 +139,8 @@ class Test
             bytes.CopyTo(msg, 5); stream.Write(msg);
         }
         Set("_stream", link);
-        Json(legacy ? """{"t":"usb_ready","frameAck":true}""" : """{"t":"usb_ready","frameAck":true,"avc":1,"patch":1}""");
+        Json(legacy ? """{"t":"usb_ready","frameAck":true}""" :
+            System.Text.Json.JsonSerializer.Serialize(new {t="usb_ready",frameAck=true,avc=1,patch=1,panelHz=panel}));
         if (!(bool)Call("WaitForUsbReady")) throw new Exception("Handshake");
         var window = (FrameWindow)typeof(UsbTransport).GetField("_flow", flags).GetValue(usb);
         Set("_running", true); Set("_connected", true);
@@ -148,6 +160,7 @@ class Test
                 stream.ReadExactly(body.AsSpan(0,size));
                 if (header[0] is 1 or 4) continue;
                 receivedTick = Stopwatch.GetTimestamp();
+                if (delayReceipts) Thread.Sleep(12);
                 Json("{\"t\":\"frameAck\",\"n\":" + (++n) + "}");
                 bool idr = false;
                 if (header[0] == 3) {
@@ -179,6 +192,21 @@ class Test
             var clock = Stopwatch.StartNew();
             while (clock.Elapsed.TotalSeconds < seconds + 2) {
                 var msg = Read();
+                if (pressure) {
+                    if (clock.ElapsedMilliseconds >= nextFeedback) {
+                        nextFeedback += 1000;
+                        window.TakeTiming();
+                    }
+                    if (clock.ElapsedMilliseconds >= 6000) {
+                        delayReceipts = false;
+                    if (!args.Contains("autoRecover")) engine.AdaptiveQuality = false;
+                    }
+                    var hw = (AmfEncoder)typeof(CaptureEngine).GetField("_hardware", flags).GetValue(engine);
+                    if (hw == null || msg.kind != 3 || (n > 1 && msg.key))
+                        throw new Exception("Rate adjustment restarted the stream or broke its reference chain");
+                    lastBits = hw.Bitrate;
+                    minBits = Math.Min(lastBits, minBits);
+                }
                 long now = receivedTick;
                 long source = window.SourceTime(n);
                 if (source <= 0 || source > now)
@@ -199,9 +227,23 @@ class Test
             long replaced = (long)typeof(CaptureEngine).GetField("_replaced", flags).GetValue(engine);
             Console.WriteLine($"codec={engine.EncoderName} patches={sampledPatches} cooldowns={cooldowns} frames={counted} fps={1000*gaps.Count/gaps.Sum():F2} gap95={P(gaps,.95):F2} gap99={P(gaps,.99):F2} over25ms={gaps.Count(g=>g>25)} enc50={P(encodes,.5):F2} enc95={P(encodes,.95):F2} acquireToLocal50={P(delays,.5):F2} acquireToLocal95={P(delays,.95):F2} mbps={sum*8e-6/seconds:F2} merged={GeneratedFeed.Missed} jpegReplaced={replaced} drops={usb.DroppedFrames}");
             if (engine.CurrentWidth != 2560 || engine.CurrentHeight != 1600 || engine.Quality != quality) throw new Exception("Format changed");
+            if (pressure) {
+                if (minBits >= maxBits || minBits < AmfEncoder.TargetBits(2560,1600,limit,66) || lastBits != maxBits)
+                    throw new Exception($"Dynamic rate did not respond: {maxBits} -> {minBits} -> {lastBits}");
+                Console.WriteLine($"Live AMF target {maxBits} -> {minBits} -> {lastBits}, no extra IDR, original dimensions and quality");
+            if (args.Contains("autoRecover")) {
+                if (!engine.AdaptiveQuality) throw new Exception("Adaptive mode switched off");
+                Console.WriteLine("Automatic recovery with adaptive quality still enabled");
+            }
+            }
             if (expectJPEG) return;
-            if (GeneratedFeed.EventHz > 60 && 1000*gaps.Count/gaps.Sum() > 60.8)
-                throw new Exception("Excess DXGI events bypassed the 60 FPS budget");
+            if (1000*gaps.Count/gaps.Sum() > limit+0.8)
+                throw new Exception("Excess DXGI events bypassed the effective FPS budget");
+        if (film && Math.Abs(1000*gaps.Count/gaps.Sum()-30) > 1)
+            throw new Exception("30 FPS input dropped or duplicated on a 60 Hz source");
+            if (requested > 60 && (!engine.Timing.Contains($"effectiveFps={limit} ") ||
+                !engine.Timing.Contains($"bps={AmfEncoder.TargetBits(2560,1600,limit,quality)} ")))
+                throw new Exception("Encoder did not negotiate the effective screen rate");
             if (!expectPatch && sampledPatches != 0) throw new Exception("Unexpected patch");
             if (expectPatch && sampledPatches < counted * 0.80) throw new Exception("Dirty region path unused");
             if (args.Contains("timeout")) {

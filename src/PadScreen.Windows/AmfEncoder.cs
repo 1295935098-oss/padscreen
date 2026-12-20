@@ -16,16 +16,31 @@ internal sealed class AmfEncoder : IDisposable
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
     private static extern void PsClose(IntPtr encoder);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+    private static extern int PsSetBitrate(IntPtr encoder, int bits);
 
     private IntPtr _handle;
     private const int MaxFrameBytes = 4 * 1024 * 1024;
     public byte[] Bytes { get; } = new byte[MaxFrameBytes];
-    public int Bitrate { get; }
+    public int Bitrate { get; private set; }
+    public int RequestedBitrate { get; }
+    private bool _fixedRate;
+    public void TryAdjust(int bits)
+    {
+        if (_fixedRate || bits == Bitrate || bits < 4_000_000 || bits > RequestedBitrate || _handle == IntPtr.Zero) return;
+        try
+        {
+            if (PsSetBitrate(_handle, bits) == 0) Bitrate = bits;
+            else _fixedRate = true;
+        }
+        catch (EntryPointNotFoundException) { _fixedRate = true; }
+    }
 
     public AmfEncoder(Device device, int width, int height, int fps, int quality)
     {
         if (!Supported(width, height, fps)) throw new NotSupportedException("AVC dimensions");
-        Bitrate = TargetBits(width, height, fps, quality);
+        RequestedBitrate = Bitrate = TargetBits(width, height, fps, quality);
         int result = PsOpen(device.NativePointer, width, height, fps, Bitrate, out _handle);
         GC.KeepAlive(device);
         if (result != 0 || _handle == IntPtr.Zero) throw new InvalidOperationException("AMF init " + result);

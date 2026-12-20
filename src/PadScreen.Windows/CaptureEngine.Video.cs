@@ -16,6 +16,8 @@ public sealed partial class CaptureEngine
     private int _patches;
     private PatchPacer _patchPacer;
     private VideoCadence _cadence;
+    private VideoBitrate _rateControl;
+    private int _bitrateFloor;
     private VideoRecovery _recovery;
     private volatile bool _temporaryJpeg;
     private int _recoveries;
@@ -42,10 +44,10 @@ public sealed partial class CaptureEngine
 
     // The capture thread owns D3D11, AMF and their lifetime. In this mode
     // no full-frame CPU map, JPEG worker queue or frame reordering.
-    private bool StreamVideo(MonitorInfo monitor, int fps, FramePacer pacer, out bool eventPaced)
+    private bool StreamVideo(MonitorInfo monitor, int requested, FramePacer pacer)
     {
-        eventPaced = false;
         var peer = VideoPeer;
+        int fps = VideoCadence.Limit(requested, monitor.RefreshHz, peer?.PanelHz ?? 0);
         var bounds = monitor.Bounds;
         int w = Math.Min(Math.Max(320, MaxWidth), bounds.Width);
         int h = Math.Max(1, (int)Math.Round(w * (double)bounds.Height / bounds.Width));
@@ -77,24 +79,25 @@ public sealed partial class CaptureEngine
                 _delta = peer.Patches && AllowPatches ? new DeltaRegion(w, h) : null;
                 _patchPacer = default;
                 _cadence = default;
+                _rateControl = default;
+                _bitrateFloor = Math.Min(_hardware.RequestedBitrate, AmfEncoder.TargetBits(w, h, fps, 66));
+                peer.TakeFeedback();
                 _fullFrameCost = 0;
                 _startedAt = Environment.TickCount64;
                 _lastVideoAt = _lastKeyAt = 0;
                 peer.RequestKey();
                 ResetVideoCounters();
             }
-            // Wait on desktop changes instead of sleeping until the next
-            // independent 60-Hz timer tick. Keep the cap for faster sources.
-            eventPaced = monitor.RefreshHz > 0 && monitor.RefreshHz <= fps;
+            // One clock for both native and faster outputs. The DXGI wait
+            // below overlaps the budget and never fabricates a new picture.
             if (!peer.CanEncode)
             {
                 Thread.Sleep(1);
-                eventPaced = true;
                 return true;
             }
-            if (eventPaced && _cadence.Deadline != 0) pacer.WaitUntil(_cadence.Deadline);
+            if (_cadence.Deadline != 0) pacer.WaitUntil(_cadence.Deadline);
             bool inspect = _delta != null && _lastKeyAt != 0 && _patchPacer.Ready(Environment.TickCount64);
-            bool changed = _dxgi.CaptureVideo(w, h, eventPaced ? 18 : 1, inspect, out double copy, out double age);
+            bool changed = _dxgi.CaptureVideo(w, h, 18, inspect, out double copy, out double age);
             long now = Environment.TickCount64;
             OverlayCursor = DrawCursor && _dxgi.SeparatePointer != false;
             if (!_dxgi.HasVideoFrame)
@@ -104,7 +107,7 @@ public sealed partial class CaptureEngine
             }
             bool key = peer.TakeKeyRequest();
             if (!changed && !key && now - _lastVideoAt < 450) return true;
-            if (eventPaced) _cadence.Acquired(Stopwatch.GetTimestamp(), fps, monitor.RefreshHz);
+            _cadence.Acquired(Stopwatch.GetTimestamp(), fps, monitor.RefreshHz);
             if (changed)
             {
                 Interlocked.Exchange(ref _lastChange, now);
@@ -168,7 +171,10 @@ public sealed partial class CaptureEngine
             if (seconds >= 1)
             {
                 CurrentFps = _pictures / seconds;
-                Timing = FormattableString.Invariant($"backend=DXGI target={fps} screenHz={monitor.RefreshHz} freshFps={(_pictures - _repeats) / seconds:F1} repeats={_repeats} sourceAge={_videoAge / _pictures:F2} gpuSubmit={_videoCopy / _pictures:F2} patches={_patches} encodeAvg={_videoEncode / _pictures:F2} stageMax={_videoMax:F2} merged={Interlocked.Read(ref _merged)} quality={config.Quality} bps={_hardware.Bitrate} recoveries={_recoveries}");
+                Timing = FormattableString.Invariant($"backend=DXGI target={requested} screenHz={monitor.RefreshHz} panelHz={peer.PanelHz} effectiveFps={fps} freshFps={(_pictures - _repeats) / seconds:F1} repeats={_repeats} sourceAge={_videoAge / _pictures:F2} gpuSubmit={_videoCopy / _pictures:F2} patches={_patches} encodeAvg={_videoEncode / _pictures:F2} stageMax={_videoMax:F2} merged={Interlocked.Read(ref _merged)} quality={config.Quality} bps={_hardware.Bitrate} requestedBps={_hardware.RequestedBitrate} recoveries={_recoveries}");
+                int fullRate = (int)Math.Round(Math.Max(0, _pictures - _patches - _repeats) / seconds);
+                _hardware.TryAdjust(_rateControl.Adjust(AdaptiveQuality, _hardware.RequestedBitrate,
+                    _bitrateFloor, fps, fullRate, now, peer.TakeFeedback()));
                 ResetVideoCounters();
             }
             return true;
@@ -183,7 +189,6 @@ public sealed partial class CaptureEngine
             VideoError = ex is InvalidOperationException or NotSupportedException or TimeoutException
                 ? ex.Message : ex.GetType().Name;
             EndVideo();
-            eventPaced = false;
             return false;
         }
     }

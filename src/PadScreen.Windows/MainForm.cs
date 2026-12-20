@@ -129,7 +129,7 @@ public sealed class MainForm : Form
     private void BuildUi()
     {
         SuspendLayout();
-        Text = "PadScreen v13 · 全平台副屏";
+        Text = "PadScreen v14 · 全平台副屏";
         BackColor = Palette.Bg;
         ForeColor = Palette.Text;
         Font = new Font("Microsoft YaHei UI", 9F);
@@ -188,7 +188,7 @@ public sealed class MainForm : Form
         _tray = new NotifyIcon
         {
             Icon = Icon ?? SystemIcons.Application,
-            Text = "PadScreen v13 · 全平台副屏",
+            Text = "PadScreen v14 · 全平台副屏",
             Visible = true,
             ContextMenuStrip = menu
         };
@@ -244,7 +244,7 @@ public sealed class MainForm : Form
         };
         var version = new Label
         {
-            Text = "v13 · 低延迟",
+            Text = "v14 · 低延迟",
             Font = new Font("Microsoft YaHei UI", 8F),
             ForeColor = Palette.Dim,
             AutoSize = true,
@@ -717,7 +717,8 @@ public sealed class MainForm : Form
             var stats = _lastStats;
             if (clients > 0 && stats != null && stats.Width > 0 && stats.Height > 0)
                 _headerSub.Text = channel + " · " + original + " · 推流 " + stats.Width + "×" + stats.Height
-                    + " · " + (_capture.VideoActive ? "H.264" : _capture.Backend) + " · 编码 " + Fmt(stats.EncodeMs, 1) + " ms";
+                    + " · " + (_capture.VideoActive ? "H.264" : _capture.Backend) + " · 编码 " + Fmt(stats.EncodeMs, 1) + " ms"
+                    + EffectiveLimit(source.RefreshHz);
             else
                 _headerSub.Text = channel + " · " + original + " · 预计 " + _server.ExpectedStreamWidth + "×"
                     + _server.ExpectedStreamHeight + " · " + _capture.TargetFps + " FPS";
@@ -745,6 +746,14 @@ public sealed class MainForm : Form
         UpdateVddStatus();
         _addVddButton.Enabled = !_vddBusy;
         _removeVddButton.Enabled = !_vddBusy && _vdd != null && _vdd.Installed;
+    }
+
+    private string EffectiveLimit(int screenHz)
+    {
+        if (!_capture.VideoActive) return "";
+        int requested = _capture.TargetFps;
+        int limit = VideoCadence.Limit(requested, screenHz, _usb?.Video?.PanelHz ?? 0);
+        return limit < requested ? " · 当前上限 " + limit + " FPS" : "";
     }
 
     private string RateLabel()

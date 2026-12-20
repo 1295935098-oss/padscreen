@@ -12,6 +12,7 @@ final class USBStreamServer {
     var onStateChange: ((UUID?, String) -> Void)?
 
     private let port: UInt16
+    private var panelHz = 0
     private let queue = DispatchQueue(label: "com.padscreen.usb.server", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private var listener: NWListener?
     private var connection: NWConnection?
@@ -24,8 +25,9 @@ final class USBStreamServer {
 
     init(port: UInt16 = 8765) { self.port = port }
 
-    func start() {
+    func start(panelHz: Int = 0) {
         queue.async { [weak self] in
+            self?.panelHz = (24...240).contains(panelHz) ? panelHz : 0
             self?.enabled = true
             self?.listen()
         }
@@ -139,7 +141,7 @@ final class USBStreamServer {
                 let video = self.onVideo != nil && MTLCreateSystemDefaultDevice() != nil &&
                     VTIsHardwareDecodeSupported(kCMVideoCodecType_H264)
                 let version = video ? 1 : 0
-                self.send(Data("{\"t\":\"usb_ready\",\"frameAck\":true,\"proto\":1,\"avc\":\(version),\"patch\":\(version),\"name\":\"iPad\"}".utf8))
+                self.send(Data("{\"t\":\"usb_ready\",\"frameAck\":true,\"proto\":1,\"avc\":\(version),\"patch\":\(version),\"panelHz\":\(self.panelHz),\"name\":\"iPad\"}".utf8))
                 self.onStateChange?(token, "USB 已连接")
                 self.receive(on: candidate, token: token)
             case .failed, .cancelled:

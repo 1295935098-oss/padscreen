@@ -141,7 +141,7 @@ def validate_yaml() -> None:
             "xcodegen generate",
             "CODE_SIGNING_ALLOWED=NO",
             "actions/upload-artifact",
-            "PadScreen-v13-unsigned.ipa",
+            "PadScreen-v14-unsigned.ipa",
             "workflow_dispatch",
             "contents: read",
         ):

@@ -46,6 +46,7 @@ struct StreamView: View {
     @ObservedObject var client: StreamClient
     let onExit: () -> Void
 
+    @AppStorage(VideoDelivery.preferenceKey) private var preferDirect = true
     @StateObject private var chrome = ChromeVisibility()
     @State private var mode: TouchMode = .direct
     @State private var showingSettings = false
@@ -54,7 +55,7 @@ struct StreamView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            FrameImageView(store: client.frames, targetFPS: client.captureSettings.fps)
+            FrameImageView(store: client.frames, targetFPS: client.captureSettings.fps, preferDirect: preferDirect)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
                 .ignoresSafeArea()

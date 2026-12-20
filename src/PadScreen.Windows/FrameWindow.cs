@@ -19,7 +19,11 @@ internal sealed class FrameWindow
     private int _videoCount;
     private double _displayRate = -1, _linkRate, _renderWait;
     private long _displayAt;
-    private int _renderSkipped;
+    private int _renderSkipped, _late;
+    private double _toCommit, _toPresent;
+    private string _mode;
+    private VideoFeedback _feedback;
+    internal VideoFeedback TakeFeedback() => Interlocked.Exchange(ref _feedback, null);
     private bool _newDisplaySample;
     private int count;
     public bool Negotiated { get; }
@@ -94,7 +98,8 @@ internal sealed class FrameWindow
 
     // The iPad computes this from Metal presentation callbacks. Only emit
     // new samples, not the last known value after the connection stalls.
-    internal void DisplayRate(double rate, long? at = null, double ticks = -1, int skipped = -1, double waitMs = -1)
+    internal void DisplayRate(double rate, long? at = null, double ticks = -1, int skipped = -1, double waitMs = -1,
+        string mode = null, double toCommit = -1, double toPresent = -1, int late = -1)
     {
         if (!_lowLatency || !double.IsFinite(rate) || rate < 0 || rate > 240) return;
         lock (gate)
@@ -104,6 +109,10 @@ internal sealed class FrameWindow
             _linkRate = ticks;
             _renderSkipped = skipped;
             _renderWait = waitMs;
+            _mode = mode is "direct" or "metal" or "standard" ? mode : null;
+            _toCommit = toCommit;
+            _toPresent = toPresent;
+            _late = late;
             _newDisplaySample = true;
         }
     }
@@ -118,7 +127,7 @@ internal sealed class FrameWindow
 
     internal void ResetDisplay()
     {
-        lock (gate) { _displayRate = -1; _newDisplaySample = false; }
+        lock (gate) { _displayRate = -1; _newDisplaySample = false; TakeFeedback(); }
     }
 
     public string TakeTiming()
@@ -140,6 +149,12 @@ internal sealed class FrameWindow
                 text += FormattableString.Invariant($" videoSamples={_videoCount} rxMetalP50={_device[p]:F2} sourceMetalLo50={_low[p]:F2} sourceMetalHi50={_high[p]:F2} sourceMetalHi95={_high[(_videoCount*95-1)/100]:F2}");
                 _videoCount = 0;
             }
+            if (_lowLatency && count > 0)
+            {
+                var sample = new VideoFeedback(count, durations[(count * 95 - 1) / 100],
+                    _newDisplaySample && _renderSkipped is >= 0 and <= 4096 ? _renderSkipped : -1, Environment.TickCount64);
+                Interlocked.Exchange(ref _feedback, sample);
+            }
             count = 0;
             if (_newDisplaySample)
             {
@@ -147,6 +162,10 @@ internal sealed class FrameWindow
                 if (_linkRate is >= 0 and <= 240) text += FormattableString.Invariant($" linkFps={_linkRate:F1}");
                 if (_renderSkipped is >= 0 and <= 4096) text += $" renderSkipped={_renderSkipped}";
                 if (_renderWait is >= 0 and <= 2000) text += FormattableString.Invariant($" renderWait={_renderWait:F2}");
+                if (_mode != null) text += " renderMode=" + _mode;
+                if (_toCommit is >= 0 and <= 2000) text += FormattableString.Invariant($" decodeCommit={_toCommit:F2}");
+                if (_toPresent is >= 0 and <= 2000) text += FormattableString.Invariant($" commitDisplay={_toPresent:F2}");
+                if (_late is >= 0 and <= 4096) text += $" displayOver25={_late}";
                 _newDisplaySample = false;
             }
             return text;

@@ -8,6 +8,7 @@ struct SettingsView: View {
     @ObservedObject var client: StreamClient
     @Environment(\.dismiss) private var dismiss
 
+    @AppStorage(VideoDelivery.preferenceKey) private var preferDirect = true
     @State private var draft: DisplayDraft
 
     init(client: StreamClient) {
@@ -182,7 +183,12 @@ struct SettingsView: View {
     }
 
     private var fpsCard: some View {
-        card(title: "帧率", subtitle: "越高越流畅，也更占带宽") {
+        let source = draft.selected(in: client.monitors)?.hz ?? 0
+        let panel = UIScreen.main.maximumFramesPerSecond
+        let limit = VideoRefreshPolicy.limit(target: draft.settings.fps, source: source, screen: panel)
+        let sourceLabel = source > 0 ? "源屏 \(source) Hz · " : ""
+        let subtitle = client.isWired ? "\(sourceLabel)本机 \(panel) Hz · 最高 \(limit) FPS" : "实际帧率取决于画面变化和网络速度"
+        return card(title: "帧率上限", subtitle: subtitle) {
             Picker("帧率", selection: fps) {
                 ForEach(CaptureSettings.fpsOptions, id: \.self) { value in
                     Text("\(value)")
@@ -191,6 +197,12 @@ struct SettingsView: View {
             }
             .pickerStyle(.menu)
             .labelsHidden()
+            if client.isWired && limit < draft.settings.fps {
+                Text("已选择 \(draft.settings.fps) FPS。受屏幕刷新率限制，每秒最多显示 \(limit) 帧。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -451,6 +463,21 @@ struct SettingsView: View {
                     .font(.system(size: 12.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(Theme.accent)
 
+                if client.isWired {
+                    Toggle(isOn: $preferDirect) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("优先即时显示")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color.white)
+                            Text("仅对 USB H.264 生效。关闭后按刷新信号送帧，可随时切换对比。")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .toggleStyle(.switch)
+                    .tint(Theme.accent)
+                }
                 Toggle(isOn: $client.autoHideToolbar) {
                     Text("工具栏 3 秒后自动收起")
                         .font(.system(size: 12.5))

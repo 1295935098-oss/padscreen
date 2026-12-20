@@ -292,7 +292,7 @@ final class StreamClient: NSObject, ObservableObject {
         manualDisconnect = false
         if !usbEnabled { usbStatus = "USB 启动中…" }
         usbEnabled = true
-        usbServer.start()
+        usbServer.start(panelHz: UIScreen.main.maximumFramesPerSecond)
     }
 
     func memoryWarning() {
@@ -489,7 +489,7 @@ func connect(address: ServerAddress, pin: String) {
         guard suspended else { return }
         suspended = false
         guard !manualDisconnect else { return }
-        if usbEnabled { usbServer.start() }
+        if usbEnabled { usbServer.start(panelHz: UIScreen.main.maximumFramesPerSecond) }
         guard resumeAfterForeground else { return }
         resumeAfterForeground = false
         reconnectAttempt = 0
@@ -684,14 +684,22 @@ func connect(address: ServerAddress, pin: String) {
         let render = m.video ? renderMeter.sample(m.render, at: now) : nil
         statsStore.value.presentedFPS = displayed
         let stage = m.video ? String(format: "H.264 · 收帧到显示 %.1f ms", m.receiveToPresentMs) : "JPEG"
-        diagStore.value = String(format: "%@ · 解码 %.1f ms · 丢弃 %ld · 无效帧 %ld · 重连 %ld",
+        var details = String(format: "%@ · 解码 %.1f ms · 丢弃 %ld · 无效帧 %ld · 重连 %ld",
                                  stage, m.decodeMs, m.dropped, m.invalid, usbReconnects)
+        if m.video, let render, render.commitDisplay >= 0 {
+            let mode = m.render.driver == "direct" ? "即时" : "刷新同步"
+            details += String(format: "\n%@ · 解码后到提交 %.1f ms · 提交到显示 %.1f ms · 跳过 %ld 帧",
+                                      mode, render.decodeCommit, render.commitDisplay, render.skipped)
+        }
+        diagStore.value = details
         if m.video || now - lastDiagSent >= 2 || warningCount != receivedWarnings {
             lastDiagSent = now
             receivedWarnings = warningCount
             send(["t": "diag", "displayFPS": displayed ?? -1, "gapP95": m.gapP95, "gapMax": m.gapMax, "decode": m.decodeMs,
                   "linkFPS": render?.linkFPS ?? -1, "renderSkipped": render?.skipped ?? -1,
                   "renderWait": render?.waitMs ?? -1, "driver": m.render.driver,
+                  "decodeCommit": render?.decodeCommit ?? -1, "commitDisplay": render?.commitDisplay ?? -1,
+                  "displayOver25": render?.displayOver25 ?? -1,
                   "screenHz": UIScreen.main.maximumFramesPerSecond,
                   "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled,
                   "thermal": ProcessInfo.processInfo.thermalState.rawValue,

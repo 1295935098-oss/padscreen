@@ -304,11 +304,13 @@ public sealed class UsbTransport : IDisposable
                 && version.TryGetInt32(out int n) && n == 1;
             bool patches = avc && obj.TryGetProperty("patch", out var region) && region.ValueKind == JsonValueKind.Number
                 && region.TryGetInt32(out int patchVersion) && patchVersion == 1;
+            int panelHz = obj.TryGetProperty("panelHz", out var panel) && panel.ValueKind == JsonValueKind.Number &&
+                panel.TryGetInt32(out int hz) ? hz : 0;
             lock (_outbox)
             {
                 if (_stream != stream) return false;
                 _flow = new FrameWindow(ack, avc);
-                _video = avc ? new UsbVideoPeer(PostAvc, VideoSpace, patches) : null;
+                _video = avc ? new UsbVideoPeer(PostAvc, VideoSpace, patches, panelHz, _flow) : null;
                 return true;
             }
         }
@@ -380,8 +382,12 @@ public sealed class UsbTransport : IDisposable
                             static double Reading(JsonElement obj, string name) =>
                                 obj.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.Number &&
                                 field.TryGetDouble(out var value) ? value : -1;
+                            string mode = root.TryGetProperty("driver", out var driver) && driver.ValueKind == JsonValueKind.String
+                                ? driver.GetString() : null;
                             _flow.DisplayRate(fps, ticks: Reading(root, "linkFPS"),
-                                skipped: (int)Reading(root, "renderSkipped"), waitMs: Reading(root, "renderWait"));
+                                skipped: (int)Reading(root, "renderSkipped"), waitMs: Reading(root, "renderWait"), mode: mode,
+                                toCommit: Reading(root, "decodeCommit"), toPresent: Reading(root, "commitDisplay"),
+                                late: (int)Reading(root, "displayOver25"));
                         }
                         _server.ReportDiag("usb", text);
                         break;

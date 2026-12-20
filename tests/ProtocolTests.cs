@@ -98,6 +98,53 @@ class Test {
  CheckDisplayReadings();
  CheckVideoCadence();
  CheckVideoRecovery();
+ CheckNegotiatedRate();
+ CheckAdaptiveVideo();
+ }
+ static void CheckNegotiatedRate() {
+  foreach(var (request,source,panel,expected) in new[]{
+    (120,60,60,60),(120,120,60,60),(120,120,120,120),(90,120,120,90),
+    (60,120,120,60),(120,0,60,60),(120,0,0,120),(120,60,0,60),
+    (120,59,120,60),(60,59,60,60),(120,119,120,120),(24,60,60,24)}) {
+    if (VideoCadence.Limit(request,source,panel)!=expected) throw new Exception("Wrong negotiated rate "+(request,source,panel));
+  }
+  var meter=new FrameWindow(true,true);
+  meter.Sent();meter.Ack(1);
+  meter.DisplayRate(59.7,ticks:60,skipped:1,waitMs:0.4,mode:"direct",toCommit:0.85,toPresent:12.5,late:1);
+  var line=meter.TakeTiming();
+  if (!line.Contains("renderMode=direct")||!line.Contains("decodeCommit=0.85")||!line.Contains("commitDisplay=12.50")||
+      !line.Contains("displayOver25=1"))throw new Exception("Bad stage measurements "+line);
+  if (meter.TakeFeedback() is not { Samples:1, Skipped:1 } || meter.TakeFeedback()!=null)
+    throw new Exception("Reused or absent link feedback");
+  meter.DisplayRate(60,mode:"bogus extra=1",toCommit:-0.1,toPresent:double.NaN,late:999999);
+  line=meter.TakeTiming();
+  if(line.Contains("renderMode")||line.Contains("decodeCommit")||line.Contains("commitDisplay")||line.Contains("displayOver"))
+    throw new Exception("Untrusted diagnostic values");
+  Console.WriteLine("Negotiated 60/120 limits, stage measurements and one-shot feedback passed");
+ }
+ static void CheckAdaptiveVideo() {
+  var policy=new VideoBitrate();
+  const int max=71000000,min=39321600;
+  long now=1000;
+  int Next(double ack=11,int skipped=6,int full=58,bool enabled=true,long age=0) {
+    now+=1000;
+    return policy.Adjust(enabled,max,min,60,full,now,new VideoFeedback(58,ack,skipped,now-age));
+  }
+  for(int i=0;i<6;i++)if(Next(full:3)!=max || Next(age:6000)!=max || Next(1,9)!=max)
+    throw new Exception("Patches, stale samples or local display misses cut the bitrate");
+  if(Next()!=max || Next()>=max)throw new Exception("Jitter filter or pressure detection failed");
+  for(int i=0;i<20;i++)if(Next()<min)throw new Exception("Bitrate floor");
+  if(Next()!=min)throw new Exception("Sustained pressure did not reach the floor");
+  for(int i=0;i<3;i++)if(Next(2,0)!=min)throw new Exception("Oscillating rate");
+  for(int i=0;i<30;i++)Next(2,0);
+  if(Next(2,0)!=max)throw new Exception("Recovery to requested quality");
+    for(int i=0;i<8;i++)Next();
+    if(Next(2,0,1)!=min)throw new Exception("A single patch cannot reset rate control");
+    for(int i=0;i<15;i++)Next(2,0,1);
+    if(Next(2,0,1)!=max)throw new Exception("Quality stuck low after switching to patches");
+  Next();Next();
+  if(Next(enabled:false)!=max)throw new Exception("Disabled auto quality lost user's bitrate");
+  Console.WriteLine("Adaptive AVC bitrate guard, pressure, floor, recovery and opt-out passed");
  }
  static void CheckVideoRecovery() {
   var retry = new VideoRecovery();
@@ -295,7 +342,10 @@ class Test {
      AmfEncoder.Supported(4096,4096,60) || AmfEncoder.TargetBits(2560,1600,60,66)!=39321600)
      throw new Exception("AVC dimensions/bitrate");
  foreach(string caps in new[]{"""{"t":"not_usb_ready"}""", """{"t":"usb_ready","avc":1}""",
-     """{"t":"usb_ready","avc":2,"frameAck":true}""", """{"t":"usb_ready","avc":1,"frameAck":true}"""}) {
+ """{"t":"usb_ready","avc":2,"frameAck":true}""", """{"t":"usb_ready","avc":1,"frameAck":true}""",
+ """{"t":"usb_ready","avc":1,"frameAck":true,"panelHz":60}""",
+ """{"t":"usb_ready","avc":1,"frameAck":true,"panelHz":"60"}""",
+ """{"t":"usb_ready","avc":1,"frameAck":true,"panelHz":9999}"""}) {
  using var tablet=new TcpClient("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port);
  using var sock=listener.AcceptTcpClient();
  using var transport=new UsbTransport(server,capture,null);
@@ -315,6 +365,7 @@ class Test {
      continue;
  }
  if(!caps.Contains("1,\"frameAck\""))throw new Exception("AVC negotiated without capability or ACK");
+ if(peer.PanelHz!=(caps.Contains("\"panelHz\":60") ? 60 : 0))throw new Exception("Invalid panel rate handshake");
  Field("_running",true);Field("_connected",true);
  var sender=new Thread(()=>Invoke("SenderLoop",0)){IsBackground=true};sender.Start();
  void Check(byte value, byte kind=3){

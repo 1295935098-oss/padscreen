@@ -31,7 +31,7 @@ summary{cursor:pointer;color:var(--mint)}#log{display:block;margin:12px 0;width:
 @media(max-width:825px){footer{grid-template-columns:1fr}section{min-height:28vh}}
 </style>
 <main>
-<header><b><i>PadScreen</i>双屏同拍</b><span>离线工具　/　v13</span></header>
+<header><b><i>PadScreen</i>双屏同拍</b><span>离线工具　/　v14</span></header>
 <h1>同一次变色，两块屏相差几帧？</h1>
 <p>只在电脑上打开本页，再让 iPad 镜像这个屏幕。让两边的白色方块在相机画面里处于同一高度。</p>
 <nav>
@@ -57,11 +57,11 @@ summary{cursor:pointer;color:var(--mint)}#log{display:block;margin:12px 0;width:
 </div>
 </footer>
 <details>
-<summary>读取 v13 的 USB 日志，检查尺寸、帧率和软件延迟</summary>
-<p>在 Windows 程序目录选择 usbdiag.log。最近 60 条编码、尺寸、目标帧率和画质相同的记录中，只统计有持续画面变化的区间。文件在本页处理。</p>
+<summary>读取 v14 的 USB 日志，检查尺寸、帧率和软件延迟</summary>
+<p>在 Windows 程序目录选择 usbdiag.log。在同一编码、尺寸、刷新率、画质设置和显示模式下，最多分析最近 60 条记录。只统计画面持续变化的区间。文件在本页处理。</p>
 <input id="log" type="file" accept=".log,.txt" aria-label="选择 USB 日志">
 <output id="report" aria-live="polite"></output>
-<small>估算值来自 Windows 的桌面更新时间、发送时间、收包确认和 iPad 本地显示回调。它包括软件传输和渲染，不能代替两块屏幕的同拍差值。日志中每秒采样，以下耗时取各秒中位数的中位数。</small>
+<small>采集至显示的估算来自桌面更新时间、发送时间、收包确认和 Metal 显示回调。每秒统计一次，分段耗时取各秒均值的中位数，整段估算取各秒中位数的中位数。两块屏幕实际相差多久请用相机同拍。</small>
 </details>
 </main>
 <script>
@@ -83,47 +83,66 @@ function summary(input,fps){
 function refresh(){byID('result').textContent=summary(byID('values').value,parseInt(byID('rate').value,10));}
 function summarizeLog(text){
  const rows=[];
+ let mode='';
  for(const line of text.split(/\r?\n/).reverse()){
    if(rows.length>=60)break;
    const fields=Object.fromEntries(Array.from(line.matchAll(/(?:^|\s)([A-Za-z0-9]+)=([^\s]+)/g),match=>[match[1],match[2]]));
    if(!/^\d{2,5}x\d{2,5}$/.test(fields.size)||!fields.codec||fields.sentFps===undefined)continue;
-   if(rows.length&&['codec','size','target','quality'].some(k=>fields[k]!==rows[0][k]))break;
+  if(rows.length&&['codec','size','target','quality','screenHz','panelHz','effectiveFps'].some(k=>fields[k]!==rows[0][k]))break;
+  if(['direct','metal','standard'].includes(fields.renderMode)){
+   if(mode&&mode!==fields.renderMode)break;
+   mode=fields.renderMode;
+  }
    rows.push(fields);
  }
  if(!rows.length)return '没有找到有效记录，请确认选择的是 usbdiag.log。';
  const last=rows[0],label=last.size.replace('x','×');
  const header=label+'　'+(last.codec==='AMF-H264'?'H.264':'JPEG');
  const num=n=>Number(String(n).replace(',','.'));
- const active=rows.filter(r=>num(r.freshFps)>=20&&num(r.sentFps)>=0&&num(r.sentFps)<500);
+ const active=rows.filter(r=>num(r.freshFps)>=20&&num(r.freshFps)<500&&num(r.sentFps)>=0&&num(r.sentFps)<500);
  if(!active.length)return header+'　请滚动文档 20 秒后再读取日志。';
  function median(records,name){
    const a=records.map(r=>num(r[name])).filter(Number.isFinite).sort((a,b)=>a-b);
    if(!a.length)return '—';
    return ((a[Math.floor(a.length/2)]+a[Math.floor((a.length-1)/2)])/2).toFixed(1);
  }
- let stable=header+'　发送 '+median(active,'sentFps')+' FPS';
+ let stable=header+'　新画面 '+median(active,'freshFps')+' FPS　发送 '+median(active,'sentFps')+' FPS';
  const video=last.codec==='AMF-H264';
+ const limit=num(last.effectiveFps);
+ if(video&&Number.isInteger(limit)&&limit>0&&limit<=240)stable+='　上限 '+limit+' FPS';
  const shown=active.filter(r=>num(r.displayFps)>=0&&num(r.displayFps)<=240);
  if(video&&shown.length)stable+='　显示 '+median(shown,'displayFps')+' FPS';
  stable+='　有效记录 '+active.length+' 条';
  const validCount=v=>Number.isInteger(num(v))&&num(v)>=0&&num(v)<=256;
- const cadence=active.filter(r=>num(r.target)===60&&validCount(r.sendSamples)&&validCount(r.sendOver25)&&num(r.sendOver25)<=num(r.sendSamples));
+ const rate=r=>num(r.effectiveFps??r.target);
+ const limited=active.filter(r=>rate(r)>=60&&num(r.freshFps)<=36&&Math.abs(num(r.sentFps)-num(r.freshFps))<=4);
+ if(active.length>=5&&limited.length>=active.length*.8)
+  stable+='\n采集到的源画面更新较慢。请用持续滚动的窗口重测，并核对视频本身的帧率。';
+ const cadence=active.filter(r=>rate(r)===60&&validCount(r.sendSamples)&&validCount(r.sendOver25)&&num(r.sendOver25)<=num(r.sendSamples));
  const sum=(list,key)=>list.reduce((n,r)=>n+num(r[key]),0);
  if(sum(cadence,'sendSamples'))stable+='\n发送间隔超过 25 ms 的次数　'+sum(cadence,'sendOver25')+' / '+sum(cadence,'sendSamples');
  const patches=active.filter(r=>validCount(r.sentPatches));
  if(video&&patches.length)stable+='\n局部更新 '+sum(patches,'sentPatches')+' 帧';
  if(!video)return stable+'\nJPEG 路径未采集 Metal 呈现时间。';
+ const bits=num(last.bps), requested=num(last.requestedBps);
+ if(bits>=4000000&&bits<requested&&requested<=90000000)
+  stable+='\n最近一次自适应码率目标 '+(bits/1e6).toFixed(1)+' / '+(requested/1e6).toFixed(1)+' Mbps';
+ const late=shown.filter(r=>rate(r)===60&&validCount(r.displayOver25));
+ if(late.length)stable+='\n显示间隔超过 25 ms 的次数　'+sum(late,'displayOver25')+'（'+late.length+' 条回报）';
+ if(mode)stable+='\n'+({direct:'即时显示',metal:'Metal 刷新同步',standard:'常规刷新同步'})[mode];
+ const stages=shown.filter(r=>[r.decodeCommit,r.commitDisplay].every(v=>num(v)>=0&&num(v)<=2000));
+ if(stages.length)stable+='　解码后到提交 '+median(stages,'decodeCommit')+' ms　提交到显示 '+median(stages,'commitDisplay')+' ms';
  const linked=shown.filter(r=>num(r.linkFps)>=0&&num(r.linkFps)<=240);
  const waits=shown.filter(r=>num(r.renderWait)>=0&&num(r.renderWait)<=2000);
  const skipped=shown.filter(r=>validCount(r.renderSkipped));
  if(linked.length)stable+='\n刷新回调 '+median(linked,'linkFps')+' Hz';
  if(waits.length)stable+='　解码后等待 '+median(waits,'renderWait')+' ms';
  if(skipped.length)stable+='　渲染前后共跳过 '+sum(skipped,'renderSkipped')+' 帧';
- const busy=shown.filter(r=>num(r.target)>=60&&num(r.sentFps)>=50);
+ const busy=shown.filter(r=>rate(r)>=60&&num(r.sentFps)>=50);
  if(busy.length>=5&&busy.filter(r=>num(r.displayFps)>=27&&num(r.displayFps)<=33).length>=busy.length*.8)
   stable+='\n显示接近半速。请核对刷新回调、等待时间和跳过的帧数。';
  const samples=active.filter(r=>num(r.videoSamples)>0&&num(r.sourceMetalLo50)>=0&&num(r.sourceMetalHi50)>=num(r.sourceMetalLo50));
- if(!samples.length)return stable+'\n没有匹配的显示回调，请确认两端均为 v13 并启用了 H.264。';
+ if(!samples.length)return stable+'\n没有匹配的显示回调，请确认两端均为 v14 并启用了 H.264。';
  return stable+'\n采集至 Metal 显示估算 '+median(samples,'sourceMetalLo50')+'–'+median(samples,'sourceMetalHi50')+
     ' ms　其中 iPad 收帧至显示 '+median(samples,'rxMetalP50')+' ms　有显示回调的记录 '+samples.length+' 条';
 }

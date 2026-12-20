@@ -10,10 +10,17 @@ internal struct VideoCadence
     private long _next;
     internal long Deadline { get; private set; }
 
+    internal static int Limit(int requested, int screenHz, int panelHz)
+    {
+        // Windows may report 59 for 59.94 and 119 for 119.88 Hz.
+        int source = screenHz switch { 59 => 60, 119 => 120, >= 24 => screenHz, _ => 120 };
+        int panel = panelHz is >= 24 and <= 240 ? panelHz : 120;
+        return Math.Min(Math.Clamp(requested, 5, 120), Math.Min(source, panel));
+    }
+
     internal void Acquired(long now, int requested, int screenHz)
     {
-        // Windows can report 59 for a 59.94 Hz display.
-        int limit = screenHz >= 24 && screenHz < requested - 1 ? screenHz : requested;
+        int limit = Limit(requested, screenHz, 0);
         long period = Stopwatch.Frequency / limit;
         if (_next == 0 || now - _next >= period) _next = now;
         // Preserve fractional timing and tolerate late wakes without bursts.
