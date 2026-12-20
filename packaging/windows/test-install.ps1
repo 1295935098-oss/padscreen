@@ -16,7 +16,9 @@ $arp = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PadScreen.Wind
 $desktop = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'PadScreen.lnk'
 $menu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'PadScreen.lnk'
 $sentinel = Join-Path $dir 'user-data.txt'
-$shell = New-Object -ComObject WScript.Shell
+# WScript.Shell converts shortcut paths through the active ANSI code page.
+# Explorer's ShellLinkObject preserves the full Unicode strings stored by NSIS.
+$explorer = New-Object -ComObject Shell.Application
 foreach ($item in @($dir, $desktop, $menu, $arp, $expected)) {
     if (Test-Path -LiteralPath $item) { throw "Test requires a clean runner ($item)" }
 }
@@ -56,13 +58,13 @@ function Assert-PadScreenInstalled {
     if (!(Test-Path -LiteralPath $remove -PathType Leaf)) { throw 'No uninstaller' }
     foreach ($path in @($desktop, $menu)) {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "No shortcut at $path" }
-        $link = $shell.CreateShortcut($path)
-        if ($link.TargetPath -ne $app -or $link.WorkingDirectory.TrimEnd('\') -ne $dir -or
-            $link.IconLocation -notlike "$app,*" -or $link.Arguments) {
-            Write-Host "Expected [$app] directory [$dir]"
-            Write-Host "WSH target [$($link.TargetPath)] working directory [$($link.WorkingDirectory)] icon [$($link.IconLocation)]"
-            $alt = (New-Object -ComObject Shell.Application).Namespace((Split-Path $path -Parent)).ParseName((Split-Path $path -Leaf)).GetLink
-            Write-Host "Explorer target [$($alt.Path)] working directory [$($alt.WorkingDirectory)]"
+        $link = $explorer.NameSpace((Split-Path $path -Parent)).ParseName((Split-Path $path -Leaf)).GetLink
+        $icon = [string]::Empty
+        $iconIndex = $link.GetIconLocation([ref]$icon)
+        if ($link.Path -ne $app -or $link.WorkingDirectory.TrimEnd('\') -ne $dir -or
+            $icon -ne $app -or $iconIndex -ne 0 -or $link.Arguments) {
+            Write-Host "Expected [$app], directory [$dir]"
+            Write-Host "Target [$($link.Path)] working directory [$($link.WorkingDirectory)] icon [$icon,$iconIndex]"
             throw "Bad shortcut: $path"
         }
         $items = @(Get-ChildItem -LiteralPath (Split-Path $path -Parent) -Filter 'PadScreen*.lnk')
