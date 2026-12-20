@@ -30,6 +30,8 @@ async function run() {
     }};
     const gui = async id => (await page.locator('#'+id).innerText()).trim();
     await page.goto('http://padscreen.test/');
+    assert.equal(await page.inputValue('#qualityRange'),'60');
+    assert.equal(await gui('qualityVal'),'60');
     assert.equal(await lang(), 'en', 'Follow the browser language on an unsaved device');
     assert.match(await gui('connectBtn'), /Connect/);
     assert.match(await page.locator('#pin').getAttribute('aria-label'), /PIN/);

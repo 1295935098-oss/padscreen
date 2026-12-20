@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Net.Sockets;
+using static PadScreen.UiLanguage;
 
 namespace PadScreen;
 
@@ -55,9 +56,10 @@ public sealed class MainForm : Form
     private CardPanel _vddCard;
     private Panel _content;
 
-    public MainForm()
+    internal MainForm(AppSettings settings)
     {
-        _settings = AppSettings.Load();
+        _settings = settings;
+        UiLanguage.Set(_settings.Language);
         _capture = new CaptureEngine
         {
             TargetFps = _settings.TargetFps,
@@ -71,7 +73,7 @@ public sealed class MainForm : Form
         _usb = new UsbTransport(_server, _capture, _input);
         _server.UsbConnectedProvider = delegate { return _usb != null && _usb.IsConnected; };
         _server.UsbControl = _usb.SendJson;
-        _usb.StatusChanged += delegate (string s) { SafeLog("USB：" + s); SafeUpdate(); };
+        _usb.StatusChanged += delegate (string s) { SafeLog(T(s)); SafeUpdate(); };
         _usb.ConnectedChanged += delegate { SafeUpdate(); };
         _server.ClientsChanged += delegate { SafeUpdate(); };
         _server.SettingsChanged += delegate (int fps, int maxw, int quality, string display, bool virtualDisplay)
@@ -80,6 +82,13 @@ public sealed class MainForm : Form
         };
         _server.StatsUpdated += delegate (ServerStats s) { _lastStats = s; SafeUpdate(); };
         _server.Log += delegate (string s) { SafeLog(s); };
+        BuildUi();
+    }
+
+    public MainForm() : this(AppSettings.Load())
+    {
+        _tray.Visible = true;
+        Application.AddMessageFilter(_wheelFilter);
         try
         {
             System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += delegate
@@ -90,7 +99,6 @@ public sealed class MainForm : Form
         }
         catch { }
 
-        BuildUi();
         RefreshMonitors(true);
         _capture.Start();
 
@@ -121,15 +129,82 @@ public sealed class MainForm : Form
             if (WindowState == FormWindowState.Minimized && _tray != null)
             {
                 Hide();
-                _tray.ShowBalloonTip(1200, "PadScreen 仍在运行", "服务没有停止，平板/手机依然可以连接。双击托盘图标恢复窗口。", ToolTipIcon.Info);
+                _tray.ShowBalloonTip(1200, T("PadScreen 仍在运行"), T("服务没有停止，平板/手机依然可以连接。双击托盘图标恢复窗口。"), ToolTipIcon.Info);
             }
         };
+    }
+
+    private readonly List<Action> _captions = new();
+    private UiCombo _languageCombo;
+    private string _serviceState = "服务启动中";
+    private string _serviceCommand = "启动服务";
+
+    // Remember original captions, never the last translation. Controls and
+    // streaming services stay alive when the user changes languages.
+    private void BindCaptions(Control parent)
+    {
+        string key = parent.Text;
+        if (UiLanguage.HasCaption(key))
+            _captions.Add(() => parent.Text = T(key));
+        foreach (Control child in parent.Controls) BindCaptions(child);
+    }
+
+    private void BindOptions(UiCombo combo, string[] options, int initial)
+    {
+        combo.SetItems(options, initial);
+        _captions.Add(() => combo.SetItems(options.Select(T), combo.SelectedIndex));
+    }
+
+    private IEnumerable<string> MonitorNames() =>
+        _monitors.Select((m, i) => (i + 1) + "  " + UiLanguage.MonitorLabel(m));
+
+    private void ApplyLanguage()
+    {
+        UiLanguage.Set(_settings.Language);
+        foreach (var update in _captions) update();
+        _tray.Text = Text;
+        _languageCombo.SetItems(new[] { T("跟随系统"), "简体中文", "English" },
+            _settings.Language switch { "zh" => 1, "en" => 2, _ => 0 });
+        _languageCombo.AccessibleDescription = _languageCombo.SelectedItem;
+        // SetItems does not raise SelectedIndexChanged. Repaint the same
+        // display list without rescanning, restarting capture or sending JSON.
+        _displayCombo.SetItems(MonitorNames(), _displayCombo.SelectedIndex);
+        _servicePill.TextValue = T(_serviceState);
+        _serviceButton.Text = T(_serviceCommand);
+        Invalidate(true);
+    }
+
+    private void ChangeLanguage()
+    {
+        _settings.Language = _languageCombo.SelectedIndex switch
+        {
+            1 => "zh", 2 => "en", _ => UiLanguage.SystemDefault
+        };
+        _settings.Save();
+        ApplyLanguage();
+        UpdateUrl();
+        UpdateAll();
+        _logLabel.Text = T("界面语言已切换为简体中文。");
+    }
+
+    private void SetServiceState(string state, Color color, string command = null)
+    {
+        _serviceState = state;
+        _servicePill.TextValue = T(state);
+        _servicePill.DotColor = color;
+        _servicePill.TextColor = color;
+        if (command == null) return;
+        _serviceCommand = command;
+        _serviceButton.Text = T(command);
+        _serviceButton.Accent = !_server.IsRunning;
+        _serviceButton.Danger = _server.IsRunning;
+        _serviceButton.Invalidate();
     }
 
     private void BuildUi()
     {
         SuspendLayout();
-        Text = "PadScreen v14 · 全平台副屏";
+        Text = "PadScreen v15 · 全平台副屏";
         BackColor = Palette.Bg;
         ForeColor = Palette.Text;
         Font = new Font("Microsoft YaHei UI", 9F);
@@ -165,7 +240,6 @@ public sealed class MainForm : Form
             Location = new Point(26, 20)
         };
         _wheelFilter = new WheelFilter(this);
-        Application.AddMessageFilter(_wheelFilter);
         _heroCard = BuildHero();
         _settingsCard = BuildSettings();
         _vddCard = BuildVirtualDisplayCard();
@@ -188,12 +262,18 @@ public sealed class MainForm : Form
         _tray = new NotifyIcon
         {
             Icon = Icon ?? SystemIcons.Application,
-            Text = "PadScreen v14 · 全平台副屏",
-            Visible = true,
+            Text = "PadScreen v15 · 全平台副屏",
             ContextMenuStrip = menu
         };
         _tray.DoubleClick += delegate { RestoreFromTray(); };
 
+        BindCaptions(this);
+        foreach (ToolStripItem item in menu.Items)
+        {
+            string key = item.Text;
+            if (UiLanguage.HasCaption(key)) _captions.Add(() => item.Text = T(key));
+        }
+        ApplyLanguage();
         ResumeLayout(true);
     }
 
@@ -239,18 +319,31 @@ public sealed class MainForm : Form
             TextValue = "服务启动中",
             DotColor = Palette.Amber,
             TextColor = Palette.Amber,
-            Size = new Size(116, 28),
+            Size = new Size(126, 28),
             Anchor = AnchorStyles.Top | AnchorStyles.Right
         };
         var version = new Label
         {
-            Text = "v14 · 低延迟",
+            Text = "v15 · 低延迟",
             Font = new Font("Microsoft YaHei UI", 8F),
             ForeColor = Palette.Dim,
             AutoSize = true,
             BackColor = Color.Transparent,
             Anchor = AnchorStyles.Top | AnchorStyles.Right
         };
+        var languageLabel = MakeLabel("语言 / Language", 8.3F, Palette.Muted);
+        languageLabel.Location = new Point(229, 18);
+        _languageCombo = new UiCombo
+        {
+            Name = "Language",
+            AccessibleName = languageLabel.Text,
+            AccessibleRole = AccessibleRole.ComboBox,
+            Location = new Point(339, 9),
+            Size = new Size(154, 32)
+        };
+        _languageCombo.SelectedIndexChanged += delegate { ChangeLanguage(); };
+        header.Controls.Add(languageLabel);
+        header.Controls.Add(_languageCombo);
         header.Controls.Add(logo);
         header.Controls.Add(title);
         header.Controls.Add(_headerSub);
@@ -259,11 +352,15 @@ public sealed class MainForm : Form
 
         EventHandler place = delegate
         {
-            _servicePill.Location = new Point(header.Width - 152, 25);
-            version.Location = new Point(header.Width - 142 - version.Width, 58);
+            int top = Math.Max(0, (header.Height - _servicePill.Height - version.Height) / 2);
+            _servicePill.Location = new Point(header.Width - header.Padding.Right - _servicePill.Width, top);
+            version.Location = new Point(_servicePill.Left + (_servicePill.Width - version.Width) / 2,
+                _servicePill.Bottom + 2);
             _headerSub.Size = new Size(Math.Max(1, Math.Min(_servicePill.Left, version.Left) - _headerSub.Left - 8),
                 _headerSub.Font.Height + 4);
         };
+        version.SizeChanged += place;
+        _servicePill.SizeChanged += place;
         header.Resize += place;
         place(null, EventArgs.Empty);
         return header;
@@ -308,18 +405,19 @@ public sealed class MainForm : Form
 
     private CardPanel BuildHero()
     {
-        var card = new CardPanel { Height = 204, BackColor = Palette.Card, Margin = new Padding(0, 0, 0, 16) };
+        var card = new CardPanel { Height = 204, Padding = new Padding(7), BackColor = Palette.Card, Margin = new Padding(0, 0, 0, 16) };
         var grid = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 2,
-            RowCount = 1,
+            RowCount = 2,
             BackColor = Palette.Card,
-            Padding = new Padding(22, 18, 22, 18)
+            Padding = new Padding(15, 8, 15, 3)
         };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 64F));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36F));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
 
         var left = new Panel { Dock = DockStyle.Fill, BackColor = Palette.Card };
         var cap = MakeLabel("连接平板 / 手机", 8.8F, Palette.Muted);
@@ -366,14 +464,15 @@ public sealed class MainForm : Form
         buttons.Controls.Add(hotspot);
 
         _usbHint = MakeLabel("USB 数据线：正在启动…", 8F, Palette.Cyan);
-        _usbHint.Location = new Point(0, 142);
-        _usbHint.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        _usbHint.AutoSize = false;
+        _usbHint.AutoEllipsis = true;
+        _usbHint.Dock = DockStyle.Fill;
+        _usbHint.TextAlign = ContentAlignment.MiddleLeft;
 
         left.Controls.Add(cap);
         left.Controls.Add(_addressLabel);
         left.Controls.Add(_ipHint);
         left.Controls.Add(buttons);
-        left.Controls.Add(_usbHint);
 
         var right = new Panel { Dock = DockStyle.Fill, BackColor = Palette.Card };
         var pinCap = MakeLabel("连接 PIN", 8.8F, Palette.Muted);
@@ -391,6 +490,8 @@ public sealed class MainForm : Form
 
         grid.Controls.Add(left, 0, 0);
         grid.Controls.Add(right, 1, 0);
+        grid.Controls.Add(_usbHint, 0, 1);
+        grid.SetColumnSpan(_usbHint, 2);
         card.Controls.Add(grid);
         return card;
     }
@@ -416,26 +517,26 @@ public sealed class MainForm : Form
             BackColor = Palette.Card,
             Padding = new Padding(0)
         };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36F));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 36F));
         for (int i = 0; i < 5; i++) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, i == 4 ? 40 : 48));
 
         _linkCombo = new UiCombo { Dock = DockStyle.Fill };
-        _linkCombo.SetItems(new[] { "无线 · 同一 Wi-Fi", "有线 · USB-C 以太网/共享" }, Math.Max(0, Math.Min(1, _settings.LinkMode)));
+        BindOptions(_linkCombo, new[] { "无线 · 同一 Wi-Fi", "有线 · USB-C 以太网/共享" }, Math.Max(0, Math.Min(1, _settings.LinkMode)));
         _linkCombo.SelectedIndexChanged += delegate { ApplyLinkMode(); };
 
         var displayPanel = new Panel { Dock = DockStyle.Fill, BackColor = Palette.Card };
         _displayCombo = new UiCombo { Dock = DockStyle.Fill };
         _displayCombo.SelectedIndexChanged += delegate { OnDisplayChanged(); };
-        var refresh = new UiButton { Text = "刷新", Width = 58, Dock = DockStyle.Right };
+        var refresh = new UiButton { Text = "刷新", Width = 77, Dock = DockStyle.Right };
         refresh.Click += delegate { RefreshMonitors(false); };
         displayPanel.Controls.Add(_displayCombo);
         displayPanel.Controls.Add(refresh);
 
         _modeCombo = new UiCombo { Dock = DockStyle.Fill };
-        _modeCombo.SetItems(new[] { "镜像 · 当前主屏", "扩展 · 第二块屏" }, 0);
+        BindOptions(_modeCombo, new[] { "镜像 · 当前主屏", "扩展 · 第二块屏" }, 0);
         _modeCombo.SelectedIndexChanged += delegate { OnModeChanged(); };
 
         _fpsCombo = new UiCombo { Dock = DockStyle.Fill };
@@ -443,7 +544,7 @@ public sealed class MainForm : Form
         _fpsCombo.SelectedIndexChanged += delegate { ApplyFps(); };
 
         _widthCombo = new UiCombo { Dock = DockStyle.Fill };
-        _widthCombo.SetItems(new[] { "1280 · 省带宽", "1600 · 均衡", "1920 · 高清", "2560 · 超清", "原图 · ≤4096" }, WidthIndex(_settings.MaxWidth));
+        BindOptions(_widthCombo, new[] { "1280 · 省带宽", "1600 · 均衡", "1920 · 高清", "2560 · 超清", "原图 · ≤4096" }, WidthIndex(_settings.MaxWidth));
         _widthCombo.SelectedIndexChanged += delegate { ApplyWidth(); };
 
         var qualityPanel = new Panel { Dock = DockStyle.Fill, BackColor = Palette.Card };
@@ -482,7 +583,7 @@ public sealed class MainForm : Form
         grid.Controls.Add(qualityPanel, 3, 2);
         grid.Controls.Add(MakeFieldLabel("远程控制"), 0, 3);
         var inputPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, BackColor = Palette.Card, WrapContents = false };
-        _inputCheck = new UiCheck { Text = "允许平板/手机触摸/鼠标（关闭后只读）", Checked = _settings.InputEnabled, Width = 330 };
+        _inputCheck = new UiCheck { Text = "允许平板/手机触摸/鼠标（关闭后只读）", Checked = _settings.InputEnabled, Width = 400 };
         _inputCheck.CheckedChanged += delegate
         {
             _settings.InputEnabled = _inputCheck.Checked;
@@ -501,9 +602,9 @@ public sealed class MainForm : Form
             WrapContents = false,
             BackColor = Palette.Card
         };
-        _cursorCheck = new UiCheck { Text = "显示鼠标指针（高帧率建议关）", Checked = _settings.DrawCursor, Width = 210 };
+        _cursorCheck = new UiCheck { Text = "显示鼠标指针（高帧率建议关）", Checked = _settings.DrawCursor, Width = 255 };
         _cursorCheck.CheckedChanged += delegate { _settings.DrawCursor = _cursorCheck.Checked; _capture.DrawCursor = _cursorCheck.Checked; SaveSettings(); };
-        _adaptiveCheck = new UiCheck { Text = "自适应画质", Checked = _settings.AdaptiveQuality, Width = 140 };
+        _adaptiveCheck = new UiCheck { Text = "自适应画质", Checked = _settings.AdaptiveQuality, Width = 165 };
         _adaptiveCheck.CheckedChanged += delegate { _settings.AdaptiveQuality = _adaptiveCheck.Checked; _capture.AdaptiveQuality = _adaptiveCheck.Checked; SaveSettings(); };
         checks.Controls.Add(_cursorCheck);
         checks.Controls.Add(_adaptiveCheck);
@@ -568,6 +669,7 @@ public sealed class MainForm : Form
         return new Label
         {
             Text = text,
+            UseMnemonic = false,
             Font = new Font("Microsoft YaHei UI", size, style),
             ForeColor = color,
             AutoSize = true,
@@ -650,33 +752,21 @@ public sealed class MainForm : Form
             EnsureFirewallRule(_settings.Port);
             _server.LinkMode = _settings.LinkMode;
             _server.Start(_settings.Port, _settings.Pin);
-            _servicePill.TextValue = "服务运行中";
-            _servicePill.DotColor = Palette.Green;
-            _servicePill.TextColor = Palette.Green;
-            _serviceButton.Text = "停止服务";
-            _serviceButton.Accent = false;
-            _serviceButton.Danger = true;
+            SetServiceState("服务运行中", Palette.Green, "停止服务");
             UpdateUrl();
-            _logLabel.Text = "服务已启动，等待设备连接…";
+            _logLabel.Text = T("服务已启动，等待设备连接…");
         }
         catch (SocketException ex)
         {
-            _servicePill.TextValue = "端口被占用";
-            _servicePill.DotColor = Palette.Red;
-            _servicePill.TextColor = Palette.Red;
-            _serviceButton.Text = "重试启动";
-            _serviceButton.Accent = true;
-            _serviceButton.Danger = false;
-            _logLabel.Text = "启动失败：端口 " + _settings.Port + " 被占用（" + ex.Message + "）";
-            MessageBox.Show(this, "端口 " + _settings.Port + " 被占用，无法启动服务。\r\n请关闭占用该端口的程序后重试。",
+            SetServiceState("端口被占用", Palette.Red, "重试启动");
+            _logLabel.Text = string.Format(T("启动失败：端口 {0} 被占用（{1}）"), _settings.Port, ex.Message);
+            MessageBox.Show(this, string.Format(T("端口 {0} 被占用，无法启动服务。\r\n请关闭占用该端口的程序后重试。"), _settings.Port),
                 "PadScreen", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         catch (Exception ex)
         {
-            _servicePill.TextValue = "启动失败";
-            _servicePill.DotColor = Palette.Red;
-            _servicePill.TextColor = Palette.Red;
-            _logLabel.Text = "启动失败：" + ex.Message;
+            SetServiceState("启动失败", Palette.Red, "重试启动");
+            _logLabel.Text = T("启动失败：") + ex.Message;
         }
     }
 
@@ -686,13 +776,8 @@ public sealed class MainForm : Form
         {
             _server.Stop();
             _usb?.Stop();
-            _servicePill.TextValue = "服务已停止";
-            _servicePill.DotColor = Palette.Amber;
-            _servicePill.TextColor = Palette.Amber;
-            _serviceButton.Text = "启动服务";
-            _serviceButton.Accent = true;
-            _serviceButton.Danger = false;
-            _logLabel.Text = "服务与 USB 直连已停止。";
+            SetServiceState("服务已停止", Palette.Amber, "启动服务");
+            _logLabel.Text = T("服务与 USB 直连已停止。");
         }
         else
         {
@@ -708,39 +793,34 @@ public sealed class MainForm : Form
         _pinDisplay.Pin = _settings.Pin;
         _addressLabel.Text = _url;
         int clients = _lastStats != null ? _lastStats.Clients : _server.ClientCount + (_usb != null && _usb.IsConnected ? 1 : 0);
-        _statsLabel.Text = clients + " 台设备 · " + RateLabel() + " · " + Fmt(_lastStats != null ? _lastStats.Mbps : 0, 1) + " Mbps";
-        string channel = _usb != null && _usb.IsConnected ? "USB 数据线" : (_server.IsRunning ? "Wi‑Fi / 网络" : "未连接");
+        _statsLabel.Text = UiLanguage.DeviceCount(clients) + " · " + RateLabel() + " · " + Fmt(_lastStats != null ? _lastStats.Mbps : 0, 1) + " Mbps";
+        string channel = _usb != null && _usb.IsConnected ? T("USB 数据线") : (_server.IsRunning ? T("Wi‑Fi / 网络") : T("未连接"));
         var source = _capture.Monitor;
         if (source != null)
         {
-            string original = "源屏 " + source.Bounds.Width + "×" + source.Bounds.Height;
+            string original = T("源屏 ") + source.Bounds.Width + "×" + source.Bounds.Height;
             var stats = _lastStats;
             if (clients > 0 && stats != null && stats.Width > 0 && stats.Height > 0)
-                _headerSub.Text = channel + " · " + original + " · 推流 " + stats.Width + "×" + stats.Height
-                    + " · " + (_capture.VideoActive ? "H.264" : _capture.Backend) + " · 编码 " + Fmt(stats.EncodeMs, 1) + " ms"
+                _headerSub.Text = channel + " · " + original + T(" · 推流 ") + stats.Width + "×" + stats.Height
+                    + " · " + (_capture.VideoActive ? "H.264" : _capture.Backend) + T(" · 编码 ") + Fmt(stats.EncodeMs, 1) + " ms"
                     + EffectiveLimit(source.RefreshHz);
             else
-                _headerSub.Text = channel + " · " + original + " · 预计 " + _server.ExpectedStreamWidth + "×"
+                _headerSub.Text = channel + " · " + original + T(" · 预计 ") + _server.ExpectedStreamWidth + "×"
                     + _server.ExpectedStreamHeight + " · " + _capture.TargetFps + " FPS";
         }
         if (_usb != null && _usb.IsConnected)
         {
-            _servicePill.TextValue = "USB 已连接";
-            _servicePill.DotColor = Palette.Green;
-            _servicePill.TextColor = Palette.Green;
+            if (_serviceState != "USB 已连接") SetServiceState("USB 已连接", Palette.Green);
         }
-        else if (_servicePill.TextValue == "USB 已连接")
+        else if (_serviceState == "USB 已连接")
         {
-            _servicePill.TextValue = _server.IsRunning ? "服务运行中" : "服务已停止";
-            _servicePill.DotColor = _server.IsRunning ? Palette.Green : Palette.Amber;
-            _servicePill.TextColor = _servicePill.DotColor;
+            SetServiceState(_server.IsRunning ? "服务运行中" : "服务已停止",
+                _server.IsRunning ? Palette.Green : Palette.Amber);
         }
         if (_usbHint != null && _usb != null)
         {
-            string usbText = _usb.Status ?? "";
-            if (usbText.StartsWith("USB ", StringComparison.Ordinal)) usbText = usbText.Substring(4);
-            _usbHint.Text = _usb.IsConnected ? "USB：已连接（当前主通道）" : "USB：" + usbText;
-            if (!string.IsNullOrEmpty(_adbStatus)) _usbHint.Text += " · " + _adbStatus;
+            _usbHint.Text = _usb.IsConnected ? T("USB：已连接（当前主通道）") : T(_usb.Status ?? "");
+            if (_adbStatus != null) _usbHint.Text += " · " + _adbStatus();
             _usbHint.ForeColor = _usb.IsConnected ? Palette.Green : Palette.Cyan;
         }
         UpdateVddStatus();
@@ -753,18 +833,18 @@ public sealed class MainForm : Form
         if (!_capture.VideoActive) return "";
         int requested = _capture.TargetFps;
         int limit = VideoCadence.Limit(requested, screenHz, _usb?.Video?.PanelHz ?? 0);
-        return limit < requested ? " · 当前上限 " + limit + " FPS" : "";
+        return limit < requested ? T(" · 当前上限 ") + limit + " FPS" : "";
     }
 
     private string RateLabel()
     {
         if (_usb != null && _usb.IsConnected)
         {
-            string sent = "发送 " + Fmt(_usb.SentFps, 0);
-            string shown = _usb.DisplayFps is double rate ? " · 显示 " + Fmt(rate, 0) : "";
-            return (_capture.StaticDesktop ? "静止 · " : "") + sent + shown + " FPS";
+            string sent = T("发送 ") + Fmt(_usb.SentFps, 0);
+            string shown = _usb.DisplayFps is double rate ? T(" · 显示 ") + Fmt(rate, 0) : "";
+            return (_capture.StaticDesktop ? T("静止 · ") : "") + sent + shown + " FPS";
         }
-        return _capture.StaticDesktop ? "静止保活" : Fmt(_capture.CurrentFps, 0) + " FPS";
+        return _capture.StaticDesktop ? T("静止保活") : Fmt(_capture.CurrentFps, 0) + " FPS";
     }
 
     private void TickUi()
@@ -773,7 +853,7 @@ public sealed class MainForm : Form
         if (_lastStats != null)
         {
             int clients = _lastStats.Clients;
-            _statsLabel.Text = clients + " 台设备 · " + RateLabel() + " · " + Fmt(_lastStats.Mbps, 1) + " Mbps";
+            _statsLabel.Text = UiLanguage.DeviceCount(clients) + " · " + RateLabel() + " · " + Fmt(_lastStats.Mbps, 1) + " Mbps";
         }
         var sig = string.Join("|", _monitors.Select(m => m.DeviceName + ":" + m.Bounds + ":" + m.RefreshHz + ":" + m.IsPrimary + ":" + m.VirtualAdapterKey));
         var now = MonitorService.GetMonitors();
@@ -798,7 +878,7 @@ public sealed class MainForm : Form
             _adbBusy = true;
             Task.Run(delegate
             {
-                string status = AdbService.EnsureReverse(_settings.Port);
+                var status = AdbService.EnsureReverse(_settings.Port);
                 try
                 {
                     BeginInvoke(new Action(delegate
@@ -817,7 +897,7 @@ public sealed class MainForm : Form
     {
         if (_vdd == null)
         {
-            _vddStatusLabel.Text = "正在检测虚拟显示器…";
+            _vddStatusLabel.Text = T("正在检测虚拟显示器…");
             _vddStatusLabel.ForeColor = Palette.Muted;
             _removeVddButton.Enabled = false;
             return;
@@ -826,15 +906,15 @@ public sealed class MainForm : Form
         if (_vdd.Installed)
         {
             string firstLine = string.IsNullOrWhiteSpace(_vdd.StatusText) ? "" : _vdd.StatusText.Split('\n')[0].Trim();
-            _vddStatusLabel.Text = hasVirtual ? "已连接虚拟显示器 · " + firstLine : "驱动已安装 · 尚未添加虚拟屏";
+            _vddStatusLabel.Text = hasVirtual ? T("已连接虚拟显示器 · ") + T(firstLine) : T("驱动已安装 · 尚未添加虚拟屏");
             _vddStatusLabel.ForeColor = hasVirtual ? Palette.Green : Palette.Cyan;
-            _installVddButton.Text = string.IsNullOrEmpty(_vdd.ControlPanelPath) ? "添加虚拟屏" : "打开控制面板";
+            _installVddButton.Text = string.IsNullOrEmpty(_vdd.ControlPanelPath) ? T("添加虚拟屏") : T("打开控制面板");
         }
         else
         {
-            _vddStatusLabel.Text = "未安装 · 扩展模式需要一次性安装虚拟显示器驱动";
+            _vddStatusLabel.Text = T("未安装 · 扩展模式需要一次性安装虚拟显示器驱动");
             _vddStatusLabel.ForeColor = Palette.Amber;
-            _installVddButton.Text = "安装虚拟显示器";
+            _installVddButton.Text = T("安装虚拟显示器");
         }
         _removeVddButton.Enabled = _vdd.Installed;
     }
@@ -853,8 +933,7 @@ public sealed class MainForm : Form
         _monitors.AddRange(list);
 
         _syncing = true;
-        var labels = _monitors.Select((m, i) => (i + 1) + "  " + m.Label).ToList();
-        _displayCombo.SetItems(labels, 0);
+        _displayCombo.SetItems(MonitorNames(), 0);
         var target = MonitorService.Find(_monitors, wanted);
         if (target == null && _current != null) target = MonitorService.Find(_monitors, _current.DeviceName);
         int idx = target != null ? _monitors.IndexOf(target) : 0;
@@ -893,7 +972,7 @@ public sealed class MainForm : Form
         _syncing = true;
         _modeCombo.SelectedIndex = _current.IsPrimary ? 0 : 1;
         _syncing = false;
-        _logLabel.Text = "已切换到 " + _current.Label;
+        _logLabel.Text = T("已切换到 ") + UiLanguage.MonitorLabel(_current);
         UpdateAll();
     }
 
@@ -907,8 +986,8 @@ public sealed class MainForm : Form
             if (virt == null)
             {
                 _logLabel.Text = _monitors.Any(m => m.IsVirtual && m.IsPrimary)
-                    ? "虚拟屏当前被 Windows 设为主屏，无法作为扩展屏。请在 Windows 显示设置里把主屏切回物理屏。"
-                    : "还没有第二块显示器。请先点“安装虚拟显示器”，再点“添加虚拟屏”。";
+                    ? T("虚拟屏当前被 Windows 设为主屏，无法作为扩展屏。请在 Windows 显示设置里把主屏切回物理屏。")
+                    : T("还没有第二块显示器。请先点“安装虚拟显示器”，再点“添加虚拟屏”。");
                 _syncing = true;
                 _modeCombo.SelectedIndex = 0;
                 _syncing = false;
@@ -924,7 +1003,7 @@ public sealed class MainForm : Form
             _input.Monitor = virt;
             _settings.MonitorDevice = virt.DeviceName;
             SaveSettings();
-            _logLabel.Text = "扩展模式：设备显示虚拟屏 " + virt.DeviceName;
+            _logLabel.Text = T("扩展模式：设备显示虚拟屏 ") + virt.DeviceName;
         }
         else
         {
@@ -939,7 +1018,7 @@ public sealed class MainForm : Form
                 _input.Monitor = primary;
                 _settings.MonitorDevice = primary.DeviceName;
                 SaveSettings();
-                _logLabel.Text = "镜像模式：设备显示主屏";
+                _logLabel.Text = T("镜像模式：设备显示主屏");
             }
         }
         UpdateAll();
@@ -974,8 +1053,8 @@ public sealed class MainForm : Form
         UpdateUrl();
         UpdateAll();
         _logLabel.Text = _settings.LinkMode == 1
-            ? "已切换到有线模式：请让平板/手机通过 USB-C 以太网/共享接入同一网段。"
-            : "已切换到无线模式：平板/手机与电脑连接同一 Wi-Fi。";
+            ? T("已切换到有线模式：请让平板/手机通过 USB-C 以太网/共享接入同一网段。")
+            : T("已切换到无线模式：平板/手机与电脑连接同一 Wi-Fi。");
     }
 
     private static int FpsIndex(int fps)
@@ -1003,7 +1082,7 @@ public sealed class MainForm : Form
         _server.Pin = _settings.Pin;
         _pinDisplay.Pin = _settings.Pin;
         SaveSettings();
-        _logLabel.Text = "PIN 已更新为 " + _settings.Pin + "，已连接的设备不受影响。";
+        _logLabel.Text = string.Format(T("PIN 已更新为 {0}，已连接的设备不受影响。"), _settings.Pin);
     }
 
     private void UpdateUrl()
@@ -1018,20 +1097,20 @@ public sealed class MainForm : Form
         {
             if (ep == null)
             {
-                _ipHint.Text = "没有检测到可用的局域网 IPv4 地址，请检查 Wi-Fi / 网线。";
+                _ipHint.Text = T("没有检测到可用的局域网 IPv4 地址，请检查 Wi-Fi / 网线。");
             }
             else if (_settings.LinkMode == 1 && !ep.Wired)
             {
-                _ipHint.Text = "未检测到有线网卡，已回退到 " + ep.Kind + "（" + ep.IP + "）。请连接 USB-C 以太网/共享后点刷新。";
+                _ipHint.Text = string.Format(T("未检测到有线网卡，已回退到 {0}（{1}）。请连接 USB-C 以太网/共享后点刷新。"), T(ep.Kind), ep.IP);
             }
             else if (_settings.LinkMode == 0 && !ep.Wireless)
             {
-                _ipHint.Text = "未检测到 Wi-Fi 地址，已回退到 " + ep.Kind + "（" + ep.IP + "）。USB 直连不依赖此地址。";
+                _ipHint.Text = string.Format(T("未检测到 Wi-Fi 地址，已回退到 {0}（{1}）。USB 直连不依赖此地址。"), T(ep.Kind), ep.IP);
             }
             else
             {
-                string others = string.Join(" · ", all.Where(e => e.IP != ep.IP).Select(e => e.IP + "(" + e.Kind + ")").Take(2));
-                _ipHint.Text = ep.Kind + " 地址 " + ep.IP + (string.IsNullOrEmpty(others) ? "" : "；其他：" + others);
+                string others = string.Join(" · ", all.Where(e => e.IP != ep.IP).Select(e => e.IP + "(" + T(e.Kind) + ")").Take(2));
+                _ipHint.Text = T(ep.Kind) + T(" 地址 ") + ep.IP + (string.IsNullOrEmpty(others) ? "" : T("；其他：") + others);
             }
         }
     }
@@ -1040,7 +1119,7 @@ public sealed class MainForm : Form
     private bool _hotspotOn;
     private long _lastAdbCheck;
     private bool _adbBusy;
-    private string _adbStatus = "";
+    private Func<string> _adbStatus;
 
     /// <summary>
     /// 不经过路由器：尝试用 Windows 自带的 hostednetwork / 移动热点在电脑上开一个 Wi-Fi。
@@ -1052,7 +1131,7 @@ public sealed class MainForm : Form
         {
             _hotspotOn = false;
             try { RunTool("netsh", "wlan stop hostednetwork"); } catch { }
-            _logLabel.Text = "已请求停止电脑热点。";
+            _logLabel.Text = T("已请求停止电脑热点。");
             return;
         }
         try
@@ -1060,11 +1139,11 @@ public sealed class MainForm : Form
             RunTool("netsh", "wlan set hostednetwork mode=allow ssid=PadScreen-Hotspot key=12345678");
             RunTool("netsh", "wlan start hostednetwork");
             _hotspotOn = true;
-            _logLabel.Text = "电脑热点：SSID PadScreen-Hotspot · 密码 12345678。iPad 连上后仍用窗口显示的地址 + PIN 连接（路由器都不需要）。";
+            _logLabel.Text = T("电脑热点：SSID PadScreen-Hotspot · 密码 12345678。iPad 连上后仍用窗口显示的地址 + PIN 连接（路由器都不需要）。");
         }
         catch
         {
-            _logLabel.Text = "这张网卡不支持 hostednetwork。请改用 Windows 设置 → 网络和 Internet → 移动热点，开启后让 iPad 连接该热点，再回到 PadScreen 用新地址连接。";
+            _logLabel.Text = T("这张网卡不支持 hostednetwork。请改用 Windows 设置 → 网络和 Internet → 移动热点，开启后让 iPad 连接该热点，再回到 PadScreen 用新地址连接。");
         }
     }
 
@@ -1108,11 +1187,11 @@ public sealed class MainForm : Form
         {
             string oneClick = _url + "?pin=" + _settings.Pin;
             Clipboard.SetText(oneClick);
-            _logLabel.Text = "已复制一键连接地址（含 PIN）：" + oneClick;
+            _logLabel.Text = T("已复制一键连接地址（含 PIN）：") + oneClick;
         }
         catch (Exception ex)
         {
-            _logLabel.Text = "复制失败：" + ex.Message;
+            _logLabel.Text = T("复制失败：") + ex.Message;
         }
     }
 
@@ -1122,11 +1201,11 @@ public sealed class MainForm : Form
         {
             string local = "http://127.0.0.1:" + _settings.Port + "/?pin=" + _settings.Pin;
             Process.Start(new ProcessStartInfo(local) { UseShellExecute = true });
-            _logLabel.Text = "已打开本机预览：" + local;
+            _logLabel.Text = T("已打开本机预览：") + local;
         }
         catch (Exception ex)
         {
-            _logLabel.Text = "打开浏览器失败：" + ex.Message;
+            _logLabel.Text = T("打开浏览器失败：") + ex.Message;
         }
     }
 
@@ -1137,10 +1216,10 @@ public sealed class MainForm : Form
             string bundled = VirtualDisplayService.FindBundledSetup();
             if (bundled != null)
             {
-                _logLabel.Text = "正在安装随包附带的虚拟显示器驱动（请在 UAC 中允许）…";
+                _logLabel.Text = T("正在安装随包附带的虚拟显示器驱动（请在 UAC 中允许）…");
                 string bundledMsg = "";
                 await Task.Run(delegate { VirtualDisplayService.InstallBundled(out bundledMsg); });
-                _logLabel.Text = bundledMsg + " 正在刷新显示器…";
+                _logLabel.Text = bundledMsg + T(" 正在刷新显示器…");
                 await Task.Delay(2500);
                 var detected = await Task.Run(delegate { return VirtualDisplayService.Detect(); });
                 _vdd = detected;
@@ -1160,7 +1239,7 @@ public sealed class MainForm : Form
                 try
                 {
                     Process.Start(new ProcessStartInfo(_vdd.ControlPanelPath) { UseShellExecute = true });
-                    _logLabel.Text = "已打开 Parsec 控制面板，请点 Add display 添加虚拟屏。";
+                    _logLabel.Text = T("已打开 Parsec 控制面板，请点 Add display 添加虚拟屏。");
                     return;
                 }
                 catch { }
@@ -1185,7 +1264,7 @@ public sealed class MainForm : Form
         if (_vddBusy) return;
         _vddBusy = true;
         UpdateAll();
-        _logLabel.Text = "正在添加虚拟显示器…";
+        _logLabel.Text = T("正在添加虚拟显示器…");
         string msg = "";
         try
         {
@@ -1205,7 +1284,7 @@ public sealed class MainForm : Form
     private async void RemoveVirtualDisplay()
     {
         if (_vddBusy) return;
-        if (MessageBox.Show(this, "移除最后添加的虚拟显示器？\r\n如果设备正在使用扩展屏，请先把窗口移回主屏。",
+        if (MessageBox.Show(this, T("移除最后添加的虚拟显示器？\r\n如果设备正在使用扩展屏，请先把窗口移回主屏。"),
             "PadScreen", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         _vddBusy = true;
         UpdateAll();
@@ -1365,8 +1444,8 @@ public sealed class MainForm : Form
             // 点 X 最小化到托盘，保持服务继续运行；真正退出走托盘菜单“退出”。
             e.Cancel = true;
             Hide();
-            _tray.ShowBalloonTip(1500, "PadScreen 仍在运行",
-                "服务与 USB 直连没有停止。双击托盘图标恢复窗口；右键托盘菜单可退出。", ToolTipIcon.Info);
+            _tray.ShowBalloonTip(1500, T("PadScreen 仍在运行"),
+                T("服务与 USB 直连没有停止。双击托盘图标恢复窗口；右键托盘菜单可退出。"), ToolTipIcon.Info);
             return;
         }
         _reallyExit = true;

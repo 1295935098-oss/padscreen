@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Win32;
+using static PadScreen.UiLanguage;
 
 namespace PadScreen;
 
@@ -128,26 +129,26 @@ public static class VirtualDisplayService
                 try
                 {
                     Process.Start(new ProcessStartInfo(info.ControlPanelPath) { UseShellExecute = true });
-                    message = "已打开 Parsec 虚拟显示器控制面板。请点 “Add display” 添加一块虚拟屏，然后回到 PadScreen 点刷新。";
+                    message = T("已打开 Parsec 虚拟显示器控制面板。请点 “Add display” 添加一块虚拟屏，然后回到 PadScreen 点刷新。");
                     return false;
                 }
                 catch (Exception ex)
                 {
-                    message = "无法打开控制面板：" + ex.Message;
+                    message = T("无法打开控制面板：") + ex.Message;
                     return false;
                 }
             }
-            message = "还没有安装虚拟显示器驱动。请先点“安装虚拟显示器”。";
+            message = T("还没有安装虚拟显示器驱动。请先点“安装虚拟显示器”。");
             return false;
         }
 
         var r = Run(info.CommandPath, "-a", 10000);
         if (r.ExitCode >= 0)
         {
-            message = "已添加虚拟显示器（驱动索引 " + r.ExitCode + "）。Windows 可能需要几秒钟识别它。";
+            message = string.Format(T("已添加虚拟显示器（驱动索引 {0}）。Windows 可能需要几秒钟识别它。"), r.ExitCode);
             return true;
         }
-        message = "添加失败：" + (string.IsNullOrWhiteSpace(r.Output) ? "退出码 " + r.ExitCode : r.Output.Trim());
+        message = T("添加失败：") + (string.IsNullOrWhiteSpace(r.Output) ? T("退出码 ") + r.ExitCode : r.Output.Trim());
         return false;
     }
 
@@ -156,11 +157,11 @@ public static class VirtualDisplayService
         var info = Detect();
         if (info.CommandPath == null)
         {
-            message = "未找到 vdd 命令，无法自动移除。请在 Parsec 控制面板里移除虚拟显示器。";
+            message = T("未找到 vdd 命令，无法自动移除。请在 Parsec 控制面板里移除虚拟显示器。");
             return false;
         }
         var r = Run(info.CommandPath, "-r", 8000);
-        message = r.ExitCode == 0 ? "已移除最后添加的虚拟显示器。" : "移除失败：" + r.Output.Trim();
+        message = r.ExitCode == 0 ? T("已移除最后添加的虚拟显示器。") : T("移除失败：") + r.Output.Trim();
         return r.ExitCode == 0;
     }
 
@@ -184,7 +185,7 @@ public static class VirtualDisplayService
         string setup = FindBundledSetup();
         if (setup == null)
         {
-            message = "安装包内没有找到 vdd/ParsecVDisplay-setup.exe。";
+            message = T("安装包内没有找到 vdd/ParsecVDisplay-setup.exe。");
             return false;
         }
         try
@@ -198,15 +199,15 @@ public static class VirtualDisplayService
             };
             using (var p = Process.Start(psi))
             {
-                if (p == null) { message = "无法启动虚拟显示器安装程序。"; return false; }
+                if (p == null) { message = T("无法启动虚拟显示器安装程序。"); return false; }
                 p.WaitForExit(120000);
             }
-            message = "虚拟显示器驱动安装程序已结束。";
+            message = T("虚拟显示器驱动安装程序已结束。");
             return true;
         }
         catch (Exception ex)
         {
-            message = "安装虚拟显示器失败：" + ex.Message;
+            message = T("安装虚拟显示器失败：") + ex.Message;
             return false;
         }
     }
@@ -231,7 +232,7 @@ public static class VirtualDisplayService
         string script = FindInstallScript();
         if (script == null)
         {
-            message = "找不到 install-virtual-display.ps1。请从项目的 scripts 目录手动运行它。";
+            message = T("找不到 install-virtual-display.ps1。请从项目的 scripts 目录手动运行它。");
             return false;
         }
         try
@@ -244,12 +245,12 @@ public static class VirtualDisplayService
                 Verb = "runas"
             };
             Process.Start(psi);
-            message = "已启动安装程序，请在 UAC 弹窗中允许管理员权限。安装完成后回到 PadScreen 刷新显示器列表。";
+            message = T("已启动安装程序，请在 UAC 弹窗中允许管理员权限。安装完成后回到 PadScreen 刷新显示器列表。");
             return true;
         }
         catch (Exception ex)
         {
-            message = "启动安装程序失败：" + ex.Message;
+            message = T("启动安装程序失败：") + ex.Message;
             return false;
         }
     }
@@ -284,7 +285,7 @@ public static class VirtualDisplayService
                 {
                     try { p.Kill(true); } catch { try { p.Kill(); } catch { } }
                     try { p.WaitForExit(1000); } catch { }
-                    result.Output = "命令超时";
+                    result.Output = T("命令超时");
                     return result;
                 }
                 result.ExitCode = p.ExitCode;

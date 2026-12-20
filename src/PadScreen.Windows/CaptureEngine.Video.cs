@@ -80,7 +80,7 @@ public sealed partial class CaptureEngine
                 _patchPacer = default;
                 _cadence = default;
                 _rateControl = default;
-                _bitrateFloor = Math.Min(_hardware.RequestedBitrate, AmfEncoder.TargetBits(w, h, fps, 66));
+                _bitrateFloor = Math.Min(_hardware.RequestedBitrate, AmfEncoder.TargetBits(w, h, fps, AppSettings.DefaultQuality));
                 peer.TakeFeedback();
                 _fullFrameCost = 0;
                 _startedAt = Environment.TickCount64;

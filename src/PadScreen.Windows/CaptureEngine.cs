@@ -209,7 +209,7 @@ public sealed partial class CaptureEngine : IDisposable
 
     public int TargetFps { get; set; } = 30;
     public int MaxWidth { get; set; } = 1920;
-    public int Quality { get; set; } = 72;
+    public int Quality { get; set; } = AppSettings.DefaultQuality;
     public bool DrawCursor { get; set; } = true;
     public bool AdaptiveQuality { get; set; } = true;
     public bool PauseWhenIdle { get; set; } = true;
@@ -670,7 +670,7 @@ public sealed partial class CaptureEngine : IDisposable
         {
             if (codec.FormatID == ImageFormat.Jpeg.Guid) return codec;
         }
-        throw new InvalidOperationException("找不到 JPEG 编码器");
+        throw new InvalidOperationException(UiLanguage.T("找不到 JPEG 编码器"));
     }
 
     public void Dispose()

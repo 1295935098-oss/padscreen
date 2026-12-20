@@ -79,7 +79,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             {
                 if (result.Code == SharpDX.DXGI.ResultCode.WaitTimeout.Code) return false;
                 Reset();
-                Error = "DXGI 暂时不可用";
+                Error = UiLanguage.T("DXGI 暂时不可用");
                 return false;
             }
 
@@ -167,7 +167,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                         var desc = output.Description;
                         if (!string.Equals(desc.DeviceName, monitor.DeviceName, StringComparison.OrdinalIgnoreCase)) continue;
                         if (desc.Rotation != DisplayModeRotation.Identity && desc.Rotation != DisplayModeRotation.Unspecified)
-                            throw new NotSupportedException("旋转屏使用 GDI 保持方向正确");
+                            throw new NotSupportedException(UiLanguage.T("旋转屏使用 GDI 保持方向正确"));
                         _device = new Device(adapter, DeviceCreationFlags.BgraSupport);
                         _context = _device.ImmediateContext;
                         using var output1 = output.QueryInterface<Output1>();
@@ -176,7 +176,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                     }
                 }
             }
-            if (_duplication == null) throw new InvalidOperationException("目标显示器不支持 DXGI 采集");
+            if (_duplication == null) throw new InvalidOperationException(UiLanguage.T("目标显示器不支持 DXGI 采集"));
 
             _monitorKey = monitor.DeviceName;
             Error = null;
@@ -376,7 +376,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         {
             using var compile = ShaderBytecode.Compile(ScaleShaderSource, "CSMain", "cs_5_0",
                 ShaderFlags.OptimizationLevel3, EffectFlags.None);
-            if (compile.Bytecode == null) throw new InvalidOperationException("缩放着色器编译失败");
+            if (compile.Bytecode == null) throw new InvalidOperationException(UiLanguage.T("缩放着色器编译失败"));
             _scaleShader = new ComputeShader(_device, compile.Bytecode);
             _sampler = new SamplerState(_device, new SamplerStateDescription
             {

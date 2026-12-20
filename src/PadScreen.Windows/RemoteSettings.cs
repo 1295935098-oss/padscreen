@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Timer = System.Threading.Timer;
+using static PadScreen.UiLanguage;
 
 namespace PadScreen;
 
@@ -66,7 +67,7 @@ public sealed partial class WebServer
                         if (!_displayClosed) BroadcastControl(CatalogJson());
                     }
                 }
-                catch (Exception e) { EmitLog("刷新显示器失败：" + e.Message); }
+                catch (Exception e) { EmitLog(T("刷新显示器失败：") + e.Message); }
             }
             while (Interlocked.CompareExchange(ref _catalogPending, 0, version) != version);
         });
@@ -175,7 +176,8 @@ public sealed partial class WebServer
                 CommitTarget(target, fps, limit, quality);
                 int streamWidth = Math.Min(limit, target.Bounds.Width);
                 int streamHeight = Math.Max(1, (int)Math.Round(streamWidth * (double)target.Bounds.Height / Math.Max(1, target.Bounds.Width)));
-                EmitLog($"客户端设置：{target.DeviceName} · {target.Bounds.Width}×{target.Bounds.Height} · 上限 {limit}px · {fps} FPS");
+                EmitLog(string.Format(T("客户端设置：{0} · {1}×{2} · 上限 {3}px · {4} FPS"),
+                    target.DeviceName, target.Bounds.Width, target.Bounds.Height, limit, fps));
                 return JsonSerializer.Serialize(new
                 {
                     t = "settings_ack", rid, ok = true, fps, maxw = limit, quality,
@@ -236,9 +238,9 @@ public sealed partial class WebServer
                     CommitTarget(original, CurrentFps, CurrentMaxWidth == trial.NewLimit ? trial.PreviousLimit : CurrentMaxWidth, CurrentQuality);
             }
         }
-        catch (Exception ex) { EmitLog("恢复虚拟屏时出现错误：" + ex.Message); }
+        catch (Exception ex) { EmitLog(T("恢复虚拟屏时出现错误：") + ex.Message); }
         string message = restored ? "未确认新画面，已恢复原分辨率。" : "未确认新画面，请检查 Windows 显示设置。";
-        EmitLog(message);
+        EmitLog(T(message));
         BroadcastControl(JsonSerializer.Serialize(new { t = "display_reverted", rid = trial.Request, error = message }));
         PublishDisplays();
     }
@@ -248,7 +250,7 @@ public sealed partial class WebServer
         lock (_displayGate)
         {
             try { if (_trial?.Token == token && token != null) RevertLocked(_trial); }
-            catch (Exception ex) { EmitLog("虚拟屏验证失败：" + ex.Message); }
+            catch (Exception ex) { EmitLog(T("虚拟屏验证失败：") + ex.Message); }
         }
     }
 

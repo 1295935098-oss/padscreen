@@ -42,13 +42,13 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Run display and streaming protocol tests
+      - name: Run display, streaming protocol and language tests
         shell: pwsh
         run: |
           node tests/LatencyPageTests.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($case in 'Display','Protocol') {
-            dotnet build tests/PadScreen.Tests.csproj -c Release -p:Scenario=$case -p:Version=1.0.14
+          foreach ($case in 'Display','Protocol','Language') {
+            dotnet build tests/PadScreen.Tests.csproj -c Release -p:Scenario=$case -p:Version=1.0.15
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             dotnet tests/bin/Release/net8.0-windows/win-x64/PadScreen.Tests.dll
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -62,7 +62,7 @@ jobs:
       - name: Upload the Windows build
         uses: actions/upload-artifact@v4
         with:
-          name: PadScreen-v14-win-x64
+          name: PadScreen-v15-win-x64
           path: ${{ steps.bundle.outputs.artifact_dir }}
           if-no-files-found: error
           compression-level: 0

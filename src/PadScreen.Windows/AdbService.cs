@@ -1,10 +1,11 @@
 using System.Diagnostics;
 using System.IO;
+using static PadScreen.UiLanguage;
 
 namespace PadScreen;
 
 /// <summary>
-/// 安卓 USB 直连：Windows 侧执行 adb reverse tcp:PORT tcp:PORT，
+/// 可选的 ADB 通道（USB 网络共享不需要调试）：Windows 侧执行 adb reverse tcp:PORT tcp:PORT，
 /// 安卓端连 127.0.0.1:PORT 即可走 USB，不依赖 Wi-Fi。
 /// 手机需要开启“开发者选项 → USB 调试”。
 /// </summary>
@@ -46,11 +47,12 @@ public static class AdbService
         return null;
     }
 
-    /// <summary>返回给界面显示的状态文本；失败原因也返回中文说明。</summary>
-    public static string EnsureReverse(int port)
+    // Render the cached ADB result in the current language without running ADB again.
+    internal static Func<string> EnsureReverse(int port)
     {
         string adb = FindAdb();
-        if (adb == null) return "未检测到 adb（USB 调试工具），安卓 USB 需手动配置";
+        static string TetheringHint() => T("安卓有线请开启 USB 网络共享，无需 USB 调试");
+        if (adb == null) return TetheringHint;
         try
         {
             var psi = new ProcessStartInfo(adb, $"reverse tcp:{port} tcp:{port}")
@@ -62,23 +64,24 @@ public static class AdbService
             };
             using var p = Process.Start(psi);
             string output = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-            if (!p.WaitForExit(6000)) { try { p.Kill(); } catch { } return "adb 无响应"; }
+            if (!p.WaitForExit(6000)) { try { p.Kill(); } catch { } return () => T("adb 无响应"); }
             string trimmed = output.Trim();
             if (string.IsNullOrEmpty(trimmed) && p.ExitCode == 0)
-                return "安卓 USB 已就绪（adb reverse " + port + "）";
+                return () => string.Format(T("安卓 USB 已就绪（adb reverse {0}）"), port);
             if (trimmed.Contains("no devices", System.StringComparison.OrdinalIgnoreCase) ||
                 trimmed.Contains("not found", System.StringComparison.OrdinalIgnoreCase) && trimmed.Contains("device", System.StringComparison.OrdinalIgnoreCase))
-                return "未检测到安卓设备（开启 USB 调试后重插）";
+                return TetheringHint;
             if (p.ExitCode != 0 || trimmed.Contains("error", System.StringComparison.OrdinalIgnoreCase))
             {
                 string first = trimmed.Split('\n')[0].Trim();
-                return "adb：" + (first.Length > 60 ? first.Substring(0, 60) : first);
+                return () => "ADB: " + (first.Length > 60 ? first.Substring(0, 60) : first);
             }
-            return "安卓 USB 已就绪（adb reverse " + port + "）";
+            return () => string.Format(T("安卓 USB 已就绪（adb reverse {0}）"), port);
         }
         catch (System.Exception ex)
         {
-            return "adb 启动失败：" + ex.Message;
+            string reason = ex.Message;
+            return () => T("adb 启动失败：") + reason;
         }
     }
 }

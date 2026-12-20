@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using static PadScreen.UiLanguage;
 
 namespace PadScreen;
 
@@ -153,7 +154,7 @@ public sealed partial class WebServer : IDisposable
         _acceptThread.Name = "PadScreen http";
         _acceptThread.Start();
         _statsTimer = new System.Threading.Timer(StatsTick, null, 1000, 1000);
-        EmitLog("服务已启动，端口 " + port);
+        EmitLog(T("服务已启动，端口 ") + port);
     }
 
     public void Stop()
@@ -166,7 +167,7 @@ public sealed partial class WebServer : IDisposable
         foreach (var c in copy) c.Close();
         lock (_clientsGate) _clients.Clear();
         _input.ReleaseAll();
-        EmitLog("服务已停止");
+        EmitLog(T("服务已停止"));
     }
 
     private void AcceptLoop()
@@ -186,7 +187,7 @@ public sealed partial class WebServer : IDisposable
             }
             catch (ObjectDisposedException) { break; }
             catch (SocketException) { if (!_running) break; }
-            catch (Exception ex) { EmitLog("接受连接失败：" + ex.Message); }
+            catch (Exception ex) { EmitLog(T("接受连接失败：") + ex.Message); }
         }
     }
 
@@ -261,7 +262,7 @@ public sealed partial class WebServer : IDisposable
             _clients.Add(session);
         }
         _capture.AddClient();
-        EmitLog("设备已连接（" + session.ClientKind + "）：" + session.RemoteName);
+        EmitLog(string.Format(T("设备已连接（{0}）：{1}"), session.ClientKind, session.RemoteName));
         var handler = ClientsChanged;
         if (handler != null) handler();
     }
@@ -273,7 +274,7 @@ public sealed partial class WebServer : IDisposable
         if (removed)
         {
             _capture.RemoveClient();
-            EmitLog("连接断开：" + session.RemoteName);
+            EmitLog(T("连接断开：") + session.RemoteName);
         }
         if (ClientCount == 0) _input.ReleaseAll();
         var handler = ClientsChanged;
@@ -446,7 +447,7 @@ internal sealed class ClientSession
     {
         get
         {
-            if (string.IsNullOrEmpty(_remote)) return "未知设备";
+            if (string.IsNullOrEmpty(_remote)) return T("未知设备");
             return _remote;
         }
     }
@@ -560,7 +561,7 @@ internal sealed class ClientSession
         }
         catch (IOException) { }
         catch (ObjectDisposedException) { }
-        catch (Exception ex) { _server.EmitLog("连接异常：" + ex.Message); }
+        catch (Exception ex) { _server.EmitLog(T("连接异常：") + ex.Message); }
         finally { Close(); }
     }
 
@@ -825,7 +826,7 @@ internal sealed class ClientSession
                     case "hello":
                         // 客户端能力协商（可选）：保留给 Android / HarmonyOS 等新客户端。
                         _clientKind = WebServer.SanitizeClientKind(GetString(root, "client", _clientKind));
-                        _server.EmitLog("客户端握手：" + _clientKind + " proto=" + GetDouble(root, "proto"));
+                        _server.EmitLog(T("客户端握手：") + _clientKind + " proto=" + GetDouble(root, "proto"));
                         break;
                     case "caps":
                         // 保留字段：客户端可上报 caps/input 能力，旧服务端会忽略。
@@ -834,7 +835,7 @@ internal sealed class ClientSession
             }
         }
         catch (JsonException) { }
-        catch (Exception ex) { _server.EmitLog("输入处理失败：" + ex.Message); }
+        catch (Exception ex) { _server.EmitLog(T("输入处理失败：") + ex.Message); }
     }
 
     private static bool HasXY(JsonElement e)
@@ -1072,7 +1073,7 @@ public static class WebAssets
             }
         }
         catch { }
-        return "<!doctype html><meta charset='utf-8'><body style='background:#0b1020;color:#fff;font-family:sans-serif'><h1>PadScreen</h1><p>web/index.html 未找到。</p></body>";
+        return "<!doctype html><meta charset='utf-8'><body style='background:#0b1020;color:#fff;font-family:sans-serif'><h1>PadScreen</h1><p>web/index.html not found · 未找到页面。</p></body>";
     }
 }
 

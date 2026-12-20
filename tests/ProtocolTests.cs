@@ -339,7 +339,8 @@ class Test {
     UsbPointer.Position(new Rectangle(0,0,2560,1600),2560,100,32,1).Style!=0)
      throw new Exception("Pointer normalization or off-screen cursor");
  if (!AmfEncoder.Supported(2560,1600,60) || AmfEncoder.Supported(2560,1599,60) ||
-     AmfEncoder.Supported(4096,4096,60) || AmfEncoder.TargetBits(2560,1600,60,66)!=39321600)
+     AmfEncoder.Supported(4096,4096,60) || AmfEncoder.TargetBits(2560,1600,60,66)!=39321600 ||
+     AmfEncoder.TargetBits(2560,1600,60,AppSettings.DefaultQuality)!=33894150)
      throw new Exception("AVC dimensions/bitrate");
  foreach(string caps in new[]{"""{"t":"not_usb_ready"}""", """{"t":"usb_ready","avc":1}""",
  """{"t":"usb_ready","avc":2,"frameAck":true}""", """{"t":"usb_ready","avc":1,"frameAck":true}""",

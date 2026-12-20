@@ -11,10 +11,10 @@
     <ApplicationIcon>Assets\padscreen.ico</ApplicationIcon>
     <AssemblyName>PadScreen</AssemblyName>
     <RootNamespace>PadScreen</RootNamespace>
-    <Version>1.0.14</Version>
-    <FileVersion>1.0.14.0</FileVersion>
+    <Version>1.0.15</Version>
+    <FileVersion>1.0.15.0</FileVersion>
     <Product>PadScreen</Product>
-    <Description>把平板变成 Windows 的第二块屏</Description>
+    <Description>PadScreen · Windows 副屏 / Second display for Windows</Description>
     <Company>PadScreen</Company>
     <Copyright>Copyright © 2026 PadScreen</Copyright>
     <PublishSingleFile>true</PublishSingleFile>

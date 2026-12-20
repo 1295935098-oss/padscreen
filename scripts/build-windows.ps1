@@ -7,7 +7,7 @@
 param(
     [ValidateSet('Debug','Release')][string]$Configuration = 'Release',
     [ValidateSet('win-x64')][string]$Runtime = 'win-x64',
-    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')][string]$Version = '1.0.14',
+    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')][string]$Version = '1.0.15',
     [switch]$RequireAmf,
     [switch]$SkipZip
 )

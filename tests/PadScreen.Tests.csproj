@@ -20,6 +20,7 @@
     <Compile Include="../src/PadScreen.Windows/*.cs" Exclude="../src/PadScreen.Windows/DxgiCapture.cs;../src/PadScreen.Windows/CaptureEngine.cs"/>
     <Compile Include="../src/PadScreen.Windows/DxgiCapture.cs;../src/PadScreen.Windows/CaptureEngine.cs" Condition="'$(Scenario)' != 'Traffic' and '$(Scenario)' != 'VideoTraffic'"/>
     <Compile Include="ProtocolTests.cs" Condition="'$(Scenario)' == 'Protocol'"/>
+    <Compile Include="LanguageTests.cs" Condition="'$(Scenario)' == 'Language'"/>
     <Compile Include="DisplayTests.cs" Condition="'$(Scenario)' == 'Display'"/>
     <Compile Include="HardwareTests.cs" Condition="'$(Scenario)' == 'Hardware'"/>
     <Compile Include="EncoderTests.cs" Condition="'$(Scenario)' == 'Encoder'"/>

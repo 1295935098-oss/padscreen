@@ -107,7 +107,7 @@ class Test
         int limit = Math.Min(requested, Math.Min(panel,sourceHz));
         bool film = args.Contains("content30");
         GeneratedFeed.EventHz = film ? 30 : fastSource ? 120 : args.Contains("burst") ? 90 : 60;
-        int quality = args.Contains("q90") ? 90 : 66;
+        int quality = args.Contains("q90") ? 90 : 60;
         bool pressure = args.Contains("pressure");
         bool delayReceipts = pressure;
         long nextFeedback = 1000;
@@ -228,7 +228,7 @@ class Test
             Console.WriteLine($"codec={engine.EncoderName} patches={sampledPatches} cooldowns={cooldowns} frames={counted} fps={1000*gaps.Count/gaps.Sum():F2} gap95={P(gaps,.95):F2} gap99={P(gaps,.99):F2} over25ms={gaps.Count(g=>g>25)} enc50={P(encodes,.5):F2} enc95={P(encodes,.95):F2} acquireToLocal50={P(delays,.5):F2} acquireToLocal95={P(delays,.95):F2} mbps={sum*8e-6/seconds:F2} merged={GeneratedFeed.Missed} jpegReplaced={replaced} drops={usb.DroppedFrames}");
             if (engine.CurrentWidth != 2560 || engine.CurrentHeight != 1600 || engine.Quality != quality) throw new Exception("Format changed");
             if (pressure) {
-                if (minBits >= maxBits || minBits < AmfEncoder.TargetBits(2560,1600,limit,66) || lastBits != maxBits)
+                if (minBits >= maxBits || minBits < AmfEncoder.TargetBits(2560,1600,limit,60) || lastBits != maxBits)
                     throw new Exception($"Dynamic rate did not respond: {maxBits} -> {minBits} -> {lastBits}");
                 Console.WriteLine($"Live AMF target {maxBits} -> {minBits} -> {lastBits}, no extra IDR, original dimensions and quality");
             if (args.Contains("autoRecover")) {

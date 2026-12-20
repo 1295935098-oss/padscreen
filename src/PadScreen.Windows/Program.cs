@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using static PadScreen.UiLanguage;
 
 namespace PadScreen;
 
@@ -25,7 +26,8 @@ internal static class Program
         {
             if (!isFirst)
             {
-                MessageBox.Show("PadScreen 已经在运行。请使用任务栏/托盘里的现有窗口。", "PadScreen",
+                UiLanguage.Set(AppSettings.ReadLanguage());
+                MessageBox.Show(T("PadScreen 已经在运行。请使用任务栏/托盘里的现有窗口。"), "PadScreen",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -37,7 +39,7 @@ internal static class Program
         Application.ThreadException += delegate (object sender, ThreadExceptionEventArgs e)
         {
             LogFatal(e.Exception);
-            MessageBox.Show("PadScreen 遇到错误：\r\n" + e.Exception.Message, "PadScreen",
+            MessageBox.Show(T("PadScreen 遇到错误：\r\n") + e.Exception.Message, "PadScreen",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         };
         AppDomain.CurrentDomain.UnhandledException += delegate (object sender, UnhandledExceptionEventArgs e)
@@ -52,7 +54,7 @@ internal static class Program
         catch (Exception ex)
         {
             LogFatal(ex);
-            MessageBox.Show("PadScreen 启动失败：\r\n" + ex, "PadScreen",
+            MessageBox.Show(T("PadScreen 启动失败：\r\n") + ex, "PadScreen",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
