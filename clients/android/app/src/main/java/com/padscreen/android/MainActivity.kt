@@ -1,5 +1,6 @@
 package com.padscreen.android
 
+import androidx.activity.viewModels
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -49,6 +50,7 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
     private var foreground = false
     private var navigating = false
     private var wired = true
+    private val rotationDraft by viewModels<ConnectionDraft>()
     private var editing = false
     private var filling = false
     private var allowAuto = true
@@ -90,6 +92,7 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_connect)
+        findViewById<TextView>(R.id.languageButton).bindLanguagePicker()
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.connectRoot)) { view, insets ->
             val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
                 WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
@@ -121,6 +124,11 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
         allowAuto = savedInstanceState?.getBoolean("allowAuto") ?: true
         navigating = savedInstanceState?.getBoolean("stream") ?: false
         select(savedInstanceState?.getBoolean("wired") ?: true)
+        rotationDraft.pin?.let {
+            fillPin(it)
+            editing = rotationDraft.wasEditing
+            rotationDraft.pin = null
+        }
         remember.isChecked = prefs.rememberWired
         usbTab.setOnClickListener { changeMode(true) }
         manualTab.setOnClickListener { changeMode(false) }
@@ -169,6 +177,11 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        // Preserve an unfinished PIN only in memory. Do not write it to the saved-state bundle.
+        if (::pin.isInitialized) {
+            rotationDraft.pin = pin.text.toString()
+            rotationDraft.wasEditing = editing
+        }
         outState.putBoolean("wired", wired)
         outState.putBoolean("stream", navigating)
         outState.putBoolean("suppress", suppressUntilDetached)
@@ -179,6 +192,7 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
 
     override fun onResume() {
         super.onResume()
+        rotationDraft.pin = null
         foreground = true
         client.listener = this
         if (navigating && client.state is ConnectionState.Idle) navigating = false
@@ -388,7 +402,7 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
         shownMode = target.mode
         found = target
         if (!keepError) hideError()
-        status.text = getString(R.string.wire_found, target.label(), target.host)
+        status.text = getString(R.string.wire_found, target.label(this@MainActivity), target.host)
         detail.setText(R.string.wire_pair)
         val saved = prefs.wiredPin(target.mode, target.port)
         if (!editing && remember.isChecked) {
@@ -449,7 +463,7 @@ class MainActivity : AppCompatActivity(), StreamClient.Listener {
     private fun submitManual() {
         val parsed = AddressParser.parse(host.text.toString(), port.text.toString())
         if (parsed is AddressParser.Result.Invalid) {
-            showError(parsed.message)
+            showError(getString(parsed.problem.messageId()))
             host.requestFocus()
             return
         }

@@ -28,6 +28,7 @@ class SettingsSheet(
     private val activity: Activity,
     private val client: StreamClient,
     private val prefs: Prefs,
+    private val restored: StreamSettings?,
     private val onDismissed: () -> Unit
 ) : Dialog(activity, R.style.Theme_PadScreen_Sheet) {
 
@@ -47,13 +48,15 @@ class SettingsSheet(
     private var btnModeMirror: TextView? = null
     private var btnModeExtend: TextView? = null
 
-    private val draft = StreamSettings()
+    private var draft = StreamSettings()
+    fun snapshot(): StreamSettings? = if (busy) null else draft.copy()
     private var monitors: List<MonitorInfo> = emptyList()
     private var busy = false
     private var qualityDragging = false
 
     init {
         setContentView(R.layout.dialog_settings)
+        findViewById<TextView>(R.id.languageButton).bindLanguagePicker()
         window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window?.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         window?.setDimAmount(0.6f)
@@ -88,6 +91,7 @@ class SettingsSheet(
 
         bindListeners()
         resetDraftFromServer()
+        restored?.let { draft = it }
         if (client.isConnected) {
             showStatus(activity.getString(R.string.settings_idle), STATUS_INFO)
         } else {
@@ -215,7 +219,7 @@ class SettingsSheet(
                 Toast.LENGTH_SHORT
             ).show()
         } else {
-            showStatus(error ?: activity.getString(R.string.error_settings_rejected), STATUS_ERROR)
+            showStatus(error?.let { activity.displayError(it) } ?: activity.getString(R.string.error_settings_rejected), STATUS_ERROR)
         }
         render()
     }
@@ -258,7 +262,7 @@ class SettingsSheet(
             displaySelector.alpha = 0.6f
         } else {
             val selected = monitors.firstOrNull { it.name == draft.display }
-            tvDisplayName.text = selected?.title() ?: draft.display.ifBlank {
+            tvDisplayName.text = selected?.displayLabel(activity) ?: draft.display.ifBlank {
                 activity.getString(R.string.display_not_available)
             }
             tvDisplayName.setTextColor(activity.getColor(R.color.text))
@@ -267,6 +271,7 @@ class SettingsSheet(
         }
 
         renderSummary()
+        findViewById<TextView>(R.id.languageButton).isEnabled = !busy
 
         if (busy) {
             applyButton.isEnabled = false
@@ -331,7 +336,7 @@ class SettingsSheet(
             Toast.makeText(activity, R.string.display_not_available, Toast.LENGTH_SHORT).show()
             return
         }
-        val labels = Array(monitors.size) { monitors[it].title() }
+        val labels = Array(monitors.size) { monitors[it].displayLabel(activity) }
         val checked = monitors.indexOfFirst { it.name == draft.display }
         AlertDialog.Builder(activity, R.style.Theme_PadScreen_Alert)
             .setTitle(R.string.display_pick_title)
@@ -390,7 +395,7 @@ class SettingsSheet(
     private fun displayLabelFor(name: String): String? {
         if (name.isBlank()) return null
         val monitor = monitors.firstOrNull { it.name == name }
-        return monitor?.title() ?: name.replace("\\\\.\\", "")
+        return monitor?.displayLabel(activity) ?: name.replace("\\\\.\\", "")
     }
 
     private fun modeTitleRes(mode: CaptureMode): Int =

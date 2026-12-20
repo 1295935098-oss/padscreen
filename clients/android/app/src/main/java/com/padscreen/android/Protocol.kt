@@ -25,13 +25,20 @@ data class MonitorInfo(
     val shortName: String
         get() = name.replace("\\\\.\\", "")
 
-    fun title(): String {
-        if (label.isNotBlank()) return label
+    fun title(primary: String, virtual: String): String {
+        // Translate only known display suffixes, preserving GPU and device names.
+        if (label.isNotBlank()) return label.split(" · ").mapIndexed { index, part ->
+            if (index == 0) part else when (part) {
+                "主屏", "Primary" -> primary
+                "虚拟", "Virtual" -> virtual
+                else -> part
+            }
+        }.joinToString(" · ")
         val parts = ArrayList<String>(4)
         parts.add(shortName)
         if (width > 0 && height > 0) parts.add("${width}×${height}")
-        if (isPrimary) parts.add("主屏")
-        if (isVirtual) parts.add("虚拟")
+        if (isPrimary) parts.add(primary)
+        if (isVirtual) parts.add(virtual)
         return parts.joinToString(" · ")
     }
 }

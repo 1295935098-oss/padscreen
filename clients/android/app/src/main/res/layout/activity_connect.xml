@@ -32,7 +32,8 @@
                 android:src="@drawable/ic_logo" />
 
             <LinearLayout
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
+                android:layout_weight="1"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="12dp"
                 android:orientation="vertical">
@@ -49,11 +50,28 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:letterSpacing="0.18"
+                    android:letterSpacing="0.05"
                     android:text="@string/brand_subtitle"
                     android:textColor="@color/muted"
                     android:textSize="10sp" />
             </LinearLayout>
+
+            <TextView
+                android:id="@+id/languageButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_ghost"
+                android:clickable="true"
+                android:contentDescription="@string/lang_desc"
+                android:drawableEnd="@drawable/ic_chevron_down"
+                android:drawablePadding="4dp"
+                android:focusable="true"
+                android:gravity="center"
+                android:minHeight="44dp"
+                android:paddingHorizontal="10dp"
+                android:text="@string/lang_label"
+                android:textColor="@color/accent"
+                android:textSize="13sp" />
         </LinearLayout>
 
 
@@ -200,7 +218,7 @@
                 android:imeOptions="actionDone"
                 android:importantForAutofill="no"
                 android:inputType="numberPassword"
-                android:letterSpacing="0.18"
+                android:letterSpacing="0.05"
                 android:textColorHint="@color/muted"
                 android:maxLength="4"
                 android:maxLines="1"

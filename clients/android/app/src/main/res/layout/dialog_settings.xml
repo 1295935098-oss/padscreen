@@ -39,6 +39,23 @@
                 android:text="@string/settings_subtitle" />
         </LinearLayout>
 
+        <TextView
+            android:id="@+id/languageButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_ghost"
+            android:clickable="true"
+            android:contentDescription="@string/lang_desc"
+            android:drawableEnd="@drawable/ic_chevron_down"
+            android:drawablePadding="4dp"
+            android:focusable="true"
+            android:gravity="center"
+            android:minHeight="44dp"
+            android:paddingHorizontal="10dp"
+            android:text="@string/lang_label"
+            android:textColor="@color/accent"
+            android:textSize="13sp" />
+
         <ImageView
             android:id="@+id/closeSettingsButton"
             android:layout_width="34dp"
@@ -217,7 +234,7 @@
                     android:layout_width="0dp"
                     android:layout_height="42dp"
                     android:layout_weight="1"
-                    android:text="原图" />
+                    android:text="@string/width_original" />
             </LinearLayout>
 
             <!-- 画质 -->

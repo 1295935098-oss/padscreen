@@ -65,7 +65,7 @@ def main():
     start_peer(1, "192.168.202.2")
     qa.restart()
     label=qa.node("wireStatus","192.168.202.2")["text"]
-    assert "USB 共享" in label
+    assert "USB 共享" in label or "USB tethering" in label
     assert "INFO 192.168.202.2" in log() and 'PAIRED' not in log()
     qa.snapshot("usb-discovery")
     print("PASS discovered simulated USB sharing with no forwarding and no PIN in discovery",flush=True)

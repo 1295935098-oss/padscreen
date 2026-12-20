@@ -22,15 +22,17 @@ object AddressParser {
             get() = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
     }
 
+    enum class Problem { EMPTY, INVALID, IPV6, PORT, MISSING_PORT }
+
     sealed class Result {
         data class Ok(val address: Address) : Result()
-        data class Invalid(val message: String) : Result()
+        data class Invalid(val problem: Problem) : Result()
     }
 
     fun parse(rawHost: String, rawPort: String): Result {
         val hostText = rawHost.trim()
         if (hostText.isEmpty()) {
-            return Result.Invalid("请输入 Windows 主机的 IP 或地址，例如 192.168.1.8。")
+            return Result.Invalid(Problem.EMPTY)
         }
 
         var text = hostText
@@ -38,7 +40,7 @@ object AddressParser {
         if (schemeIndex >= 0) text = text.substring(schemeIndex + 3)
         text = text.substringBefore('/').substringBefore('?').substringBefore('#').trim()
         if (text.isEmpty()) {
-            return Result.Invalid("地址格式不正确，请输入类似 192.168.1.8 的地址。")
+            return Result.Invalid(Problem.INVALID)
         }
 
         var host = text
@@ -47,55 +49,55 @@ object AddressParser {
         if (text.startsWith("[")) {
             val end = text.indexOf(']')
             if (end <= 1) {
-                return Result.Invalid("IPv6 地址格式不正确，请写成 [fe80::1]:8765。")
+                return Result.Invalid(Problem.IPV6)
             }
             host = text.substring(1, end)
             val rest = text.substring(end + 1)
             if (rest.isNotEmpty()) {
                 if (!rest.startsWith(":")) {
-                    return Result.Invalid("IPv6 地址格式不正确，请写成 [fe80::1]:8765。")
+                    return Result.Invalid(Problem.IPV6)
                 }
                 val parsed = rest.substring(1).toIntOrNull()
                 if (parsed == null || parsed !in 1..65535) {
-                    return Result.Invalid("端口必须是 1–65535 的数字。")
+                    return Result.Invalid(Problem.PORT)
                 }
                 embeddedPort = parsed
             }
             if (host.length > 45 || !IPV6_PATTERN.matches(host)) {
-                return Result.Invalid("IPv6 地址格式不正确，请写成 [fe80::1]:8765。")
+                return Result.Invalid(Problem.IPV6)
             }
         } else {
             val colon = text.lastIndexOf(':')
             if (colon >= 0) {
                 val portPart = text.substring(colon + 1)
                 if (portPart.isEmpty()) {
-                    return Result.Invalid("地址末尾的冒号后面缺少端口，例如 192.168.1.8:8765。")
+                    return Result.Invalid(Problem.MISSING_PORT)
                 }
                 if (portPart.all { it.isDigit() }) {
                     val parsed = portPart.toIntOrNull()
                     if (parsed == null || parsed !in 1..65535) {
-                        return Result.Invalid("端口必须是 1–65535 的数字。")
+                        return Result.Invalid(Problem.PORT)
                     }
                     embeddedPort = parsed
                     host = text.substring(0, colon)
                 } else {
-                    return Result.Invalid("IPv6 地址请用方括号包起来，例如 [fe80::1]:8765。")
+                    return Result.Invalid(Problem.IPV6)
                 }
             }
             if (host.isEmpty()) {
-                return Result.Invalid("请输入 Windows 主机的 IP 或地址。")
+                return Result.Invalid(Problem.EMPTY)
             }
             if (host.contains(':')) {
-                return Result.Invalid("IPv6 地址请用方括号包起来，例如 [fe80::1]:8765。")
+                return Result.Invalid(Problem.IPV6)
             }
             if (host.length > 253 || !HOST_PATTERN.matches(host)) {
-                return Result.Invalid("地址格式不正确，请输入类似 192.168.1.8 或 my-pc.local 的地址。")
+                return Result.Invalid(Problem.INVALID)
             }
         }
 
         val port = embeddedPort ?: parsePortField(rawPort)
         if (port == null) {
-            return Result.Invalid("端口必须是 1–65535 的数字，默认 8765。")
+            return Result.Invalid(Problem.PORT)
         }
         return Result.Ok(Address(host, port))
     }

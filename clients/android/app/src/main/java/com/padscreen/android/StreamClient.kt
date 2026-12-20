@@ -50,6 +50,10 @@ sealed class ConnectionState {
  * 所有对外状态字段与 [Listener] 回调都在主线程更新。
  */
 class StreamClient(private val appContext: Context) {
+    // The process-wide client survives Activity recreation on a locale change.
+    private val strings: Context
+        get() = androidx.core.content.ContextCompat.getContextForLanguage(appContext)
+
 
     interface Listener {
         fun onStateChanged(state: ConnectionState) {}
@@ -221,7 +225,7 @@ class StreamClient(private val appContext: Context) {
             val current = WiredDiscovery.rediscover(before)
             if (manualClose || !viewerVisible || wire !== before) return@launch
             if (current == null) {
-                scheduleReconnect(appContext.getString(R.string.wire_reconnect))
+                scheduleReconnect(strings.getString(R.string.wire_reconnect))
                 return@launch
             }
             wire = current
@@ -263,7 +267,7 @@ class StreamClient(private val appContext: Context) {
         val request = try {
             Request.Builder().url(url).build()
         } catch (e: Exception) {
-            handleSocketLost("连接地址无效：${e.message ?: "无法生成 WebSocket 地址"}")
+            handleSocketLost(strings.getString(R.string.error_socket_url))
             return false
         }
         lastFrameAt = SystemClock.uptimeMillis()
@@ -337,7 +341,7 @@ class StreamClient(private val appContext: Context) {
         if (ackPending) {
             ackPending = false
             mainHandler.removeCallbacks(ackTimeoutRunnable)
-            listener?.onSettingsAck(false, appContext.getString(R.string.error_settings_disconnected))
+            listener?.onSettingsAck(false, strings.getString(R.string.error_settings_disconnected))
         }
 
         // 第一次连接就失败（例如 PIN 错误）不自动重连，直接把原因交给连接页；
@@ -427,7 +431,7 @@ class StreamClient(private val appContext: Context) {
     private fun handleHello(root: JSONObject) {
         if (wire != null && (root.optInt("proto") != 1 ||
                 root.optString("platform") != "windows" || root.optString("codec") != "jpeg")) {
-            handleSocketLost(appContext.getString(R.string.wire_wrong_peer))
+            handleSocketLost(strings.getString(R.string.wire_wrong_peer))
             return
         }
         val hello = ProtocolParser.parseHello(root)
@@ -486,7 +490,7 @@ class StreamClient(private val appContext: Context) {
         }
         listener?.onSettingsAck(
             ack.ok,
-            ack.error ?: if (ack.ok) null else appContext.getString(R.string.error_settings_rejected)
+            ack.error ?: if (ack.ok) null else strings.getString(R.string.error_settings_rejected)
         )
     }
 
@@ -500,7 +504,7 @@ class StreamClient(private val appContext: Context) {
      */
     fun applySettings(draft: StreamSettings) {
         if (!isConnected) {
-            listener?.onSettingsAck(false, appContext.getString(R.string.error_settings_not_connected))
+            listener?.onSettingsAck(false, strings.getString(R.string.error_settings_not_connected))
             return
         }
         val normalized = StreamSettings(
@@ -586,7 +590,7 @@ class StreamClient(private val appContext: Context) {
     private val helloTimeoutRunnable = object : Runnable {
         override fun run() {
             if (manualClose || hasConnected) return
-            handleSocketLost(appContext.getString(R.string.error_connect_timeout))
+            handleSocketLost(strings.getString(R.string.error_connect_timeout))
         }
     }
 
@@ -605,7 +609,7 @@ class StreamClient(private val appContext: Context) {
             if (state is ConnectionState.Connected &&
                 SystemClock.uptimeMillis() - lastFrameAt > FRAME_STALL_MS
             ) {
-                handleSocketLost(appContext.getString(R.string.error_no_frames))
+                handleSocketLost(strings.getString(R.string.error_no_frames))
                 return
             }
             mainHandler.postDelayed(this, LIVENESS_INTERVAL_MS)
@@ -616,7 +620,7 @@ class StreamClient(private val appContext: Context) {
         override fun run() {
             if (!ackPending) return
             ackPending = false
-            listener?.onSettingsAck(false, appContext.getString(R.string.error_settings_timeout))
+            listener?.onSettingsAck(false, strings.getString(R.string.error_settings_timeout))
         }
     }
 
@@ -744,26 +748,26 @@ class StreamClient(private val appContext: Context) {
     private fun describeClose(code: Int, reason: String): String {
         val suffix = reason.trim().takeIf { it.isNotEmpty() }?.let { "（$it）" } ?: ""
         return when (code) {
-            1000 -> appContext.getString(R.string.error_closed_normal)
-            1001 -> appContext.getString(R.string.error_closed_going_away)
-            1008 -> appContext.getString(R.string.error_closed_policy)
-            1011 -> appContext.getString(R.string.error_closed_internal)
-            else -> appContext.getString(R.string.error_closed_code, code) + suffix
+            1000 -> strings.getString(R.string.error_closed_normal)
+            1001 -> strings.getString(R.string.error_closed_going_away)
+            1008 -> strings.getString(R.string.error_closed_policy)
+            1011 -> strings.getString(R.string.error_closed_internal)
+            else -> strings.getString(R.string.error_closed_code, code) + suffix
         }
     }
 
     private fun readableFailure(error: Throwable, response: Response?): String {
         val code = response?.code ?: 0
-        if (code == 401) return appContext.getString(R.string.error_pin_wrong)
-        if (code == 403) return appContext.getString(R.string.error_forbidden)
-        if (code == 404) return appContext.getString(R.string.error_not_found)
-        if (code in 500..599) return appContext.getString(R.string.error_server_error, code)
+        if (code == 401) return strings.getString(R.string.error_pin_wrong)
+        if (code == 403) return strings.getString(R.string.error_forbidden)
+        if (code == 404) return strings.getString(R.string.error_not_found)
+        if (code in 500..599) return strings.getString(R.string.error_server_error, code)
         return when (error) {
-            is ConnectException -> appContext.getString(R.string.error_connect_refused)
-            is SocketTimeoutException -> appContext.getString(R.string.error_timeout)
-            is UnknownHostException -> appContext.getString(R.string.error_unknown_host)
-            is SSLException -> appContext.getString(R.string.error_ssl)
-            else -> appContext.getString(
+            is ConnectException -> strings.getString(R.string.error_connect_refused)
+            is SocketTimeoutException -> strings.getString(R.string.error_timeout)
+            is UnknownHostException -> strings.getString(R.string.error_unknown_host)
+            is SSLException -> strings.getString(R.string.error_ssl)
+            else -> strings.getString(
                 R.string.error_connect_failed,
                 error.message ?: error.javaClass.simpleName
             )

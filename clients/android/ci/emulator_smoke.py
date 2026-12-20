@@ -158,7 +158,7 @@ def eventually(test, reason, timeout=22):
     raise AssertionError(f"{reason}. Port checks={checks}, attempts={attempts}, sessions={sessions}")
 
 
-def screen():
+def screen(by_text=False):
     try:
         xml = adb("exec-out", "uiautomator", "dump", "/dev/tty", timeout=12)
         i = xml.find("<hierarchy")
@@ -189,6 +189,9 @@ def screen():
                 bounds_tap(wait.attrib)
                 time.sleep(2)
                 return {}
+        if by_text:
+            return {a.get("text"): a.attrib for a in nodes
+                    if a.get("package") == PACKAGE and a.get("text")}
         return {a.get("resource-id","").split("/")[-1]:a for a in root.iter("node")
                 if a.get("package") == PACKAGE and a.get("resource-id","")}
     except (ET.ParseError, subprocess.TimeoutExpired):
@@ -212,6 +215,12 @@ def bounds_tap(a):
     x, y, x2, y2 = map(int, re.findall(r"\d+", a["bounds"]))
     assert x2 > x and y2 > y
     sh("input", "tap", (x+x2)//2, (y+y2)//2)
+
+
+def choose_language(label):
+    tap("languageButton")
+    choice = eventually(lambda: screen(by_text=True).get(label), "Missing language "+label)
+    bounds_tap(choice)
 
 
 def snapshot(name):
@@ -273,6 +282,15 @@ def main():
     print("System startup complete", flush=True)
     assert "Success" in adb("install","-r","signed.apk",timeout=90)
     restart()
+    node("wireTab", "USB cable")
+    tap("manualTab")
+    choose_language("简体中文")
+    assert node("manualTab","手动")["selected"] == "true"
+    restart()
+    node("wireTab","USB 有线")
+    choose_language("English")
+    node("manualTab","Manual")
+    print("PASS locale change preserves the chosen tab and survives cold start", flush=True)
     assert node("wireTab")["selected"] == "true"
     assert node("rememberWire")["checked"] == "true"
     snapshot("01-usb")
@@ -303,6 +321,19 @@ def main():
     eventually(lambda: sessions == 1, "manual first pairing")
     verify_frame("05-first")
     print("PASS four-digit pairing and actual frame pixels", flush=True)
+    sh("input","tap","414","896")
+    tap("settingsButton")
+    tap("btnFps45")
+    choose_language("简体中文")
+    node("applySettingsButton", "应用")
+    assert node("btnFps45")["selected"] == "true"
+    choose_language("English")
+    node("applySettingsButton", "Apply")
+    assert node("btnFps45")["selected"] == "true"
+    tap("closeSettingsButton")
+    verify_frame("05-language")
+    assert sessions == 1, "Changing language interrupted the active session"
+    print("PASS draft settings, video and transport preserved in both languages", flush=True)
     usb(False)
     close_streams()
     time.sleep(3.5)

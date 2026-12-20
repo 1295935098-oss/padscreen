@@ -2,6 +2,7 @@ package com.padscreen.android
 
 import android.content.Intent
 import android.os.Build
+import androidx.activity.viewModels
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -60,6 +61,7 @@ class StreamActivity : AppCompatActivity(), StreamClient.Listener {
 
     private val handler = Handler(Looper.getMainLooper())
     private var chromeVisible = true
+    private val rotationDraft by viewModels<StreamDraft>()
     private var settingsSheet: SettingsSheet? = null
     private var exiting = false
 
@@ -143,6 +145,15 @@ class StreamActivity : AppCompatActivity(), StreamClient.Listener {
         updateHeader()
         showChrome()
         bindState()
+        rotationDraft.pending?.let { draft ->
+            rotationDraft.pending = null
+            if (client.isConnected) openSettings(draft)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        rotationDraft.pending = settingsSheet?.takeIf { it.isShowing }?.snapshot()
+        super.onSaveInstanceState(outState)
     }
 
     override fun onStart() {
@@ -287,10 +298,10 @@ class StreamActivity : AppCompatActivity(), StreamClient.Listener {
 
     // ---------------------------------------------------------------- 设置弹窗
 
-    private fun openSettings() {
+    private fun openSettings(restored: StreamSettings? = null) {
         showChrome()
         if (settingsSheet?.isShowing == true) return
-        val sheet = SettingsSheet(this, client, prefs) {
+        val sheet = SettingsSheet(this, client, prefs, restored) {
             settingsSheet = null
             showChrome()
         }
@@ -394,7 +405,7 @@ class StreamActivity : AppCompatActivity(), StreamClient.Listener {
 
     private fun updateHeader() {
         val host = client.serverName.ifBlank { getString(R.string.stream_host_fallback) }
-        tvHost.text = client.wire?.let { it.label() + " · " + host } ?: host
+        tvHost.text = client.wire?.let { it.label(this@StreamActivity) + " · " + host } ?: host
         updateResolution()
         updateStats(client.stats)
     }

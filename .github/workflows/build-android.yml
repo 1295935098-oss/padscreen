@@ -3,12 +3,17 @@ name: Build Android APK
 "on":
   workflow_dispatch:
     inputs:
+      language_test:
+        description: 'Exercise the current build in both languages with a disposable emulator-only signature'
+        required: false
+        type: boolean
+        default: false
       signed_sha256:
         description: 'Leave blank to build, or pass the published APK SHA-256 for emulator verification'
         required: false
         type: string
       signed_source:
-        description: 'Optional tag commit to compare with this checkout (defaults to v1.0.14)'
+        description: 'Optional tag commit to compare with this checkout (defaults to v1.0.15)'
         required: false
         type: string
       simulated_tether:
@@ -23,7 +28,7 @@ permissions:
 jobs:
   build:
     if: inputs.signed_sha256 == ''
-    name: Test and build PadScreen Android v11
+    name: Test and build PadScreen Android v15
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -175,7 +180,7 @@ jobs:
               total += int(root.get('tests'))
               for case in root.findall('testcase'):
                   print('PASS', case.get('name'))
-          assert total >= 13, total
+          assert total >= 15, total
           print(f'Passed {total} Android unit tests')
           PY
 
@@ -198,7 +203,7 @@ jobs:
           "$tools/zipalign" -c -P 16 4 "$APK"
           "$tools/aapt" dump badging "$APK" > badging.txt
           head -n 8 badging.txt
-          grep -Fq "package: name='com.padscreen.android' versionCode='11' versionName='1.0.11'" badging.txt
+          grep -Fq "package: name='com.padscreen.android' versionCode='15' versionName='1.0.15'" badging.txt
           grep -Fq "sdkVersion:'26'" badging.txt
           grep -Fq "targetSdkVersion:'35'" badging.txt
           if grep -q 'application-debuggable' badging.txt; then exit 1; fi
@@ -206,22 +211,25 @@ jobs:
       - name: Upload unsigned release APK for offline signing
         uses: actions/upload-artifact@v4
         with:
-          name: PadScreen-1.0.11-Android-unsigned
+          name: PadScreen-1.0.15-Android-unsigned
           path: clients/android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
 
   signed-qa:
-    name: Verify the signed APK on a disposable Android emulator
-    if: inputs.signed_sha256 != ''
+    name: Check connection and languages on a disposable Android emulator
+    needs: build
+    if: >-
+      !cancelled() && (inputs.signed_sha256 != '' ||
+        (inputs.language_test && needs.build.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       ANDROID_SERIAL: emulator-5554
       LANG: C.UTF-8
       CHECK_TETHER: ${{ inputs.simulated_tether }}
-      RELEASE_TAG: v1.0.14
+      RELEASE_TAG: v1.0.15
     steps:
       - uses: actions/checkout@v5
         with:
@@ -231,7 +239,26 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Download the unsigned app for UI tests only
+        if: inputs.signed_sha256 == ''
+        uses: actions/download-artifact@v4
+        with:
+          name: PadScreen-1.0.15-Android-unsigned
+          path: emulator-input
+      - name: Prepare an isolated test copy without the release key
+        if: inputs.signed_sha256 == ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [ ! -x "$tools/apksigner" ]; then "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"; fi
+          key="$RUNNER_TEMP/emulator-only.p12"
+          export QA_PASS="$(openssl rand -hex 24)"
+          keytool -genkeypair -alias qa -keyalg RSA -keysize 2048 -validity 2 -keystore "$key" -storetype PKCS12 -storepass:env QA_PASS -dname "CN=PadScreen disposable UI tests"
+          "$tools/apksigner" sign --ks "$key" --ks-pass env:QA_PASS --out signed.apk emulator-input/app-release-unsigned.apk
+          "$tools/apksigner" verify signed.apk
       - name: Confirm the published APK, app sources and release certificate
+        if: inputs.signed_sha256 != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -249,7 +276,7 @@ jobs:
           done
           echo "Verified Android sources against $RELEASE_TAG ($tagged)"
           test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p "PadScreen-1.0.11-Android.apk" -O signed.apk
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p "PadScreen-1.0.15-Android.apk" -O signed.apk
           echo "$SHA  signed.apk" | sha256sum -c -
           tools="$ANDROID_HOME/build-tools/35.0.0"
           if [ ! -x "$tools/apksigner" ]; then "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"; fi
@@ -257,8 +284,10 @@ jobs:
           grep -Fq 'c5520e9ccb16b5667653a7b908b1a81921763bc0bfce21ea1b51e9efc28bd7d5' signature-check.txt
           "$tools/zipalign" -c -P 16 4 signed.apk
           "$tools/aapt" dump badging signed.apk > badging.txt
-          grep -Fq "package: name='com.padscreen.android' versionCode='11' versionName='1.0.11'" badging.txt
+          grep -Fq "package: name='com.padscreen.android' versionCode='15' versionName='1.0.15'" badging.txt
           if grep -q 'application-debuggable' badging.txt; then exit 1; fi
+      - name: Prepare emulator picture fixtures
+        run: |
           javac -d . clients/android/ci/TestPicture.java
           java -Djava.awt.headless=true TestPicture
       - name: Boot the disposable Android emulator

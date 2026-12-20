@@ -84,5 +84,4 @@ data class WiredTarget(val host: String, val port: Int, val link: UsbLink?) {
         require(port in 1..65535)
         require(if (link == null) host == "127.0.0.1" else link.containsPeer(host))
     }
-    fun label(): String = if (mode == WiredMode.ADB) "USB · ADB" else "USB 共享"
 }
