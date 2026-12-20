@@ -2,6 +2,8 @@
 
 用 iPad、安卓平板或手机扩展 Windows 桌面。可以把文档、聊天窗口拖到另一块屏幕，也可以镜像主屏，用触摸操作电脑。
 
+**[PadScreen for Windows 官网](https://padscreen-windows.6cba6949.nip.io/)**　·　[分平台下载](https://padscreen-windows.6cba6949.nip.io/#downloads)　·　[安装与连接指南](https://padscreen-windows.6cba6949.nip.io/guides/install/)　·　[问题反馈](https://padscreen-windows.6cba6949.nip.io/#feedback)
+
 **[下载三端合集　ZIP](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.14/PadScreen-1.0.14-All.zip)**　·　[正式版 1.0.14](https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.14)　·　[所有版本](https://github.com/1295935098-oss/padscreen/releases)　·　[SHA-256 校验值](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.14/SHA256SUMS.txt)
 
 ## 下载
