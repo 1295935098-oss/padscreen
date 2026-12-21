@@ -6,7 +6,9 @@ dotnet build "$PSScriptRoot/PadScreen.Tests.csproj" -c Release --no-restore -p:S
 if($LASTEXITCODE){ throw 'Trust test build failed' }
 New-Item -ItemType Directory -Path $usb | Out-Null
 New-Item -ItemType File -Path "$usb/fixture-only" | Out-Null
-& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:exe "/out:$usb/iproxy.exe" "$PSScriptRoot/fixtures/TrustBridge.cs"
+$exe = Join-Path $usb 'iproxy.exe'
+$source = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'fixtures\TrustBridge.cs')).Path
+& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:exe "/out:$exe" $source
 if($LASTEXITCODE){ throw 'Bridge build failed' }
 & "$folder/PadScreen.Tests.exe"
 if($LASTEXITCODE){ throw 'USB recovery regression' }
