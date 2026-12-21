@@ -4,6 +4,7 @@ using System.Reflection;
 using PadScreen;
 class Test {
  static void Main(){
+ GpuRouteTests.Run();
 
  using var capture=new CaptureEngine();
  var server=new WebServer(capture,null);
