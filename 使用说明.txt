@@ -1,11 +1,15 @@
 ﻿PadScreen  |  Windows · iPad · Android
-正式版 1.0.15    简体中文 / English (see below)
+测试版 1.0.16 Beta 1    33 个语言选项 / 33 language options (English guide below)
+
+测试版，可能不稳定。为更多电脑优化了 iPad USB 直连。适配 AMD 和 Intel 的核显与独立显卡，以及 NVIDIA 独立显卡。
+部分显卡或驱动可能出现黑屏、卡顿或断连。遇到问题可先在 Windows 使用 --jpeg 兼容模式。
+稳定版 https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.15
 
 先解压整个压缩包。电脑端必装，平板或手机只需选对应的一个安装包。
-若只下载了 Windows 版，可从正式版页面获取移动端安装包。
-https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.15
+若只下载了 Windows 版，可从测试版页面获取移动端安装包。
+https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.16-beta1
 语言切换位于 Windows 窗口顶部，iPad、安卓和浏览器可在连接页或投屏设置中切换。
-首次跟随系统，可在各设备上单独选简体中文或 English。
+默认跟随系统，每台设备都可以从 33 个语言选项中单独选择。部分译文由机器翻译。
 请使用支持数据传输的 USB 线。仅支持充电的线无法传送画面。
 
 01  Windows 电脑
@@ -17,14 +21,14 @@ https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.15
 02  iPad 连接   |   iPadOS 15 或更高版本
 
     iPad 的 IPA 未签名，必须先自签再安装。包内不含签名证书。
-    用数据线连接电脑，解锁 iPad，按提示信任电脑，打开 PadScreen。
+    同时更新电脑和 iPad。用数据线连接，解锁 iPad，按提示信任电脑。保持 PadScreen 打开，等待自动连接。
     看到电脑显示“USB 已连接”即可。未自动连接时，选择“USB 数据线直连”。
     若 Windows 无法识别 iPad，请检查 Apple Devices 或 iTunes 提供的苹果移动设备驱动。
     iPad 直连无需开启 USB 网络共享。
 
 03  安卓连接   |   Android 8.0 或更高版本
 
-    在安卓设备上安装正式签名的 APK。旧调试版若提示签名冲突，请记好设置后卸载旧版再安装。
+    在安卓设备上安装已签名的测试版 APK。旧调试版若提示签名冲突，请记好设置后卸载旧版再安装。
     无需开启 USB 调试。使用数据线连接时，需要在安卓系统设置中开启“USB 网络共享”。
     打开 PadScreen 的“USB 有线”页，输入电脑显示的 4 位 PIN，点“一键有线连接”。
     仅在自己的电脑上勾选“记住有线 PIN，插线后自动连接”。部分设备拔线后需要重新开启共享。
@@ -50,9 +54,11 @@ https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.15
     请仅在可信的电脑和网络上使用，局域网传输未加密。不要公开 PIN 或映射端口到公网。
 
 ----------------------------------------------------------
-PadScreen 1.0.15  |  English quick start
+PadScreen 1.0.16-beta1  |  English quick start
+Beta build. Some graphics drivers may cause stuttering or a black screen.
+Use PadScreen.exe --jpeg or return to the stable version at https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.15
 
-Choose System, 简体中文 or English on each device. Use the language menu in the
+Follow your device or choose from 33 language options. Some translations are automatic. Use the language menu in the
 Windows header. On iPad, Android and the web, use the connection screen or
 stream settings. The browser saves your choice for the current address.
 
@@ -65,7 +71,7 @@ stream settings. The browser saves your choice for the current address.
    iPad / iPhone (iOS 15+)
    You must sign the unsigned IPA before installing it. No certificate is included.
    Install Apple Devices or iTunes on Windows for the Apple mobile device driver.
-   Use a data cable, unlock the device, trust the PC and open PadScreen.
+   Update both devices. Use a data cable, unlock the device, tap Trust and keep PadScreen open while it reconnects.
    Select direct USB if needed. This mode does not require tethering.
 
    Android (8.0+)
@@ -87,4 +93,4 @@ stream settings. The browser saves your choice for the current address.
    streaming width limit and the source display keeps its current resolution.
 
 Downloads and source
-https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.15
+https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.16-beta1

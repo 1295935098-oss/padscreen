@@ -1,10 +1,14 @@
-# PadScreen · Windows 副屏
+# PadScreen · Windows 副屏 · 1.0.16 Beta 1
+
+> **测试版，可能不稳定。** 为更多电脑优化了 iPad USB 直连。适配 AMD 和 Intel 的核显与独立显卡，以及 NVIDIA 独立显卡。部分显卡或驱动可能出现黑屏、卡顿或断连。遇到问题可先在 Windows 使用 --jpeg 兼容模式。 [返回稳定版 1.0.15](https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.15)
+
+> **Beta software.** GPU compatibility varies by driver. If the display stutters or goes black, run `PadScreen.exe --jpeg` or use [1.0.15](https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.15).
 
 用 iPad、安卓平板或手机扩展 Windows 桌面。可以把文档、聊天窗口拖到另一块屏幕，也可以镜像主屏，用触摸操作电脑。
 
 **[PadScreen for Windows 官网](https://padscreen.chxstudio.com/)**　·　[分平台下载](https://padscreen.chxstudio.com/#downloads)　·　[安装与连接指南](https://padscreen.chxstudio.com/guides/install/)　·　[问题反馈](https://padscreen.chxstudio.com/feedback/)
 
-**[下载三端合集　ZIP](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.15/PadScreen-1.0.15-All.zip)**　·　[正式版 1.0.15](https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.15)　·　[所有版本](https://github.com/1295935098-oss/padscreen/releases)　·　[SHA-256 校验值](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.15/SHA256SUMS.txt)
+**[下载三端合集　ZIP](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16-beta1/PadScreen-1.0.16-beta1-All.zip)**　·　[测试版 1.0.16 Beta 1](https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.16-beta1)　·　[所有版本](https://github.com/1295935098-oss/padscreen/releases)　·　[SHA-256 校验值](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16-beta1/SHA256SUMS.txt)
 
 ## 下载
 
@@ -12,16 +16,29 @@
 
 | 设备 | 下载 | 使用条件 |
 | --- | --- | --- |
-| Windows x64 | [1.0.15 · ZIP](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.15/PadScreen-1.0.15-Windows-x64.zip) | 完整解压，运行 `PadScreen.exe`，保留 DLL 和子文件夹 |
-| iPad / iPhone | [1.0.15 · 未签名 IPA](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.15/PadScreen-1.0.15-iPad-unsigned.ipa) | iPadOS / iOS 15 及以上，**必须自行签名安装** |
-| Android | [1.0.15 · 已签名 APK](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.15/PadScreen-1.0.15-Android.apk) | Android 8.0 及以上，有线连接**需要 USB 网络共享，无需 USB 调试** |
+| Windows x64 | [1.0.16-beta1 · 安装版](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16-beta1/PadScreen-1.0.16-beta1-Setup-x64.exe) | 选择安装目录并创建快捷方式，更新前退出旧版本 |
+| Windows x64 | [1.0.16-beta1 · ZIP](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16-beta1/PadScreen-1.0.16-beta1-Windows-x64.zip) | 完整解压，运行 `PadScreen.exe`，保留 DLL 和子文件夹 |
+| iPad / iPhone | [1.0.16-beta1 · 未签名 IPA](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16-beta1/PadScreen-1.0.16-beta1-iPad-unsigned.ipa) | iPadOS / iOS 15 及以上，**必须自行签名安装** |
+| Android | [1.0.16-beta1 · 已签名 APK](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16-beta1/PadScreen-1.0.16-beta1-Android.apk) | Android 8.0 及以上，有线连接**需要 USB 网络共享，无需 USB 调试** |
 | 浏览器 | 直接打开电脑端显示的地址 | 设备与电脑在同一可信局域网，无需安装客户端 |
 
-安卓正式包沿用上版签名。若旧调试版提示签名冲突，请先记好连接设置，卸载旧版再安装。iPad 包不含签名证书。
+安卓测试包沿用上版签名。若旧调试版提示签名冲突，请先记好连接设置，卸载旧版再安装。iPad 包不含签名证书。
+
+## 显卡兼容性测试
+
+仅在一台支持 H.264 的 iPad 通过 USB 直连时尝试硬件编码。AMD 优先使用 AMF。Intel、NVIDIA 和无法启动 AMF 的 AMD 设备按采集屏幕所属的显卡查找 Windows Media Foundation 硬件编码器。请查看 [显卡测试说明](docs/gpu-beta1.md)。
+
+## iPad 首次 USB 连接
+
+请同时更新电脑和 iPad。解锁 iPad，在系统提示中点「信任」，然后让 PadScreen 保持在前台。应用回到前台时会恢复空闲监听，电脑在连续握手失败后会重建 USB 转发。若仍未连接，点「USB 数据线直连」重试，并确认 Apple Devices 能识别 iPad。
 
 ## 切换语言 · Language
 
-首次启动跟随系统。每台设备都可以单独切换「跟随系统」「简体中文」或「English」。选择会保存在本机，浏览器按当前网址保存。切换语言不会替你应用尚未确认的投屏设置。
+首次启动跟随系统。Windows、iPad、安卓、浏览器投屏和官网提供 33 个语言选项，可手动切换。部分文本由机器翻译，缺少译文时显示英文。选择会保存在本机，浏览器按当前网址保存。切换语言不会替你应用尚未确认的投屏设置。
+
+Follow your device or choose one of 33 language options. Some translations are machine-generated. Missing translations fall back to English.
+
+简体中文 · English · 繁體中文 · العربية · বাংলা · Čeština · Dansk · Deutsch · Ελληνικά · Español · فارسی · Suomi · Français · עברית · हिन्दी · Magyar · Bahasa Indonesia · Italiano · 日本語 · 한국어 · Bahasa Melayu · Nederlands · Polski · Português (Portugal) · Português (Brasil) · Română · Русский · Svenska · ไทย · Filipino · Türkçe · Українська · Tiếng Việt
 
 | 客户端 | 切换位置 | Where to switch |
 | --- | --- | --- |
@@ -30,7 +47,7 @@
 | Android | 连接页或投屏设置中的语言按钮 | Tap the current language on the connection screen or in stream settings. |
 | 浏览器 / Web | 连接页或投屏设置。更新电脑端后重新加载网页 | Update the Windows app, reload the page and use the language menu on the connection screen or in settings. |
 
-**English quick start** — Extract the entire Windows x64 package. Exit any older copy from the system tray and run `PadScreen.exe`. Use a trusted local network and keep your PIN private. Open the URL shown on the PC in a browser, or use one of the native apps. [The iPad IPA](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.15/PadScreen-1.0.15-iPad-unsigned.ipa) requires signing before installation. For direct iPad USB, unlock the device and trust the PC. [The Android APK](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.15/PadScreen-1.0.15-Android.apk) is signed. For a wired connection, enable USB tethering. USB debugging is unnecessary. The iPad low-latency USB preset now uses 60 FPS and quality 60. Choose **Use**, then **Apply settings**.
+**English quick start** — Extract the entire Windows x64 package. Exit any older copy from the system tray and run `PadScreen.exe`. Use a trusted local network and keep your PIN private. Open the URL shown on the PC in a browser, or use one of the native apps. [The iPad IPA](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16-beta1/PadScreen-1.0.16-beta1-iPad-unsigned.ipa) requires signing before installation. For direct iPad USB, unlock the device and trust the PC. [The Android APK](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16-beta1/PadScreen-1.0.16-beta1-Android.apk) is signed. For a wired connection, enable USB tethering. USB debugging is unnecessary. The iPad low-latency USB preset now uses 60 FPS and quality 60. Choose **Use**, then **Apply settings**.
 
 ## 三步连接
 
@@ -43,7 +60,7 @@
 
 ## 画质与延迟
 
-- 在 60 Hz 设备上，建议先试 **60 FPS、画质 60**。iPad 的「USB 低延迟预设」点「填入」后还需点「应用设置」。支持 AMD AMF 的电脑与单台兼容的 iPad 可使用 USB H.264 硬件编码，其他模式可使用 JPEG。
+- 在 60 Hz 设备上，建议先试 **60 FPS、画质 60**。iPad 的「USB 低延迟预设」点「填入」后还需点「应用设置」。支持 AMD AMF 或 Windows Media Foundation 硬件编码的电脑与单台兼容的 iPad 可使用 USB H.264 硬件编码，其他模式可使用 JPEG。
 - **选了 2560，为什么还显示 1920？** 推流宽度是上限。先检查 Windows 所选源屏的实际分辨率，再核对 iPad 显示的「实际收到的画面」。如果虚拟屏驱动拒绝切换，先在 Windows「显示设置」里选择该副屏支持的分辨率。镜像模式不会把 1920 宽的主屏变成 2560。
 - Windows 发送帧数与平板实际显示帧数可能不同。静止桌面会减少重复发送。120 FPS 需要源屏、接收屏和整条传输链路都能跟上。帧率和延迟取决于画面、硬件、驱动和连接状态。[iPad 低延迟设置与诊断](docs/usb-v15.md)
 
@@ -74,7 +91,7 @@
 
 可用 `python tests/LanguageResources.py` 核对移动端语言资源。装有 Edge 和 `playwright-core` 的电脑还可用 `node tests/WebLanguageTests.cjs` 测试浏览器切换、草稿保留和连接状态。测试使用模拟的电脑端，无需运行投屏服务。
 
-要复现本次版本，请使用 [v1.0.15 源码](https://github.com/1295935098-oss/padscreen/tree/v1.0.15)。Windows 本地构建可用 `scripts/build-windows.ps1`，需要 .NET 8 SDK。要包含 AMD 硬件编码，请按工作流先编译 `PadScreen.Amf.dll`，在仓库根目录放入该 DLL 和配套的 `AMD-AMF-LICENSE.txt`，或直接使用上述 Windows 工作流。
+要复现本次版本，请使用 [v1.0.16-beta1 源码](https://github.com/1295935098-oss/padscreen/tree/v1.0.16-beta1)。Windows 本地构建可用 `scripts/build-windows.ps1`，需要 .NET 8 SDK。要包含 AMD 硬件编码，请按工作流先编译 `PadScreen.Amf.dll`，在仓库根目录放入两个编码 DLL（PadScreen.Amf.dll 和 PadScreen.Mf.dll）以及配套的 `AMD-AMF-LICENSE.txt`，或直接使用上述 Windows 工作流。
 
 [通信协议](docs/protocol.md) · [第三方组件及源码](docs/third-party.md) · [项目许可 MIT](LICENSE)
 
