@@ -56,7 +56,7 @@ class SettingsSheet(
 
     init {
         setContentView(R.layout.dialog_settings)
-        findViewById<TextView>(R.id.languageButton).bindLanguagePicker()
+        findViewById<TextView>(R.id.languageButton).bindLanguagePicker(activity)
         window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window?.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         window?.setDimAmount(0.6f)

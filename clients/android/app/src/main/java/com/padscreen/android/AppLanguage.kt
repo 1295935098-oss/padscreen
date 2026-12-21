@@ -17,7 +17,7 @@ class StreamDraft : ViewModel() {
     var pending: StreamSettings? = null
 }
 
-fun TextView.bindLanguagePicker() {
+fun TextView.bindLanguagePicker(owner: Context = context) {
     setOnClickListener {
         val tag = AppCompatDelegate.getApplicationLocales().get(0)?.toLanguageTag().orEmpty()
         val choices = listOf("", "zh-Hans", "en", "zh-Hant", "ar", "bn", "cs", "da", "de", "el", "es", "fa", "fi", "fr", "he", "hi", "hu", "id", "it", "ja", "ko", "ms", "nl", "pl", "pt", "pt-BR", "ro", "ru", "sv", "th", "fil", "tr", "uk", "vi")
@@ -63,9 +63,11 @@ fun TextView.bindLanguagePicker() {
             "Türkçe",
             "Українська",
             "Tiếng Việt")
-        val picker = AlertDialog.Builder(context)
+        // The settings sheet has a bottom-aligned window. Anchor this list
+        // to the activity instead, with room for system bars on both edges.
+        val picker = AlertDialog.Builder(owner)
             .setTitle(R.string.language)
-            .setSingleChoiceItems(labels, current) { dialog, index ->
+            .setSingleChoiceItems(labels, -1) { dialog, index ->
                 dialog.dismiss()
                 if (index != current) {
                     AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(choices[index]))
@@ -73,11 +75,12 @@ fun TextView.bindLanguagePicker() {
             }
             .setNegativeButton(R.string.display_pick_cancel, null)
             .show()
-        // Keep the automatic choice and the original languages accessible
-        // above the current selection. Android otherwise hides them above the fold.
-        picker.listView?.let { list ->
-            list.post { if (picker.isShowing) list.setSelectionFromTop((current - 3).coerceAtLeast(0), 0) }
-        }
+        val metrics = owner.resources.displayMetrics
+        val height = minOf((metrics.heightPixels * .76f).toInt(), (548 * metrics.density).toInt())
+        picker.window?.setLayout(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, height)
+        val list = picker.listView
+        list.setItemChecked(current, true)
+        list.setSelectionFromTop((current - 3).coerceAtLeast(0), 0)
     }
 }
 

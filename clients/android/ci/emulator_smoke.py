@@ -239,6 +239,7 @@ def choose_language(label):
                    for i, name in enumerate(names) if name in visible and
                    visible[name].get("class","").endswith("CheckedTextView")]
         if row and row.get("class","").endswith("CheckedTextView"):
+            print("Picker target", label, row["bounds"], "selected", [k for k in names if k in visible and visible[k].get("checked")=="true"], flush=True)
             return row
         if len(options) > 1:
             x = sum(options[0][1][::2]) // 2
@@ -252,6 +253,8 @@ def choose_language(label):
             print("Visible language rows", [n for n in names if n in visible], flush=True)
     choice = eventually(find_option, "Missing language "+label, timeout=36)
     bounds_tap(choice)
+    time.sleep(.8)
+    print("Application locale",sh("cmd","locale","get-app-locales",PACKAGE).strip()[:110], flush=True)
 
 
 def snapshot(name):
