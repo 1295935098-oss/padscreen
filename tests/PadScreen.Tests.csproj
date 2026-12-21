@@ -12,6 +12,7 @@
     <Scenario Condition="'$(Scenario)' == ''">Protocol</Scenario>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../src/PadScreen.Windows/Locales.json" LogicalName="PadScreen.Locales.json" />
     <PackageReference Include="SharpDX" Version="4.2.0" />
     <PackageReference Include="SharpDX.Direct3D11" Version="4.2.0" />
     <PackageReference Include="SharpDX.D3DCompiler" Version="4.2.0" />

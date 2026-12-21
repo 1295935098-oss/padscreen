@@ -109,7 +109,6 @@ public sealed class UsbTransport : IDisposable
             if (_iproxy == null)
             {
                 SetStatus("USB 代理启动失败，请检查 usb/iproxy.exe 与 Apple Mobile Device Service");
-                return;
             }
 
             int run = ++_runId;
@@ -187,8 +186,7 @@ public sealed class UsbTransport : IDisposable
             if (_statsTimer != null) { _statsTimer.Dispose(); _statsTimer = null; }
             Disconnect();
             try { _queueSignal.Set(); } catch { }
-            try { if (_iproxy != null && !_iproxy.HasExited) _iproxy.Kill(true); } catch { }
-            _iproxy = null;
+            CloseProxy();
             try { _connectThread?.Join(1200); } catch { }
             try { _senderThread?.Join(1200); } catch { }
             try { _readerThread?.Join(800); } catch { }
@@ -196,8 +194,28 @@ public sealed class UsbTransport : IDisposable
         }
     }
 
+    // Called only under _lifecycle. Never stop another application's iproxy.
+    private bool CloseProxy()
+    {
+        if (_iproxy == null) return true;
+        try
+        {
+            if (!_iproxy.HasExited)
+            {
+                _iproxy.Kill();
+                if (!_iproxy.WaitForExit(600)) return false;
+            }
+            _iproxy.Dispose();
+            _iproxy = null;
+            return true;
+        }
+        catch { return false; }
+    }
+
     private void ConnectLoop(int run)
     {
+        int attempts = 0, backoff = 4000;
+        long nextRenewal = Environment.TickCount64 + backoff;
         while (_running && run == _runId)
         {
             if (_connected)
@@ -205,19 +223,39 @@ public sealed class UsbTransport : IDisposable
                 Thread.Sleep(300);
                 continue;
             }
-            if (_iproxy == null || _iproxy.HasExited)
+            // During pairing a proxy can keep accepting localhost sockets
+            // without ever forwarding usb_ready. Reopen it after repeated
+            // failed handshakes, backing off while no tablet is attached.
+            bool replaced = false;
+            if (!Monitor.TryEnter(_lifecycle))
             {
-                SetStatus("USB 代理已退出，正在重启…");
-                _iproxy = StartIproxy();
-                if (_iproxy == null)
-                {
-                    _running = false;
-                    SetStatus("USB 代理未运行：请确认已安装 Apple Mobile Device Service（iTunes/Apple Devices）");
-                    break;
-                }
-                Thread.Sleep(1500);
+                Thread.Sleep(50);
                 continue;
             }
+            try
+            {
+                if (!_running || run != _runId) return;
+                if (_connected) continue;
+                bool stale = attempts >= 3 && Environment.TickCount64 >= nextRenewal;
+                if (_iproxy == null || _iproxy.HasExited || stale)
+                {
+                    if (CloseProxy()) _iproxy = StartIproxy();
+                    replaced = true;
+                    attempts = 0;
+                    backoff = Math.Min(backoff * 2, 60000);
+                    nextRenewal = Environment.TickCount64 + backoff;
+                }
+            }
+            finally { Monitor.Exit(_lifecycle); }
+            if (replaced)
+            {
+                if (_iproxy == null && _running && run == _runId)
+                    SetStatus("USB 代理未运行：请确认已安装 Apple Mobile Device Service（iTunes/Apple Devices）");
+                int wait = _iproxy == null ? backoff : 500;
+                for (int ms = 0; ms < wait && _running && run == _runId; ms += 100) Thread.Sleep(100);
+                continue;
+            }
+            ++attempts;
             TcpClient client = new TcpClient();
             int generation = -1;
             try
@@ -249,6 +287,9 @@ public sealed class UsbTransport : IDisposable
                     Thread.Sleep(800);
                     continue;
                 }
+                attempts = 0;
+                backoff = 4000;
+                nextRenewal = Environment.TickCount64 + backoff;
                 string hello = _server.BuildHelloJson("ios", "usb");
                 lock (_statsGate)
                 {

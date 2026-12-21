@@ -18,8 +18,11 @@ class Test
             && saved.TargetFps == 60 && saved.MaxWidth == 2560 && saved.Quality == 60, "Settings round trip");
         Check(JsonSerializer.Deserialize<AppSettings>("{}").Language == "system", "Older settings");
         Check(UiLanguage.Resolve("system", "zh-Hans-CN") == "zh"
-            && UiLanguage.Resolve("system", "zh-TW") == "zh"
-            && UiLanguage.Resolve("system", "fr-FR") == "en"
+            && UiLanguage.Resolve("system", "zh-TW") == "zh-Hant"
+            && UiLanguage.Resolve("system", "fr-FR") == "fr"
+            && UiLanguage.Resolve("system", "pt_BR") == "pt-BR"
+            && UiLanguage.Resolve("ja", "en") == "ja"
+            && UiLanguage.Resolve("system", "xx-YY") == "en"
             && UiLanguage.Resolve("unknown", "zh-CN") == "zh"
             && UiLanguage.Resolve(null, "en-US") == "en"
             && UiLanguage.Resolve("zh", "en-US") == "zh"
@@ -84,6 +87,15 @@ class Test
                     && Field<Label>("_usbHint").Text == (zh ? "USB 未连接" : "USB disconnected")
                     && tray.ContextMenuStrip.Items[3].Text == (zh ? "退出" : "Exit") && tray.Text == form.Text,
                     "Static and dynamic UI captions");
+            }
+            Check(picker.Items.Count() == 34, "33 locales plus system");
+            for (var i = 3; i < UiLanguage.Choices.Length; i++)
+            {
+                picker.SelectedIndex = i;
+                Check(AppSettings.ReadLanguage() == UiLanguage.Choices[i] && changes == 0
+                    && capture.Quality == 60 && display.SelectedIndex == 1
+                    && !string.IsNullOrEmpty(UiLanguage.T("跟随系统")), "Preserve settings in " + UiLanguage.Choices[i]);
+                if (UiLanguage.Choices[i] == "ja") Check(UiLanguage.T("语言") == "言語" || UiLanguage.T("跟随系统").Contains("システム"), "Japanese controls");
             }
             saved.Quality = 77;
             picker.SelectedIndex = 0;

@@ -55,7 +55,7 @@ jobs:
           node tests/LatencyPageTests.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($case in 'Display','Protocol','Language') {
-            dotnet build tests/PadScreen.Tests.csproj -c Release -p:Scenario=$case -p:Version=1.0.15
+            dotnet build tests/PadScreen.Tests.csproj -c Release -p:Scenario=$case -p:Version=1.0.16
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             dotnet tests/bin/Release/net8.0-windows/win-x64/PadScreen.Tests.dll
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -69,7 +69,7 @@ jobs:
       - name: Upload the Windows build
         uses: actions/upload-artifact@v4
         with:
-          name: PadScreen-v15-win-x64
+          name: PadScreen-v16-win-x64
           path: ${{ steps.bundle.outputs.artifact_dir }}
           if-no-files-found: error
           compression-level: 0

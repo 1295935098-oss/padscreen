@@ -11,8 +11,8 @@
     <ApplicationIcon>Assets\padscreen.ico</ApplicationIcon>
     <AssemblyName>PadScreen</AssemblyName>
     <RootNamespace>PadScreen</RootNamespace>
-    <Version>1.0.15</Version>
-    <FileVersion>1.0.15.0</FileVersion>
+    <Version>1.0.16</Version>
+    <FileVersion>1.0.16.0</FileVersion>
     <Product>PadScreen</Product>
     <Description>PadScreen · Windows 副屏 / Second display for Windows</Description>
     <Company>PadScreen</Company>
@@ -27,6 +27,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Locales.json" LogicalName="PadScreen.Locales.json" />
     <PackageReference Include="SharpDX" Version="4.2.0" />
     <PackageReference Include="SharpDX.Direct3D11" Version="4.2.0" />
     <PackageReference Include="SharpDX.D3DCompiler" Version="4.2.0" />

@@ -163,8 +163,8 @@ public sealed class MainForm : Form
         UiLanguage.Set(_settings.Language);
         foreach (var update in _captions) update();
         _tray.Text = Text;
-        _languageCombo.SetItems(new[] { T("跟随系统"), "简体中文", "English" },
-            _settings.Language switch { "zh" => 1, "en" => 2, _ => 0 });
+        _languageCombo.SetItems(UiLanguage.Menu(),
+            Array.IndexOf(UiLanguage.Choices, UiLanguage.Normalize(_settings.Language)));
         _languageCombo.AccessibleDescription = _languageCombo.SelectedItem;
         // SetItems does not raise SelectedIndexChanged. Repaint the same
         // display list without rescanning, restarting capture or sending JSON.
@@ -176,10 +176,7 @@ public sealed class MainForm : Form
 
     private void ChangeLanguage()
     {
-        _settings.Language = _languageCombo.SelectedIndex switch
-        {
-            1 => "zh", 2 => "en", _ => UiLanguage.SystemDefault
-        };
+        _settings.Language = UiLanguage.Choices[Math.Max(0, _languageCombo.SelectedIndex)];
         _settings.Save();
         ApplyLanguage();
         UpdateUrl();
@@ -204,7 +201,7 @@ public sealed class MainForm : Form
     private void BuildUi()
     {
         SuspendLayout();
-        Text = "PadScreen v15 · 全平台副屏";
+        Text = "PadScreen v16 · 全平台副屏";
         BackColor = Palette.Bg;
         ForeColor = Palette.Text;
         Font = new Font("Microsoft YaHei UI", 9F);
@@ -262,7 +259,7 @@ public sealed class MainForm : Form
         _tray = new NotifyIcon
         {
             Icon = Icon ?? SystemIcons.Application,
-            Text = "PadScreen v15 · 全平台副屏",
+            Text = "PadScreen v16 · 全平台副屏",
             ContextMenuStrip = menu
         };
         _tray.DoubleClick += delegate { RestoreFromTray(); };
@@ -324,7 +321,7 @@ public sealed class MainForm : Form
         };
         var version = new Label
         {
-            Text = "v15 · 低延迟",
+            Text = "v16 · 低延迟",
             Font = new Font("Microsoft YaHei UI", 8F),
             ForeColor = Palette.Dim,
             AutoSize = true,

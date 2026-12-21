@@ -6,27 +6,59 @@ namespace PadScreen;
 internal static class UiLanguage
 {
     internal const string SystemDefault = "system";
-    internal static string Normalize(string choice) => choice is "zh" or "en" ? choice : SystemDefault;
+    internal static readonly string[] Choices =
+    {
+        SystemDefault, "zh", "en", "zh-Hant", "ar", "bn", "cs", "da", "de", "el", "es", "fa", "fi", "fr", "he", "hi", "hu", "id", "it", "ja", "ko", "ms", "nl", "pl", "pt", "pt-BR", "ro", "ru", "sv", "th", "fil", "tr", "uk", "vi"
+    };
+    private static readonly string[] Names =
+    {
+        "简体中文", "English", "繁體中文", "العربية", "বাংলা", "Čeština", "Dansk", "Deutsch", "Ελληνικά", "Español", "فارسی", "Suomi", "Français", "עברית", "हिन्दी", "Magyar", "Bahasa Indonesia", "Italiano", "日本語", "한국어", "Bahasa Melayu", "Nederlands", "Polski", "Português (Portugal)", "Português (Brasil)", "Română", "Русский", "Svenska", "ไทย", "Filipino", "Türkçe", "Українська", "Tiếng Việt"
+    };
+
+    internal static IEnumerable<string> Menu() => Names.Prepend(T("跟随系统"));
+    internal static string Normalize(string choice) =>
+        Array.IndexOf(Choices, choice) >= 0 ? choice : SystemDefault;
 
     internal static string Resolve(string choice, string system)
     {
         if (Normalize(choice) != SystemDefault) return choice;
-        return system?.Split('-', '_')[0].Equals("zh", StringComparison.OrdinalIgnoreCase) == true
-            ? "zh" : "en";
+        var parts = (system ?? "").ToLowerInvariant().Split('-', '_');
+        string root = parts[0];
+        if (root == "zh")
+            return !parts.Contains("hans") && parts.Any(p => p is "hant" or "tw" or "hk" or "mo")
+                ? "zh-Hant" : "zh";
+        if (root == "pt" && parts.Contains("br")) return "pt-BR";
+        root = root switch { "iw" => "he", "in" => "id", "tl" => "fil", _ => root };
+        return Normalize(root) == SystemDefault ? "en" : root;
     }
 
-    private static volatile bool _english = Resolve(SystemDefault, CultureInfo.CurrentUICulture.Name) == "en";
+    private static readonly Lazy<Dictionary<string, Dictionary<string, string>>> Locales = new(() =>
+    {
+        using var stream = typeof(UiLanguage).Assembly.GetManifestResourceStream("PadScreen.Locales.json");
+        return System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(stream);
+    });
+    private static volatile string _current = Resolve(SystemDefault, CultureInfo.CurrentUICulture.Name);
 
     internal static void Set(string choice) =>
-        _english = Resolve(choice, CultureInfo.CurrentUICulture.Name) == "en";
+        _current = Resolve(choice, CultureInfo.CurrentUICulture.Name);
 
-    internal static string DeviceCount(int n) =>
-        _english ? (n == 1 ? "1 device" : n + " devices") : n + " 台设备";
+    internal static string DeviceCount(int n) => _current switch
+    {
+        "zh" => n + " 台设备",
+        "en" => n == 1 ? "1 device" : n + " devices",
+        _ => T("__devices") + " · " + n
+    };
 
     internal static bool HasCaption(string text) => !string.IsNullOrEmpty(text) && English.ContainsKey(text);
 
-    internal static string T(string text) =>
-        _english && text != null && English.TryGetValue(text, out var value) ? value : text;
+    internal static string T(string text)
+    {
+        var code = _current;
+        if (code == "zh" || text == null) return text;
+        if (code != "en" && Locales.Value.TryGetValue(code, out var map)
+                         && map.TryGetValue(text, out var localized)) return localized;
+        return English.TryGetValue(text, out var value) ? value : text;
+    }
 
     // Never translate device names, URLs or text supplied by a driver.
     internal static string MonitorLabel(MonitorInfo screen)
@@ -45,13 +77,13 @@ internal static class UiLanguage
     {
         ["PadScreen 仍在运行"] = "PadScreen is still running",
         ["服务没有停止，平板/手机依然可以连接。双击托盘图标恢复窗口。"] = "Devices can still connect. Double-click the tray icon to bring back the window.",
-        ["PadScreen v15 · 全平台副屏"] = "PadScreen v15 · Second display for Windows",
+        ["PadScreen v16 · 全平台副屏"] = "PadScreen v16 · Second display for Windows",
         ["打开 PadScreen"] = "Open PadScreen",
         ["复制连接地址"] = "Copy connection link",
         ["退出"] = "Exit",
         ["把平板变成 Windows 的第二块屏"] = "Use your tablet as a second display for Windows",
         ["服务启动中"] = "Starting",
-        ["v15 · 低延迟"] = "v15 · Low latency",
+        ["v16 · 低延迟"] = "v16 · Low latency",
         ["正在启动服务…"] = "Starting the server…",
         ["0 台设备 · 0 FPS · 0 Mbps"] = "0 devices · 0 FPS · 0 Mbps",
         ["连接平板 / 手机"] = "Connect a tablet or phone",

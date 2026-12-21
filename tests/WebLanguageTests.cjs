@@ -33,6 +33,14 @@ async function run() {
     assert.equal(await page.inputValue('#qualityRange'),'60');
     assert.equal(await gui('qualityVal'),'60');
     assert.equal(await lang(), 'en', 'Follow the browser language on an unsaved device');
+    assert.equal(await page.locator('#language option').count(),34);
+    for (const tag of ['ja','ar','es','pt-BR','zh-Hant','de']) {
+      await page.selectOption('#language',tag);
+      assert.equal(await lang(),tag);
+      assert.equal(await page.inputValue('#settingsLanguage'),tag);
+      assert.equal(await page.locator('#connectScreen').getAttribute('dir'),tag==='ar'?'rtl':'ltr');
+    }
+    await page.selectOption('#language','system');
     assert.match(await gui('connectBtn'), /Connect/);
     assert.match(await page.locator('#pin').getAttribute('aria-label'), /PIN/);
     await shot('desktop-en');
@@ -84,7 +92,7 @@ async function run() {
       Object.defineProperty(window,'localStorage',{get(){throw new Error('disabled');}});
     });
     await page.reload();
-    assert.match(await lang(),/^zh/);
+    assert.equal(await lang(),'zh-Hant');
     await page.selectOption('#language','en');
     assert.equal(await lang(),'en');
     assert.deepEqual(errors,[]);
