@@ -36,7 +36,7 @@ jobs:
           if errorlevel 1 exit /b 1
           cl /nologo /EHsc /std:c++17 /O2 /MT /DNDEBUG /LD /Iamd-sdk\amf\public\include src\PadScreen.Amf\Encoder.cpp ole32.lib /link /out:PadScreen.Amf.dll
           if errorlevel 1 exit /b 1
-          cl /nologo /EHsc /std:c++17 /O2 /MT /DNDEBUG /LD src\PadScreen.Mf\Encoder.cpp mfplat.lib mfuuid.lib mf.lib wmcodecdspuuid.lib ole32.lib oleaut32.lib dxgi.lib d3d11.lib /link /out:PadScreen.Mf.dll
+          cl /nologo /EHsc /std:c++17 /O2 /MT /DNDEBUG /LD src\PadScreen.Mf\Encoder.cpp mfplat.lib mfuuid.lib mf.lib strmiids.lib wmcodecdspuuid.lib ole32.lib oleaut32.lib dxgi.lib d3d11.lib /link /out:PadScreen.Mf.dll
           if errorlevel 1 exit /b 1
 
       - name: Setup .NET 8
@@ -71,7 +71,7 @@ jobs:
       - name: Upload the Windows build
         uses: actions/upload-artifact@v4
         with:
-          name: PadScreen-v16-win-x64
+          name: PadScreen-v16-beta1-win-x64
           path: ${{ steps.bundle.outputs.artifact_dir }}
           if-no-files-found: error
           compression-level: 0

@@ -149,7 +149,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         catch { Reset(); return false; }
     }
 
-    private bool TryInit(MonitorInfo monitor)
+    private bool TryInit(MonitorInfo monitor, bool forVideo = false)
     {
         if (_initFailed) return false;
         try
@@ -168,7 +168,10 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                         if (!string.Equals(desc.DeviceName, monitor.DeviceName, StringComparison.OrdinalIgnoreCase)) continue;
                         if (desc.Rotation != DisplayModeRotation.Identity && desc.Rotation != DisplayModeRotation.Unspecified)
                             throw new NotSupportedException(UiLanguage.T("旋转屏使用 GDI 保持方向正确"));
-                        _device = new Device(adapter, DeviceCreationFlags.BgraSupport);
+                        var flags = DeviceCreationFlags.BgraSupport;
+                        if (forVideo && adapter.Description.VendorId is 0x8086 or 0x10de)
+                            flags |= DeviceCreationFlags.VideoSupport;
+                        _device = new Device(adapter, flags);
                         _context = _device.ImmediateContext;
                         using var output1 = output.QueryInterface<Output1>();
                         _duplication = output1.DuplicateOutput(_device);
@@ -230,29 +233,22 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     private readonly RawRect[] _dirty = new RawRect[128];
     private readonly OutputDuplicateMoveRectangle[] _moves = new OutputDuplicateMoveRectangle[128];
     private int _dirtyCount;
-    internal Texture2D VideoFrame => _videoFrame;
+    private bool _scaledVideo;
+    internal Texture2D VideoFrame => _scaledVideo ? _scaled : _videoFrame;
     internal long SourceTick { get; private set; }
     internal bool HasVideoFrame { get; private set; }
     internal bool? SeparatePointer { get; private set; }
 
-    internal AmfEncoder StartVideo(MonitorInfo monitor, int width, int height, int fps, int quality)
+    internal GpuEncoder StartVideo(MonitorInfo monitor, int width, int height, int fps, int quality)
     {
         Reset();
         _initFailed = false;
-        if (!TryInit(monitor)) throw new InvalidOperationException("DXGI init");
-        using var dxgi = _device.QueryInterface<SharpDX.DXGI.Device>();
-        using var adapter = dxgi.Adapter;
-        if (adapter.Description.VendorId != 0x1002) throw new NotSupportedException("Not AMD");
-        _videoFrame = new Texture2D(_device, new Texture2DDescription {
-            Width = width, Height = height, MipLevels = 1, ArraySize = 1,
-            Format = Format.B8G8R8A8_UNorm, SampleDescription = new SampleDescription(1, 0),
-            Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource
-        });
-        return new AmfEncoder(_device, width, height, fps, quality);
+        if (!TryInit(monitor, true)) throw new InvalidOperationException("DXGI init");
+        return new GpuEncoder(_device, width, height, fps, quality);
     }
 
     // Retain a GPU-owned clean frame for static desktop refreshes. Release
-    // each duplication surface once, before waiting for AMF or USB.
+    // each duplication surface once, before waiting for encoding or USB.
     internal bool CaptureVideo(int width, int height, int waitMs, bool inspectDamage, out double copyMs, out double ageMs)
     {
         SourceTick = 0;
@@ -281,6 +277,11 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             if (desc.Format != Format.B8G8R8A8_UNorm) throw new NotSupportedException("DXGI BGRA");
             if (desc.Width == width && desc.Height == height)
             {
+                _videoFrame ??= new Texture2D(_device, new Texture2DDescription {
+                    Width = width, Height = height, MipLevels = 1, ArraySize = 1,
+                    Format = Format.B8G8R8A8_UNorm, SampleDescription = new SampleDescription(1, 0),
+                    Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget
+                });
                 if (inspectDamage && info.TotalMetadataBufferSize is > 0 and <= 2048)
                 {
                     try
@@ -298,15 +299,18 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                 // The surface owned by this session already contains the last
                 // desktop. With complete dirty metadata and no moves, a single
                 // GPU region copy preserves its exact current contents.
-                if (HasVideoFrame && TryDamageBounds(width, height, out var region))
+                if (HasVideoFrame && !_scaledVideo && TryDamageBounds(width, height, out var region))
                     _context.CopySubresourceRegion(source, 0, region, _videoFrame, 0, region.Left, region.Top, 0);
                 else
                     _context.CopyResource(source, _videoFrame);
+                _scaledVideo = false;
             }
             else
             {
                 Scale(source, width, height);
-                _context.CopyResource(_scaled, _videoFrame);
+                // The scaler already owns a BGRA texture. Read it in place and
+                // avoid an extra full-frame copy on both discrete and UMA GPUs.
+                _scaledVideo = true;
             }
             copyMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             HasVideoFrame = true;
@@ -355,7 +359,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         if (_stagingFrame == null || _frameW < area.Width || _frameH < area.Height)
             EnsureStaging((area.Width + 63) & ~63, (area.Height + 15) & ~15);
         var box = new ResourceRegion(area.Left, area.Top, 0, area.Right, area.Bottom, 1);
-        _context.CopySubresourceRegion(_videoFrame, 0, box, _stagingFrame, 0, 0, 0, 0);
+        _context.CopySubresourceRegion(VideoFrame, 0, box, _stagingFrame, 0, 0, 0, 0);
         // Submit the small staging copy before the CPU needs its result.
         // Keep this explicit flush off the full-frame video path.
         _context.Flush();
@@ -408,6 +412,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     public void Reset()
     {
         HasVideoFrame = false;
+        _scaledVideo = false;
         SeparatePointer = null;
         _videoFrame?.Dispose();
         _videoFrame = null;

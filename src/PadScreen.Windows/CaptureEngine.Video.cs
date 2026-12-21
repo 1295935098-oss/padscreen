@@ -11,7 +11,7 @@ public sealed partial class CaptureEngine
     private static readonly bool AllowPatches =
         !Environment.GetCommandLineArgs().Contains("--avc-only", StringComparer.OrdinalIgnoreCase);
     private VideoConfig? _videoConfig, _failedConfig;
-    private AmfEncoder _hardware;
+    private GpuEncoder _hardware;
     private DeltaRegion _delta;
     private int _patches;
     private PatchPacer _patchPacer;
@@ -42,7 +42,7 @@ public sealed partial class CaptureEngine
         VideoActive = false;
     }
 
-    // The capture thread owns D3D11, AMF and their lifetime. In this mode
+    // The capture thread owns D3D11 and the hardware encoder. In this mode
     // no full-frame CPU map, JPEG worker queue or frame reordering.
     private bool StreamVideo(MonitorInfo monitor, int requested, FramePacer pacer)
     {
@@ -61,7 +61,7 @@ public sealed partial class CaptureEngine
             VideoError = "";
         }
         if (!AllowHardware || peer == null || !peer.Enabled || Volatile.Read(ref _clients) != 1 ||
-            !AmfEncoder.Supported(w, h, fps) || !_recovery.Ready(Environment.TickCount64))
+            !GpuEncoder.Supported(w, h, fps) || !_recovery.Ready(Environment.TickCount64))
         {
             EndVideo();
             return false;
@@ -80,7 +80,7 @@ public sealed partial class CaptureEngine
                 _patchPacer = default;
                 _cadence = default;
                 _rateControl = default;
-                _bitrateFloor = Math.Min(_hardware.RequestedBitrate, AmfEncoder.TargetBits(w, h, fps, AppSettings.DefaultQuality));
+                _bitrateFloor = Math.Min(_hardware.RequestedBitrate, GpuEncoder.TargetBits(w, h, fps, AppSettings.DefaultQuality));
                 peer.TakeFeedback();
                 _fullFrameCost = 0;
                 _startedAt = Environment.TickCount64;
@@ -158,7 +158,7 @@ public sealed partial class CaptureEngine
             CurrentWidth = w;
             CurrentHeight = h;
             CurrentEncodeMs = encode;
-            EncoderName = "AMF-H264";
+            EncoderName = _hardware.Name;
             Backend = "DXGI";
             if (patch) ++_patches;
             if (!changed) ++_repeats;

@@ -163,9 +163,9 @@ class Test {
   if (!retry.Ready(now+13000)) throw new Exception("A healthy run did not reset the retry interval");
   retry.Failed(now+13500,transient:false);
   if (retry.Ready(now+10000000))throw new Exception("Repeated initialization of an unsupported device");
-  try { AmfEncoder.CheckOutput(-999); throw new Exception("Ignored output timeout"); }
+  try { GpuEncoder.CheckOutput(-999); throw new Exception("Ignored output timeout"); }
   catch (TimeoutException) {}
-  try { AmfEncoder.CheckOutput(-901); throw new Exception("Ignored AMF failure"); }
+  try { GpuEncoder.CheckOutput(-901); throw new Exception("Ignored AMF failure"); }
   catch (InvalidOperationException) {}
   Console.WriteLine("AMF output timeout, bounded retry and permanent failure rules passed");
  }
@@ -339,9 +339,9 @@ class Test {
  if(!p.Pack().SequenceEqual(new byte[]{1,128,0,128,0,3,51}) ||
     UsbPointer.Position(new Rectangle(0,0,2560,1600),2560,100,32,1).Style!=0)
      throw new Exception("Pointer normalization or off-screen cursor");
- if (!AmfEncoder.Supported(2560,1600,60) || AmfEncoder.Supported(2560,1599,60) ||
-     AmfEncoder.Supported(4096,4096,60) || AmfEncoder.TargetBits(2560,1600,60,66)!=39321600 ||
-     AmfEncoder.TargetBits(2560,1600,60,AppSettings.DefaultQuality)!=33894150)
+ if (!GpuEncoder.Supported(2560,1600,60) || GpuEncoder.Supported(2560,1599,60) ||
+     GpuEncoder.Supported(4096,4096,60) || GpuEncoder.TargetBits(2560,1600,60,66)!=39321600 ||
+     GpuEncoder.TargetBits(2560,1600,60,AppSettings.DefaultQuality)!=33894150)
      throw new Exception("AVC dimensions/bitrate");
  foreach(string caps in new[]{"""{"t":"not_usb_ready"}""", """{"t":"usb_ready","avc":1}""",
  """{"t":"usb_ready","avc":2,"frameAck":true}""", """{"t":"usb_ready","avc":1,"frameAck":true}""",

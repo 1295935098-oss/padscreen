@@ -43,6 +43,13 @@ if (Test-Path -LiteralPath $amf) {
     Write-Warning 'No AMF bridge. This local build uses the JPEG compatibility path.'
 }
 
+$mf = Join-Path $root 'PadScreen.Mf.dll'
+if (Test-Path -LiteralPath $mf) {
+    Copy-Item -LiteralPath $mf -Destination $out
+} elseif ($RequireAmf) {
+    throw 'Missing PadScreen.Mf.dll'
+}
+
 $usb = Join-Path $out 'usb'
 $vdd = Join-Path $out 'vdd'
 New-Item -ItemType Directory -Path $usb,$vdd | Out-Null

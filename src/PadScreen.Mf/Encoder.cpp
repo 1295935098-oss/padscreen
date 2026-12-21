@@ -8,6 +8,7 @@
 #include <mfidl.h>
 #include <mftransform.h>
 #include <mferror.h>
+#include <strmif.h>
 #include <codecapi.h>
 #include <wrl/client.h>
 #include <algorithm>

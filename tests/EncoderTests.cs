@@ -29,7 +29,7 @@ class Test
             return new Texture2D(device, new Texture2DDescription {
                 Width = width, Height = height, MipLevels = 1, ArraySize = 1,
                 Format = Format.B8G8R8A8_UNorm, SampleDescription = new SharpDX.DXGI.SampleDescription(1, 0),
-                Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource
+                Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget
             }, new SharpDX.DataRectangle(bits.Scan0, bits.Stride));
         }
         finally { bitmap.UnlockBits(bits); }
@@ -45,7 +45,8 @@ class Test
         var frames = Enumerable.Range(0, 8).Select(i => Image(device, width, height, i)).ToArray();
         try
         {
-            using var encoder = new AmfEncoder(device, width, height, 60, 66);
+            using var encoder = new GpuEncoder(device, width, height, 60, 66);
+            Console.WriteLine("Hardware encoder " + encoder.Name);
             var elapsed = new List<double>();
             int bytes = 0, count = args.Length > 1 ? int.Parse(args[1]) : 160;
             using var fixture = args.Length > 0 && args[0] != "-" ? File.Create(args[0]) : null;

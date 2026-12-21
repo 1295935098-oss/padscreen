@@ -201,7 +201,7 @@ public sealed class MainForm : Form
     private void BuildUi()
     {
         SuspendLayout();
-        Text = "PadScreen v16 · 全平台副屏";
+        Text = "PadScreen v16 测试版 · 全平台副屏";
         BackColor = Palette.Bg;
         ForeColor = Palette.Text;
         Font = new Font("Microsoft YaHei UI", 9F);
@@ -259,7 +259,7 @@ public sealed class MainForm : Form
         _tray = new NotifyIcon
         {
             Icon = Icon ?? SystemIcons.Application,
-            Text = "PadScreen v16 · 全平台副屏",
+            Text = "PadScreen v16 测试版 · 全平台副屏",
             ContextMenuStrip = menu
         };
         _tray.DoubleClick += delegate { RestoreFromTray(); };
@@ -321,7 +321,7 @@ public sealed class MainForm : Form
         };
         var version = new Label
         {
-            Text = "v16 · 低延迟",
+            Text = "v16 测试版 · 可能不稳定",
             Font = new Font("Microsoft YaHei UI", 8F),
             ForeColor = Palette.Dim,
             AutoSize = true,

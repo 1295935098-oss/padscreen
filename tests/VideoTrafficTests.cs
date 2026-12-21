@@ -69,7 +69,7 @@ internal sealed class GeneratedFeed : IDisposable
     {
         info = default; resource = null;
         if (Interlocked.Exchange(ref TimeoutOnce, 0) != 0)
-            AmfEncoder.CheckOutput(-999);
+            GpuEncoder.CheckOutput(-999);
         if (_start == 0) _start = Stopwatch.GetTimestamp();
         if (StaticScene && _index > 0) { Thread.Sleep(wait); return DXGI.ResultCode.WaitTimeout; }
         long target = _start + _index * Stopwatch.Frequency / EventHz;
@@ -111,7 +111,7 @@ class Test
         bool pressure = args.Contains("pressure");
         bool delayReceipts = pressure;
         long nextFeedback = 1000;
-        int maxBits = AmfEncoder.TargetBits(2560,1600,limit,quality), minBits = maxBits;
+        int maxBits = GpuEncoder.TargetBits(2560,1600,limit,quality), minBits = maxBits;
         int lastBits = 0;
         bool expectPatch = patch && !args.Contains("--avc-only") && !expectJPEG;
         int patches = 0, sampledPatches = 0;
@@ -201,7 +201,7 @@ class Test
                         delayReceipts = false;
                     if (!args.Contains("autoRecover")) engine.AdaptiveQuality = false;
                     }
-                    var hw = (AmfEncoder)typeof(CaptureEngine).GetField("_hardware", flags).GetValue(engine);
+                    var hw = (GpuEncoder)typeof(CaptureEngine).GetField("_hardware", flags).GetValue(engine);
                     if (hw == null || msg.kind != 3 || (n > 1 && msg.key))
                         throw new Exception("Rate adjustment restarted the stream or broke its reference chain");
                     lastBits = hw.Bitrate;
@@ -228,7 +228,7 @@ class Test
             Console.WriteLine($"codec={engine.EncoderName} patches={sampledPatches} cooldowns={cooldowns} frames={counted} fps={1000*gaps.Count/gaps.Sum():F2} gap95={P(gaps,.95):F2} gap99={P(gaps,.99):F2} over25ms={gaps.Count(g=>g>25)} enc50={P(encodes,.5):F2} enc95={P(encodes,.95):F2} acquireToLocal50={P(delays,.5):F2} acquireToLocal95={P(delays,.95):F2} mbps={sum*8e-6/seconds:F2} merged={GeneratedFeed.Missed} jpegReplaced={replaced} drops={usb.DroppedFrames}");
             if (engine.CurrentWidth != 2560 || engine.CurrentHeight != 1600 || engine.Quality != quality) throw new Exception("Format changed");
             if (pressure) {
-                if (minBits >= maxBits || minBits < AmfEncoder.TargetBits(2560,1600,limit,60) || lastBits != maxBits)
+                if (minBits >= maxBits || minBits < GpuEncoder.TargetBits(2560,1600,limit,60) || lastBits != maxBits)
                     throw new Exception($"Dynamic rate did not respond: {maxBits} -> {minBits} -> {lastBits}");
                 Console.WriteLine($"Live AMF target {maxBits} -> {minBits} -> {lastBits}, no extra IDR, original dimensions and quality");
             if (args.Contains("autoRecover")) {
@@ -242,7 +242,7 @@ class Test
         if (film && Math.Abs(1000*gaps.Count/gaps.Sum()-30) > 1)
             throw new Exception("30 FPS input dropped or duplicated on a 60 Hz source");
             if (requested > 60 && (!engine.Timing.Contains($"effectiveFps={limit} ") ||
-                !engine.Timing.Contains($"bps={AmfEncoder.TargetBits(2560,1600,limit,quality)} ")))
+                !engine.Timing.Contains($"bps={GpuEncoder.TargetBits(2560,1600,limit,quality)} ")))
                 throw new Exception("Encoder did not negotiate the effective screen rate");
             if (!expectPatch && sampledPatches != 0) throw new Exception("Unexpected patch");
             if (expectPatch && sampledPatches < counted * 0.80) throw new Exception("Dirty region path unused");
