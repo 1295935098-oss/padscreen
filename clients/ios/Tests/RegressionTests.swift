@@ -300,6 +300,53 @@ final class RegressionTests: XCTestCase {
 
     // Run the real USB server, client, JPEG decoding, frame delivery and
     // confirmation exchange against a mock Windows peer on simulator loopback.
+    // A system trust prompt can interrupt the foreground scene without taking
+    // it to the background. Model a listener lost during that interruption.
+    @MainActor func testUSBRecoversAfterForegroundTrustWithoutRelaunch() throws {
+        let port = UInt16.random(in: 25000...42000)
+        let server = USBStreamServer(port: port)
+        let client = StreamClient(usbServer: server)
+        var subs = Set<AnyCancellable>()
+        defer { client.disconnect(); subs.removeAll() }
+        let ready = expectation(description: "listening before pairing")
+        client.$usbStatus.filter { $0.contains("已就绪") }.prefix(1)
+            .sink { _ in ready.fulfill() }.store(in: &subs)
+        client.startUSB(automatic: true)
+        wait(for: [ready], timeout: 5)
+        let lost = expectation(description: "listener interrupted")
+        client.$usbStatus.filter { $0 == "USB 已停止" }.prefix(1)
+            .sink { _ in lost.fulfill() }.store(in: &subs)
+        server.stop()
+        wait(for: [lost], timeout: 3)
+        XCTAssertFalse(client.state.isConnected)
+
+        let again = expectation(description: "ready after trust without entering background")
+        client.$usbStatus.filter { $0.contains("已就绪") }.prefix(1)
+            .sink { _ in again.fulfill() }.store(in: &subs)
+        client.resumeAfterBackground()
+        wait(for: [again], timeout: 5)
+        guard client.usbStatus.contains("已就绪") else { return }
+        let peer = NWConnection(host: "127.0.0.1", port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)), using: .tcp)
+        defer { peer.cancel() }
+        let paired = expectation(description: "paired through a real loopback connection")
+        client.$state.filter { $0.isConnected }.prefix(1)
+            .sink { _ in paired.fulfill() }.store(in: &subs)
+        peer.start(queue: .main)
+        wait(for: [paired], timeout: 5)
+        let lostStream = expectation(description: "foregrounding must leave a connected stream alone")
+        lostStream.isInverted = true
+        let watch = client.$state.filter { !$0.isConnected }.sink { _ in lostStream.fulfill() }
+        client.resumeAfterBackground()
+        wait(for: [lostStream], timeout: 0.6)
+        watch.cancel()
+        client.disconnect()
+        let noRestart = expectation(description: "respect manual disconnection")
+        noRestart.isInverted = true
+        client.$usbStatus.filter { $0.contains("已就绪") }.sink { _ in noRestart.fulfill() }.store(in: &subs)
+        client.resumeAfterBackground()
+        wait(for: [noRestart], timeout: 0.6)
+    }
+
     @MainActor func testUSBEndToEnd() throws {
         let port = UInt16.random(in: 25000...42000)
         let server = USBStreamServer(port:port)
