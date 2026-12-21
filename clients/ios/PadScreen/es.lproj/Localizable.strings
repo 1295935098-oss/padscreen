@@ -2,10 +2,10 @@
 "把平板变成 Windows 的第二块屏" = "Convierta su iPad en una segunda pantalla de Windows";
 "USB 数据线直连" = "Conexión directa USB";
 "Windows 局域网地址" = "Dirección de Windows en su red";
-"4 位 PIN" = "4- Digit PIN";
+"4 位 PIN" = "PIN de 4 dígitos";
 "Windows 窗口里显示的 4 位数字" = "Introduzca el PIN mostrado en su PC";
 "上次使用：%@" = "Última usada: %@";
-"填入" = "Uso";
+"填入" = "Usar";
 "正在连接…" = "Conectando...";
 "连接 Windows" = "Conectar · Windows";
 "在 Windows 上打开 PadScreen，地址和 PIN 会显示在窗口里。" = "Abra PadScreen en su PC para encontrar su dirección y PIN.";

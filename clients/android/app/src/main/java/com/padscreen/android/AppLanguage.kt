@@ -63,7 +63,7 @@ fun TextView.bindLanguagePicker() {
             "Türkçe",
             "Українська",
             "Tiếng Việt")
-        AlertDialog.Builder(context)
+        val picker = AlertDialog.Builder(context)
             .setTitle(R.string.language)
             .setSingleChoiceItems(labels, current) { dialog, index ->
                 dialog.dismiss()
@@ -73,6 +73,11 @@ fun TextView.bindLanguagePicker() {
             }
             .setNegativeButton(R.string.display_pick_cancel, null)
             .show()
+        // Keep the automatic choice and the original languages accessible
+        // above the current selection. Android otherwise hides them above the fold.
+        picker.listView?.let { list ->
+            list.post { if (picker.isShowing) list.setSelectionFromTop((current - 3).coerceAtLeast(0), 0) }
+        }
     }
 }
 

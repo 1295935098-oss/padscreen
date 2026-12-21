@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">"PadScreen"</string>
+    <string name="app_name">PadScreen Beta</string>
     <string name="brand_subtitle">"Δεύτερη εμφάνιση"</string>
     <string name="connect_card_title">"Σύνδεση · Windows"</string>
     <string name="tab_usb">"Καλώδιο USB"</string>

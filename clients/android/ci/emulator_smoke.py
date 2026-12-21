@@ -155,6 +155,11 @@ def eventually(test, reason, timeout=22):
         if match:
             return match
         time.sleep(.35)
+    visible = screen()
+    print("Visible IDs on failure", sorted(visible.keys())[:45], flush=True)
+    for name in ("languageButton", "applySettingsButton", "btnFps45"):
+        if name in visible:
+            print(name, visible[name].get("text"), visible[name].get("bounds"), flush=True)
     raise AssertionError(f"{reason}. Port checks={checks}, attempts={attempts}, sessions={sessions}")
 
 
@@ -225,7 +230,7 @@ def choose_language(label):
     names = ["简体中文","English","繁體中文","العربية","বাংলা","Čeština","Dansk","Deutsch",
              "Ελληνικά","Español","فارسی","Suomi","Français","עברית","हिन्दी","Magyar",
              "Bahasa Indonesia","Italiano","日本語","한국어","Bahasa Melayu","Nederlands",
-             "Polski","Português","Português (Brasil)","Română","Русский","Svenska",
+            "Polski","Português (Portugal)","Português (Brasil)","Română","Русский","Svenska",
              "ไทย","Filipino","Türkçe","Українська","Tiếng Việt"]
     def find_option():
         visible = screen(by_text=True)
@@ -241,7 +246,8 @@ def choose_language(label):
             if names.index(label) > options[-1][0]:
                 top, bottom = bottom, top
             print("Scroll language list from visible rows",options[0][0],options[-1][0],"to",label,flush=True)
-            sh("input","swipe",x,top,x,bottom,440)
+            sh("input","swipe",x,top,x,bottom,700)
+            time.sleep(.7)
         elif visible:
             print("Visible language rows", [n for n in names if n in visible], flush=True)
     choice = eventually(find_option, "Missing language "+label, timeout=36)
