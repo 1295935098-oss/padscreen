@@ -31,6 +31,27 @@ def android_strings(folder):
 
 
 class LanguageResources(unittest.TestCase):
+    def test_locale_catalog_and_format_arguments(self):
+        tags=set("zh-Hans zh-Hant en ar bn cs da de el es fa fi fr he hi hu id it ja ko ms nl pl pt pt-BR ro ru sv th fil tr uk vi".split())
+        xml=ET.parse(RES/'xml/locales_config.xml')
+        self.assertEqual({node.get('{http://schemas.android.com/apk/res/android}name') for node in xml.findall('locale')},tags)
+        fmt=r'%(?:\d+\$)?[-.\d]*l{0,2}[dsf@]'
+        for name in ('Localizable.strings','InfoPlist.strings'):
+            original=apple_strings(IOS/'en.lproj'/name)
+            for tag in sorted(tags):
+                target=apple_strings(IOS/(tag+'.lproj')/name)
+                self.assertSetEqual(set(original),set(target),tag)
+                for key,value in original.items():
+                    self.assertEqual(re.findall(fmt,value),re.findall(fmt,target[key]),(tag,key))
+                    self.assertTrue(target[key].strip() or not value.strip(),(tag,key))
+        base=android_strings(RES/'values')
+        for tag in sorted(tags-{'en'}):
+            suffix={'zh-Hans':'zh','zh-Hant':'b+zh+Hant','pt-BR':'pt-rBR','he':'iw','id':'in','fil':'b+fil'}.get(tag,tag)
+            target=android_strings(RES/('values-'+suffix))
+            self.assertSetEqual(set(target),set(base),tag)
+            for key,value in base.items():
+                self.assertEqual(Counter(re.findall(fmt,value)),Counter(re.findall(fmt,target[key])),(tag,key))
+
     def compare(self, zh, en):
         self.assertTrue(zh and en, 'A client must ship both languages')
         self.assertSetEqual(set(zh), set(en))

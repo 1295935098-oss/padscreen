@@ -3,9 +3,12 @@ import XCTest
 
 final class LanguageTests: XCTestCase {
     func testSystemUsesPreferredLanguageAndManualChoiceTakesPriority() {
-        XCTAssertEqual(PadLanguage.system.resolve("zh-Hant-HK"), .chinese)
+        XCTAssertEqual(PadLanguage.system.resolve("zh-Hant-HK").rawValue, "zh-Hant")
         XCTAssertEqual(PadLanguage.system.resolve("en-US"), .english)
-        XCTAssertEqual(PadLanguage.system.resolve("de-DE"), .english)
+        XCTAssertEqual(PadLanguage.system.resolve("de-DE").rawValue, "de")
+        XCTAssertEqual(PadLanguage.system.resolve("pt_BR").rawValue, "pt-BR")
+        XCTAssertEqual(PadLanguage.system.resolve("xx-ZZ"), .english)
+        XCTAssertEqual(PadLanguage.system.resolve("ja-JP").text("完成"), "完了")
         XCTAssertEqual(PadLanguage.chinese.resolve("en"), .chinese)
         XCTAssertEqual(PadLanguage.english.resolve("zh-Hans"), .english)
     }

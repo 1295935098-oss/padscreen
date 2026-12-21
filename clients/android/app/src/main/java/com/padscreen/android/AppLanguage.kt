@@ -19,17 +19,56 @@ class StreamDraft : ViewModel() {
 
 fun TextView.bindLanguagePicker() {
     setOnClickListener {
-        val tag = AppCompatDelegate.getApplicationLocales().get(0)?.language
-        val current = when (tag) { "zh" -> 1; "en" -> 2; else -> 0 }
-        val labels = arrayOf(R.string.lang_system, R.string.lang_name_zh, R.string.lang_name_en)
-            .map { context.getString(it) }.toTypedArray()
+        val tag = AppCompatDelegate.getApplicationLocales().get(0)?.toLanguageTag().orEmpty()
+        val choices = listOf("", "zh-Hans", "en", "zh-Hant", "ar", "bn", "cs", "da", "de", "el", "es", "fa", "fi", "fr", "he", "hi", "hu", "id", "it", "ja", "ko", "ms", "nl", "pl", "pt", "pt-BR", "ro", "ru", "sv", "th", "fil", "tr", "uk", "vi")
+        val code = when (tag) {
+            "zh", "zh-CN", "zh-SG" -> "zh-Hans"
+            "zh-TW", "zh-MO", "zh-HK" -> "zh-Hant"
+            "tl" -> "fil"
+            else -> tag
+        }
+        val current = choices.indexOf(code).takeIf { it >= 0 }
+            ?: choices.indexOf(code.substringBefore('-')).coerceAtLeast(0)
+        val labels = arrayOf(context.getString(R.string.lang_system),
+            "简体中文",
+            "English",
+            "繁體中文",
+            "العربية",
+            "বাংলা",
+            "Čeština",
+            "Dansk",
+            "Deutsch",
+            "Ελληνικά",
+            "Español",
+            "فارسی",
+            "Suomi",
+            "Français",
+            "עברית",
+            "हिन्दी",
+            "Magyar",
+            "Bahasa Indonesia",
+            "Italiano",
+            "日本語",
+            "한국어",
+            "Bahasa Melayu",
+            "Nederlands",
+            "Polski",
+            "Português (Portugal)",
+            "Português (Brasil)",
+            "Română",
+            "Русский",
+            "Svenska",
+            "ไทย",
+            "Filipino",
+            "Türkçe",
+            "Українська",
+            "Tiếng Việt")
         AlertDialog.Builder(context)
             .setTitle(R.string.language)
             .setSingleChoiceItems(labels, current) { dialog, index ->
                 dialog.dismiss()
                 if (index != current) {
-                    val tags = when (index) { 1 -> "zh-Hans"; 2 -> "en"; else -> "" }
-                    AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tags))
+                    AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(choices[index]))
                 }
             }
             .setNegativeButton(R.string.display_pick_cancel, null)

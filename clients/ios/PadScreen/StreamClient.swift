@@ -292,7 +292,7 @@ final class StreamClient: NSObject, ObservableObject {
         manualDisconnect = false
         if !usbEnabled { usbStatus = "USB 启动中…" }
         usbEnabled = true
-        usbServer.start(panelHz: UIScreen.main.maximumFramesPerSecond)
+        usbServer.start(panelHz: UIScreen.main.maximumFramesPerSecond, renewIfIdle: !automatic)
     }
 
     func memoryWarning() {
@@ -486,7 +486,14 @@ func connect(address: ServerAddress, pin: String) {
     }
 
     func resumeAfterBackground() {
-        guard suspended else { return }
+        // The system pairing sheet can go inactive → active without a background event.
+        // Repair only the USB listener. Do not restart the current video stream.
+        guard suspended else {
+            if usbEnabled && !manualDisconnect && usbSession == nil {
+                usbServer.start(panelHz: UIScreen.main.maximumFramesPerSecond, renewIfIdle: true)
+            }
+            return
+        }
         suspended = false
         guard !manualDisconnect else { return }
         if usbEnabled { usbServer.start(panelHz: UIScreen.main.maximumFramesPerSecond) }

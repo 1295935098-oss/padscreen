@@ -18,6 +18,8 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
+        let language = PadLanguage.preference(languageChoice)
+            .resolve(Locale.preferredLanguages.first ?? systemLocale.identifier)
         ZStack {
             PadScreenBackground()
 
@@ -34,11 +36,11 @@ struct RootView: View {
                         isStreaming = true
                     }
                 }
+                .environment(\.layoutDirection, language.isRTL ? .rightToLeft : .leftToRight)
                 .transition(.opacity)
             }
         }
-        .environment(\.padLanguage, PadLanguage.preference(languageChoice)
-            .resolve(Locale.preferredLanguages.first ?? systemLocale.identifier))
+        .environment(\.padLanguage, language)
         .onChange(of: scenePhase) { phase in
             switch phase {
             case .background:

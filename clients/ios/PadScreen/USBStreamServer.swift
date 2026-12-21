@@ -25,12 +25,32 @@ final class USBStreamServer {
 
     init(port: UInt16 = 8765) { self.port = port }
 
-    func start(panelHz: Int = 0) {
+    func start(panelHz: Int = 0, renewIfIdle: Bool = false) {
         queue.async { [weak self] in
-            self?.panelHz = (24...240).contains(panelHz) ? panelHz : 0
-            self?.enabled = true
-            self?.listen()
+            guard let self else { return }
+            self.panelHz = (24...240).contains(panelHz) ? panelHz : 0
+            let firstStart = !self.enabled
+            self.enabled = true
+            if renewIfIdle { self.renewIdleListener() }
+            self.listen()
+            // Some system sheets do not generate a scene transition. Allow one
+            // bounded retry during initial pairing, only for this idle listener.
+            if firstStart, let initial = self.listener {
+                self.queue.asyncAfter(deadline: .now() + 8) { [weak self, weak initial] in
+                    guard let self, let initial, self.listener === initial else { return }
+                    self.renewIdleListener()
+                }
+            }
         }
+    }
+
+    private func renewIdleListener() {
+        guard enabled, session == nil, pending == nil else { return }
+        listener?.stateUpdateHandler = nil
+        listener?.newConnectionHandler = nil
+        listener?.cancel()
+        listener = nil
+        listen()
     }
 
     private func listen() {
@@ -50,7 +70,17 @@ final class USBStreamServer {
                 guard let self, let newListener, self.listener === newListener, self.enabled else { return }
                 switch state {
                 case .ready:
+                    self.retryWork?.cancel()
+                    self.retryWork = nil
                     if self.session == nil { self.onStateChange?(nil, "USB 已就绪，插上数据线后电脑会自动连接") }
+                case .waiting:
+                    self.retryWork?.cancel()
+                    let work = DispatchWorkItem { [weak self, weak newListener] in
+                        guard let self, let newListener, self.listener === newListener else { return }
+                        self.renewIdleListener()
+                    }
+                    self.retryWork = work
+                    self.queue.asyncAfter(deadline: .now() + 3, execute: work)
                 case .failed, .cancelled:
                     self.listener = nil
                     newListener.cancel()
