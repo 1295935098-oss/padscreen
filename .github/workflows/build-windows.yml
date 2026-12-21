@@ -42,6 +42,13 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
+      - name: Recover a USB bridge that started before trust
+        shell: pwsh
+        run: |
+          dotnet restore tests/PadScreen.Tests.csproj -r win-x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tests/run-trust.ps1
+
       - name: Run display, streaming protocol and language tests
         shell: pwsh
         run: |
