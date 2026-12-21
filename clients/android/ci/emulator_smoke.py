@@ -219,7 +219,32 @@ def bounds_tap(a):
 
 def choose_language(label):
     tap("languageButton")
-    choice = eventually(lambda: screen(by_text=True).get(label), "Missing language "+label)
+    # Android may scroll the checked row to the top of a short landscape
+    # dialog. UIAutomator exposes only visible list rows. Navigate the real
+    # list, without assuming all choices fit on screen at the same time.
+    names = ["简体中文","English","繁體中文","العربية","বাংলা","Čeština","Dansk","Deutsch",
+             "Ελληνικά","Español","فارسی","Suomi","Français","עברית","हिन्दी","Magyar",
+             "Bahasa Indonesia","Italiano","日本語","한국어","Bahasa Melayu","Nederlands",
+             "Polski","Português","Português (Brasil)","Română","Русский","Svenska",
+             "ไทย","Filipino","Türkçe","Українська","Tiếng Việt"]
+    def find_option():
+        visible = screen(by_text=True)
+        row = visible.get(label)
+        options = [(i, list(map(int, re.findall(r"\d+", visible[name]["bounds"]))))
+                   for i, name in enumerate(names) if name in visible and
+                   visible[name].get("class","").endswith("CheckedTextView")]
+        if row and row.get("class","").endswith("CheckedTextView"):
+            return row
+        if len(options) > 1:
+            x = sum(options[0][1][::2]) // 2
+            top, bottom = options[0][1][1]+10, options[-1][1][3]-10
+            if names.index(label) > options[-1][0]:
+                top, bottom = bottom, top
+            print("Scroll language list from visible rows",options[0][0],options[-1][0],"to",label,flush=True)
+            sh("input","swipe",x,top,x,bottom,440)
+        elif visible:
+            print("Visible language rows", [n for n in names if n in visible], flush=True)
+    choice = eventually(find_option, "Missing language "+label, timeout=36)
     bounds_tap(choice)
 
 
@@ -284,6 +309,11 @@ def main():
     restart()
     node("wireTab", "USB cable")
     tap("manualTab")
+    choose_language("日本語")
+    node("languageButton","日本語")
+    choose_language("English")
+    node("manualTab","Manual")
+    print("PASS scrollable language list and Japanese controls", flush=True)
     choose_language("简体中文")
     assert node("manualTab","手动")["selected"] == "true"
     restart()
