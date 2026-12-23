@@ -1,5 +1,7 @@
 # PadScreen · Windows 副屏 · 1.0.16
 
+> **Windows 1.0.16 正式版**：移动端下载沿用已发布的 1.0.15，现有客户端无需降级。
+
 > **修复 Windows 桌面采集失效后长期停留在兼容模式的问题。** 为更多电脑优化了 iPad USB 直连。适配 AMD 和 Intel 的核显与独立显卡，以及 NVIDIA 独立显卡。部分显卡或驱动可能出现黑屏、卡顿或断连。遇到问题可先在 Windows 使用 --jpeg 兼容模式。 [返回稳定版 1.0.15](https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.15)
 
 > **Windows now retries GPU capture after desktop duplication access loss.** GPU compatibility varies by driver. If the display stutters or goes black, run `PadScreen.exe --jpeg` or use [1.0.15](https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.15).
@@ -18,8 +20,8 @@
 | --- | --- | --- |
 | Windows x64 | [1.0.16 · 安装版](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16/PadScreen-1.0.16-Setup-x64.exe) | 选择安装目录并创建快捷方式，更新前退出旧版本 |
 | Windows x64 | [1.0.16 · ZIP](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16/PadScreen-1.0.16-Windows-x64.zip) | 完整解压，运行 `PadScreen.exe`，保留 DLL 和子文件夹 |
-| iPad / iPhone | [1.0.16 · 未签名 IPA](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16/PadScreen-1.0.16-iPad-unsigned.ipa) | iPadOS / iOS 15 及以上，**必须自行签名安装** |
-| Android | [1.0.16 · 已签名 APK](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16/PadScreen-1.0.16-Android.apk) | Android 8.0 及以上，有线连接**需要 USB 网络共享，无需 USB 调试** |
+| iPad / iPhone | [1.0.15 · 未签名 IPA](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16/PadScreen-1.0.15-iPad-unsigned.ipa) | iPadOS / iOS 15 及以上，**必须自行签名安装** |
+| Android | [1.0.15 · 已签名 APK](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16/PadScreen-1.0.15-Android.apk) | Android 8.0 及以上，有线连接**需要 USB 网络共享，无需 USB 调试** |
 | 浏览器 | 直接打开电脑端显示的地址 | 设备与电脑在同一可信局域网，无需安装客户端 |
 
 请使用已签名的 APK 安装。若旧调试版提示签名冲突，请先记好连接设置，卸载旧版再安装。iPad 包不含签名证书。
@@ -30,7 +32,7 @@
 
 ## iPad 首次 USB 连接
 
-请同时更新电脑和 iPad。解锁 iPad，在系统提示中点「信任」，然后让 PadScreen 保持在前台。应用回到前台时会恢复空闲监听，电脑在连续握手失败后会重建 USB 转发。若仍未连接，点「USB 数据线直连」重试，并确认 Apple Devices 能识别 iPad。
+本次采集修复仅需更新电脑。解锁 iPad，在系统提示中点「信任」，然后让 PadScreen 保持在前台。应用回到前台时会恢复空闲监听，电脑在连续握手失败后会重建 USB 转发。若仍未连接，点「USB 数据线直连」重试，并确认 Apple Devices 能识别 iPad。
 
 ## 切换语言 · Language
 
@@ -47,7 +49,7 @@ Follow your device or choose one of 33 language options. Some translations are m
 | Android | 连接页或投屏设置中的语言按钮 | Tap the current language on the connection screen or in stream settings. |
 | 浏览器 / Web | 连接页或投屏设置。更新电脑端后重新加载网页 | Update the Windows app, reload the page and use the language menu on the connection screen or in settings. |
 
-**English quick start** — Extract the entire Windows x64 package. Exit any older copy from the system tray and run `PadScreen.exe`. Use a trusted local network and keep your PIN private. Open the URL shown on the PC in a browser, or use one of the native apps. [The iPad IPA](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16/PadScreen-1.0.16-iPad-unsigned.ipa) requires signing before installation. For direct iPad USB, unlock the device and trust the PC. [The Android APK](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16/PadScreen-1.0.16-Android.apk) is signed. For a wired connection, enable USB tethering. USB debugging is unnecessary. The iPad low-latency USB preset now uses 60 FPS and quality 60. Choose **Use**, then **Apply settings**.
+**Windows 1.0.16 · Android and iPad 1.0.15** — This fix only requires updating Windows. **English quick start** — Extract the entire Windows x64 package. Exit any older copy from the system tray and run `PadScreen.exe`. Use a trusted local network and keep your PIN private. Open the URL shown on the PC in a browser, or use one of the native apps. [The iPad IPA](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16/PadScreen-1.0.15-iPad-unsigned.ipa) requires signing before installation. For direct iPad USB, unlock the device and trust the PC. [The Android APK](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16/PadScreen-1.0.15-Android.apk) is signed. For a wired connection, enable USB tethering. USB debugging is unnecessary. The iPad low-latency USB preset now uses 60 FPS and quality 60. Choose **Use**, then **Apply settings**.
 
 ## 三步连接
 

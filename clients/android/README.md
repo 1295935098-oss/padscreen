@@ -141,8 +141,8 @@ adb install -r clients/android/app/build/outputs/apk/debug/app-debug.apk
 使用 workflow_dispatch 手动触发。环境为 Ubuntu 24.04、JDK 17、Android SDK 35、Gradle 8.7。
 
 1. 留空 `signed_sha256` 运行连接测试和 `assembleRelease`。工作流校验包名、版本、对齐和调试标记后，将未签名 APK 存入本次运行的 `PadScreen-1.0.16-Android-unsigned` 构建产物，保留 7 天。勾选 `language_test` 可用临时测试密钥在模拟器中检查语言切换和连接。测试密钥只用于本次运行，发布包仍需离线签名。
-2. 正式分发使用离线签名。请保管好自己的签名密钥，勿将密钥或口令提交到仓库。直接安装请用 [已签名的 1.0.16 APK](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16/PadScreen-1.0.16-Android.apk)。
-3. 核验已发布版本时，在 `signed_sha256` 填入 [SHA256SUMS.txt](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16/SHA256SUMS.txt) 中 APK 对应的 64 位小写十六进制值。工作流对比当前分支与 `v1.0.16` 标签的安卓源码、文件哈希、包名和签名证书，再运行模拟器测试。勾选 `simulated_tether` 可改测模拟 USB 共享。这两种测试均不能替代真机数据线测试。
+2. 正式分发使用离线签名。请保管好自己的签名密钥，勿将密钥或口令提交到仓库。直接安装请用 [已签名的 1.0.15 APK](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16/PadScreen-1.0.15-Android.apk)。
+3. 本次 1.0.16 的安卓发行附件仍是 1.0.15，不能用于 1.0.16 的签名构建核验。后续发布同版本签名 APK 后，在 `signed_sha256` 填入 [SHA256SUMS.txt](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16/SHA256SUMS.txt) 中 APK 对应的 64 位小写十六进制值。工作流对比当前分支与 `v1.0.16` 标签的安卓源码、文件哈希、包名和签名证书，再运行模拟器测试。勾选 `simulated_tether` 可改测模拟 USB 共享。这两种测试均不能替代真机数据线测试。
 
 ## 5. 协议实现对照
 

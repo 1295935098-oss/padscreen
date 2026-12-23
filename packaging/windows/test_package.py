@@ -56,7 +56,7 @@ class ReleasePackage(unittest.TestCase):
                           "PadScreen/Windows-x64/" + name)
                 self.assertEqual((dest / name).read_bytes(), z.read(member))
             self.assertEqual(hashlib.sha256((dest / "PadScreen.exe").read_bytes()).hexdigest(),
-                             "971e09e7a00b17ac2863d220694e46103a2116be5bd60d153db8f5dbbc418674")
+                             "a282dd9128a293c45f62c4a0966429692c7fe1d343d05689787374261a1062c3")
             self.assertIn("vdd/ParsecVDisplay-setup.exe", names)
             self.assertNotIn("usb/adb.exe", names)
             self.assertIn("licenses/USB-sources/libplist-source.zip", names)
