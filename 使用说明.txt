@@ -1,13 +1,13 @@
 ﻿PadScreen  |  Windows · iPad · Android
-测试版 1.0.16 Beta 1    33 个语言选项 / 33 language options (English guide below)
+正式版 1.0.16    33 个语言选项 / 33 language options (English guide below)
 
-测试版，可能不稳定。为更多电脑优化了 iPad USB 直连。适配 AMD 和 Intel 的核显与独立显卡，以及 NVIDIA 独立显卡。
+修复 Windows 桌面采集失效后长期停留在兼容模式的问题。为更多电脑优化了 iPad USB 直连。适配 AMD 和 Intel 的核显与独立显卡，以及 NVIDIA 独立显卡。
 部分显卡或驱动可能出现黑屏、卡顿或断连。遇到问题可先在 Windows 使用 --jpeg 兼容模式。
 稳定版 https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.15
 
 先解压整个压缩包。电脑端必装，平板或手机只需选对应的一个安装包。
-若只下载了 Windows 版，可从测试版页面获取移动端安装包。
-https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.16-beta1
+若只下载了 Windows 版，可从发布页面获取移动端安装包。
+https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.16
 语言切换位于 Windows 窗口顶部，iPad、安卓和浏览器可在连接页或投屏设置中切换。
 默认跟随系统，每台设备都可以从 33 个语言选项中单独选择。部分译文由机器翻译。
 请使用支持数据传输的 USB 线。仅支持充电的线无法传送画面。
@@ -28,7 +28,7 @@ https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.16-beta1
 
 03  安卓连接   |   Android 8.0 或更高版本
 
-    在安卓设备上安装已签名的测试版 APK。旧调试版若提示签名冲突，请记好设置后卸载旧版再安装。
+    在安卓设备上安装已签名的 APK。旧调试版若提示签名冲突，请记好设置后卸载旧版再安装。
     无需开启 USB 调试。使用数据线连接时，需要在安卓系统设置中开启“USB 网络共享”。
     打开 PadScreen 的“USB 有线”页，输入电脑显示的 4 位 PIN，点“一键有线连接”。
     仅在自己的电脑上勾选“记住有线 PIN，插线后自动连接”。部分设备拔线后需要重新开启共享。
@@ -54,8 +54,8 @@ https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.16-beta1
     请仅在可信的电脑和网络上使用，局域网传输未加密。不要公开 PIN 或映射端口到公网。
 
 ----------------------------------------------------------
-PadScreen 1.0.16-beta1  |  English quick start
-Beta build. Some graphics drivers may cause stuttering or a black screen.
+PadScreen 1.0.16  |  English quick start
+Windows now retries GPU capture after desktop duplication access loss. Some graphics drivers may cause stuttering or a black screen.
 Use PadScreen.exe --jpeg or return to the stable version at https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.15
 
 Follow your device or choose from 33 language options. Some translations are automatic. Use the language menu in the
@@ -93,4 +93,4 @@ stream settings. The browser saves your choice for the current address.
    streaming width limit and the source display keeps its current resolution.
 
 Downloads and source
-https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.16-beta1
+https://github.com/1295935098-oss/padscreen/releases/tag/v1.0.16

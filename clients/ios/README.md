@@ -94,7 +94,7 @@ clients/ios/
 5. 把 `PadScreen.app` 放进 `Payload/`，`zip` 成 `PadScreen-unsigned.ipa`，打印 SHA-256。
 6. 用 `actions/upload-artifact@v4` 上传 artifact：**PadScreen-v15-iPad**（含未签名 IPA 和调试符号，保留 7 天）。
 
-[从正式版下载 IPA](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.15/PadScreen-1.0.15-iPad-unsigned.ipa)，或下载本次构建的 artifact 后解压，得到 `PadScreen-v15-unsigned.ipa`。这是**未签名**包，必须用下面的方式自签后才能装到真机。
+[从正式版下载 IPA](https://github.com/1295935098-oss/padscreen/releases/download/v1.0.16/PadScreen-1.0.16-iPad-unsigned.ipa)，或下载本次构建的 artifact 后解压，得到 `PadScreen-v16-unsigned.ipa`。这是**未签名**包，必须用下面的方式自签后才能装到真机。
 
 ## 4. 自签安装
 

@@ -148,6 +148,22 @@ class Test {
   Console.WriteLine("Adaptive AVC bitrate guard, pressure, floor, recovery and opt-out passed");
  }
  static void CheckVideoRecovery() {
+  var loss = new DesktopCaptureException("acquire", -2005270490);
+  if (!VideoRecovery.CanRetry(loss) || loss.Message != "DXGI acquire -2005270490" ||
+      !VideoRecovery.CanRetry(new DesktopCaptureException("init", unchecked((int)0x80070005))) ||
+      !VideoRecovery.CanRetry(new TimeoutException()) ||
+      VideoRecovery.CanRetry(new DesktopCaptureException("acquire", unchecked((int)0x887A0001))) ||
+      VideoRecovery.CanRetry(new NotSupportedException()) || VideoRecovery.CanRetry(new InvalidOperationException()))
+      throw new Exception("Incorrect classification of desktop duplication failures");
+  var desktop = new VideoRecovery();
+  desktop.Failed(100, VideoRecovery.CanRetry(loss));
+  if (desktop.Ready(1599) || !desktop.Ready(1600)) throw new Exception("ACCESS_LOST did not retry");
+  desktop.Failed(1600, VideoRecovery.CanRetry(new DesktopCaptureException("init", -2005270490)));
+  if (desktop.Ready(6599) || !desktop.Ready(6600)) throw new Exception("Desktop rebuild stopped retrying");
+  desktop.Succeeded(6600);
+  desktop.Succeeded(16600);
+  if (desktop.Active) throw new Exception("Desktop recovery did not settle");
+  Console.WriteLine("PASS: DXGI access loss, failed reinitialization and recovery on unchanged settings");
   var retry = new VideoRecovery();
   if (!retry.Ready(0)) throw new Exception("Blocked initial AVC startup");
   long now=500;

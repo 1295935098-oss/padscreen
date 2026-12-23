@@ -71,7 +71,7 @@ jobs:
       - name: Upload the Windows build
         uses: actions/upload-artifact@v4
         with:
-          name: PadScreen-v16-beta1-win-x64
+          name: PadScreen-v16-win-x64
           path: ${{ steps.bundle.outputs.artifact_dir }}
           if-no-files-found: error
           compression-level: 0

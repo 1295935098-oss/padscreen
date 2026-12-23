@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PadScreen Beta</string>
+    <string name="app_name">PadScreen</string>
     <string name="brand_subtitle">"Deuxième affichage"</string>
     <string name="connect_card_title">"Connecter · Windows"</string>
     <string name="tab_usb">"Câble USB"</string>
@@ -34,7 +34,7 @@
     <string name="connection_hint">"Utilisez un réseau de confiance. Démarrez PadScreen sur Windows et entrez le code PIN affiché sur ce PC."</string>
     <string name="connect_button">"Connecter"</string>
     <string name="connect_button_busy">"Connexion..."</string>
-    <string name="connect_footer">"PadScreen 1.0.15 · Trusted devices only"</string>
+    <string name="connect_footer">"PadScreen 1.0.16 · Trusted devices only"</string>
     <string name="error_port">"Entrez un numéro de port de 1 à 65535."</string>
     <string name="error_invalid_pin">"Entrez le code PIN à 4 chiffres affiché sur votre PC."</string>
     <string name="desc_logo">"Logo PadScreen"</string>

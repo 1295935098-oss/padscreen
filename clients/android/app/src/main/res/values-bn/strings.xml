@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PadScreen Beta</string>
+    <string name="app_name">PadScreen</string>
     <string name="brand_subtitle">"দ্বিতীয় প্রদর্শন"</string>
     <string name="connect_card_title">"সংযোগ করুন · Windows"</string>
     <string name="tab_usb">"USB-র কেবল"</string>
@@ -34,7 +34,7 @@
     <string name="connection_hint">"Use a trusted network. Start PadScreen on Windows and enter the PIN shown on that PC."</string>
     <string name="connect_button">"সংযোগ করুন"</string>
     <string name="connect_button_busy">"সংযোগ স্থাপন করা হচ্ছে..."</string>
-    <string name="connect_footer">"PadScreen 1.0.15 · Trusted devices only"</string>
+    <string name="connect_footer">"PadScreen 1.0.16 · Trusted devices only"</string>
     <string name="error_port">"Enter a port number from 1 to 65535."</string>
     <string name="error_invalid_pin">"Enter the 4-digit PIN shown on your PC."</string>
     <string name="desc_logo">"PadScreen logo"</string>

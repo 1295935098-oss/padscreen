@@ -16,10 +16,10 @@ SetDatablockOptimize on
 !define DESK "$DESKTOP\PadScreen.lnk"
 !define MENU "$SMPROGRAMS\PadScreen.lnk"
 !define HOMEPAGE "https://github.com/1295935098-oss/padscreen"
-Name "PadScreen Beta 1 ${VERSION}"
+Name "PadScreen ${VERSION}"
 OutFile "${OUTPUT}"
 InstallDir "$PROGRAMFILES64\${APP}"
-BrandingText "PadScreen Beta 1   ·   Windows x64   ·   ${VERSION}"
+BrandingText "PadScreen   ·   Windows x64   ·   ${VERSION}"
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=0 "ProductName" "${APP}"
 VIAddVersionKey /LANG=0 "ProductVersion" "${VERSION}"
@@ -57,8 +57,8 @@ Var DirHint
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-LangString Ready ${LANG_ENGLISH} "PadScreen Beta 1 is ready"
-LangString Ready ${LANG_SIMPCHINESE} "PadScreen 测试版安装完成"
+LangString Ready ${LANG_ENGLISH} "PadScreen is ready"
+LangString Ready ${LANG_SIMPCHINESE} "PadScreen 安装完成"
 LangString HowToStart ${LANG_ENGLISH} "Open PadScreen from your desktop or Start menu.$\r$\n$\r$\nUse the address and PIN shown on your PC to connect your tablet or browser.$\r$\n$\r$\nIf you need a virtual display, install the driver from the Windows app."
 LangString HowToStart ${LANG_SIMPCHINESE} "桌面和开始菜单已创建 PadScreen 快捷方式。$\r$\n$\r$\n打开 PadScreen，使用电脑上显示的地址和 PIN 连接平板或浏览器。$\r$\n$\r$\n需要虚拟副屏时，再在电脑端选择“安装虚拟显示器”。"
 LangString StartApp ${LANG_ENGLISH} "Launch PadScreen now"
@@ -398,7 +398,7 @@ FunctionEnd
   WriteRegDWORD HKLM "${ARP}" "NoModify" 1
   WriteRegDWORD HKLM "${ARP}" "NoRepair" 1
   WriteRegDWORD HKLM "${ARP}" "EstimatedSize" ${SIZE_KIB}
-  WriteRegStr HKLM "${ARP}" "DisplayVersion" "${VERSION}-beta1"
+  WriteRegStr HKLM "${ARP}" "DisplayVersion" "${VERSION}"
 !macroend
 
 Section "PadScreen"

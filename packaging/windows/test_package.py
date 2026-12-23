@@ -13,7 +13,7 @@ PACKAGE = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
 
 class ReleasePackage(unittest.TestCase):
     def test_distinct_installer_identity(self):
-        self.assertEqual(setup.OUT, "PadScreen-1.0.16-beta1-Setup-x64.exe")
+        self.assertEqual(setup.OUT, "PadScreen-1.0.16-Setup-x64.exe")
 
     def test_folder_guards_cover_every_payload_directory(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PadScreen 测试版</string>
+    <string name="app_name">PadScreen</string>
     <string name="brand_subtitle">局域网副屏</string>
     <string name="connect_card_title">连接 Windows 电脑</string>
     <string name="tab_usb">USB 有线</string>
@@ -34,7 +34,7 @@
     <string name="connection_hint">使用可信局域网。请确认 Windows 端已启动，并输入对应电脑的 PIN。</string>
     <string name="connect_button">连接</string>
     <string name="connect_button_busy">连接中…</string>
-    <string name="connect_footer">PadScreen 1.0.15 · 仅在可信设备间使用</string>
+    <string name="connect_footer">PadScreen 1.0.16 · 仅在可信设备间使用</string>
     <string name="error_port">请输入 1 至 65535 之间的端口号。</string>
     <string name="error_invalid_pin">请输入 Windows 上显示的 4 位数字 PIN。</string>
     <string name="desc_logo">PadScreen 图标</string>

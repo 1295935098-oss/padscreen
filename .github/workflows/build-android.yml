@@ -13,7 +13,7 @@ name: Build Android APK
         required: false
         type: string
       signed_source:
-        description: 'Optional tag commit to compare with this checkout (defaults to v1.0.16-beta1)'
+        description: 'Optional tag commit to compare with this checkout (defaults to v1.0.16)'
         required: false
         type: string
       simulated_tether:
@@ -203,7 +203,7 @@ jobs:
           "$tools/zipalign" -c -P 16 4 "$APK"
           "$tools/aapt" dump badging "$APK" > badging.txt
           head -n 8 badging.txt
-          grep -Fq "package: name='com.padscreen.android' versionCode='16' versionName='1.0.16-beta1'" badging.txt
+          grep -Fq "package: name='com.padscreen.android' versionCode='17' versionName='1.0.16'" badging.txt
           grep -Fq "sdkVersion:'26'" badging.txt
           grep -Fq "targetSdkVersion:'35'" badging.txt
           if grep -q 'application-debuggable' badging.txt; then exit 1; fi
@@ -211,7 +211,7 @@ jobs:
       - name: Upload unsigned release APK for offline signing
         uses: actions/upload-artifact@v4
         with:
-          name: PadScreen-1.0.16-beta1-Android-unsigned
+          name: PadScreen-1.0.16-Android-unsigned
           path: clients/android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
           compression-level: 0
@@ -229,7 +229,7 @@ jobs:
       ANDROID_SERIAL: emulator-5554
       LANG: C.UTF-8
       CHECK_TETHER: ${{ inputs.simulated_tether }}
-      RELEASE_TAG: v1.0.16-beta1
+      RELEASE_TAG: v1.0.16
     steps:
       - uses: actions/checkout@v5
         with:
@@ -243,7 +243,7 @@ jobs:
         if: inputs.signed_sha256 == ''
         uses: actions/download-artifact@v4
         with:
-          name: PadScreen-1.0.16-beta1-Android-unsigned
+          name: PadScreen-1.0.16-Android-unsigned
           path: emulator-input
       - name: Prepare an isolated test copy without the release key
         if: inputs.signed_sha256 == ''
@@ -276,7 +276,7 @@ jobs:
           done
           echo "Verified Android sources against $RELEASE_TAG ($tagged)"
           test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p "PadScreen-1.0.16-beta1-Android.apk" -O signed.apk
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p "PadScreen-1.0.16-Android.apk" -O signed.apk
           echo "$SHA  signed.apk" | sha256sum -c -
           tools="$ANDROID_HOME/build-tools/35.0.0"
           if [ ! -x "$tools/apksigner" ]; then "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"; fi
@@ -284,7 +284,7 @@ jobs:
           grep -Fq 'c5520e9ccb16b5667653a7b908b1a81921763bc0bfce21ea1b51e9efc28bd7d5' signature-check.txt
           "$tools/zipalign" -c -P 16 4 signed.apk
           "$tools/aapt" dump badging signed.apk > badging.txt
-          grep -Fq "package: name='com.padscreen.android' versionCode='16' versionName='1.0.16-beta1'" badging.txt
+          grep -Fq "package: name='com.padscreen.android' versionCode='17' versionName='1.0.16'" badging.txt
           if grep -q 'application-debuggable' badging.txt; then exit 1; fi
       - name: Prepare emulator picture fixtures
         run: |

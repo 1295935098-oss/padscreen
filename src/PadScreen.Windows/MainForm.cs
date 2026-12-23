@@ -201,7 +201,7 @@ public sealed class MainForm : Form
     private void BuildUi()
     {
         SuspendLayout();
-        Text = "PadScreen v16 测试版 · 全平台副屏";
+        Text = "PadScreen 1.0.16 · 全平台副屏";
         BackColor = Palette.Bg;
         ForeColor = Palette.Text;
         Font = new Font("Microsoft YaHei UI", 9F);
@@ -254,12 +254,15 @@ public sealed class MainForm : Form
         var menu = new ContextMenuStrip();
         menu.Items.Add("打开 PadScreen", null, delegate { RestoreFromTray(); });
         menu.Items.Add("复制连接地址", null, delegate { CopyAddress(); });
+        var retry = menu.Items.Add("重试 GPU 采集", null, delegate { _capture.RequestCaptureRetry(); });
+        menu.Opening += (_, _) => retry.Enabled = !_capture.VideoActive &&
+            (_capture.Backend == "GDI" || _capture.VideoError.Length != 0);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, delegate { _reallyExit = true; Close(); });
         _tray = new NotifyIcon
         {
             Icon = Icon ?? SystemIcons.Application,
-            Text = "PadScreen v16 测试版 · 全平台副屏",
+            Text = "PadScreen 1.0.16 · 全平台副屏",
             ContextMenuStrip = menu
         };
         _tray.DoubleClick += delegate { RestoreFromTray(); };
@@ -321,7 +324,7 @@ public sealed class MainForm : Form
         };
         var version = new Label
         {
-            Text = "v16 测试版 · 可能不稳定",
+            Text = "v1.0.16",
             Font = new Font("Microsoft YaHei UI", 8F),
             ForeColor = Palette.Dim,
             AutoSize = true,
@@ -805,6 +808,13 @@ public sealed class MainForm : Form
                 _headerSub.Text = channel + " · " + original + T(" · 预计 ") + _server.ExpectedStreamWidth + "×"
                     + _server.ExpectedStreamHeight + " · " + _capture.TargetFps + " FPS";
         }
+        if (clients > 0 && !_capture.VideoActive && _capture.VideoError.Length != 0)
+        {
+            string tip = "PadScreen · " + _capture.Backend + " / JPEG · " + _capture.VideoError
+                + (_capture.RetryingVideo ? " · " + T("自动重试中") : "");
+            _tray.Text = tip.Length > 120 ? tip[..120] : tip;
+        }
+        else if (_tray.Text != Text) _tray.Text = Text;
         if (_usb != null && _usb.IsConnected)
         {
             if (_serviceState != "USB 已连接") SetServiceState("USB 已连接", Palette.Green);

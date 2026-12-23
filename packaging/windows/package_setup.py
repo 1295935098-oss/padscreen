@@ -12,7 +12,7 @@ VERSION = "1.0.16"
 WINDOWS_SHA256 = "061d27ea93edb24def5ed841fcf7ed279c9f9a1e429aac9899f9de52aa772cf4"
 NSIS_SHA256 = "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8"
 COMPILER_SHA256 = "4ec390d0f96f9728507fbc2f4e91311dd90bfc6c8ddfe2159357b3651ae151c0"
-OUT = f"PadScreen-{VERSION}-beta1-Setup-x64.exe"
+OUT = f"PadScreen-{VERSION}-Setup-x64.exe"
 HERE = Path(__file__).resolve().parent
 
 

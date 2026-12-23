@@ -27,6 +27,9 @@ public sealed partial class CaptureEngine
     private double _videoEncode, _videoAge, _videoCopy, _videoMax;
     internal volatile bool OverlayCursor;
     internal string VideoError { get; private set; } = "";
+    private int _retryRequested;
+    internal void RequestCaptureRetry() => Interlocked.Exchange(ref _retryRequested, 1);
+    internal bool RetryingVideo => _temporaryJpeg;
 
     private void EndVideo()
     {
@@ -53,7 +56,10 @@ public sealed partial class CaptureEngine
         int h = Math.Max(1, (int)Math.Round(w * (double)bounds.Height / bounds.Width));
         var config = new VideoConfig(peer, monitor.DeviceName, bounds, monitor.RefreshHz, w, h, fps, Quality);
         if (_videoConfig != config) EndVideo();
-        if (_failedConfig.HasValue && _failedConfig != config)
+        // UI only posts a request. All device and recovery state belongs to this thread.
+        bool manual = Interlocked.Exchange(ref _retryRequested, 0) != 0 && !VideoActive;
+        if (manual) _sourceKey = null;
+        if (manual || (_failedConfig.HasValue && _failedConfig != config))
         {
             _failedConfig = null;
             _recovery = default;
@@ -181,10 +187,10 @@ public sealed partial class CaptureEngine
         }
         catch (Exception ex)
         {
-            // Keep JPEG running until a timed-out encoder can be reopened.
-            // Never retry a permanent driver error on every frame.
+            // Release the invalid duplication session and keep JPEG running
+            // until StartVideo can rebuild DXGI and request a fresh keyframe.
             _failedConfig = config;
-            _temporaryJpeg = ex is TimeoutException;
+            _temporaryJpeg = VideoRecovery.CanRetry(ex);
             _recovery.Failed(Environment.TickCount64, _temporaryJpeg);
             VideoError = ex is InvalidOperationException or NotSupportedException or TimeoutException
                 ? ex.Message : ex.GetType().Name;

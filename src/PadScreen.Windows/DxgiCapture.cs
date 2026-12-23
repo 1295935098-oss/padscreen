@@ -190,6 +190,10 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             Error = ex.Message;
             Reset();
             _initFailed = true;
+            // The video path owns the retry schedule. Do not mask an access
+            // loss during DuplicateOutput as a permanently unsupported GPU.
+            if (forVideo && ex is SharpDXException dx)
+                throw new DesktopCaptureException("init", dx.ResultCode.Code, dx);
             return false;
         }
     }
@@ -259,7 +263,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         {
             resource?.Dispose();
             if (result.Code == SharpDX.DXGI.ResultCode.WaitTimeout.Code) return false;
-            throw new InvalidOperationException("DXGI acquire " + result.Code);
+            throw new DesktopCaptureException("acquire", result.Code);
         }
         try
         {

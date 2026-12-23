@@ -90,7 +90,7 @@ struct ConnectView: View {
                     .font(.system(size: 44, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.accentGradient)
 
-                Text(verbatim: language == .chinese ? "1.0.16 测试版 · 可能不稳定" : "1.0.16 Beta 1")
+                Text(verbatim: "1.0.16")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.orange)
 

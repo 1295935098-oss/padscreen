@@ -85,7 +85,8 @@ class Test
                     && Field<UiCheck>("_adaptiveCheck").Text == (zh ? "自适应画质" : "Adaptive quality")
                     && Field<Label>("_headerSub").Text.Contains(zh ? "源屏" : "Source")
                     && Field<Label>("_usbHint").Text == (zh ? "USB 未连接" : "USB disconnected")
-                    && tray.ContextMenuStrip.Items[3].Text == (zh ? "退出" : "Exit") && tray.Text == form.Text,
+                    && tray.ContextMenuStrip.Items[2].Text == (zh ? "重试 GPU 采集" : "Retry GPU capture")
+                    && tray.ContextMenuStrip.Items[4].Text == (zh ? "退出" : "Exit") && tray.Text == form.Text,
                     "Static and dynamic UI captions");
             }
             Check(picker.Items.Count() == 34, "33 locales plus system");
